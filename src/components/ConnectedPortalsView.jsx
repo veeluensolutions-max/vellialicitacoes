@@ -27,6 +27,12 @@ const UF_LIST = [
 ];
 
 const CATEGORY_META = {
+  SANEAMENTO: {
+    label: 'Companhia Estadual de Saneamento',
+    color: '#06b6d4',
+    bg: 'rgba(6, 182, 212, 0.12)',
+    border: 'rgba(6, 182, 212, 0.3)'
+  },
   PREFEITURA: {
     label: 'Prefeitura / SAAE Municipal',
     color: '#10b981',
@@ -159,6 +165,37 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
         return c.includes('MUNICIPIO') || c.includes('PREFEITURA') || c.includes('SAAE') || c.includes('SANEAR');
       }).length;
     }
+    if (id === 'source-saneamento-nordeste') {
+      return opportunities.filter(o => {
+        const c = (o.client || '').toUpperCase();
+        const p = (o.portal || '').toUpperCase();
+        return c.includes('COMPESA') || c.includes('EMBASA') || p.includes('COMPESA') || p.includes('EMBASA');
+      }).length;
+    }
+    if (id === 'source-saneamento-cagece-caern') {
+      return opportunities.filter(o => {
+        const c = (o.client || '').toUpperCase();
+        const p = (o.portal || '').toUpperCase();
+        return c.includes('CAGECE') || c.includes('CAERN') || c.includes('CAGEPA') || c.includes('CASAL') || c.includes('DESO') ||
+               p.includes('CAGECE') || p.includes('CAERN') || p.includes('CAGEPA') || p.includes('CASAL') || p.includes('DESO');
+      }).length;
+    }
+    if (id === 'source-saneamento-sudeste') {
+      return opportunities.filter(o => {
+        const c = (o.client || '').toUpperCase();
+        const p = (o.portal || '').toUpperCase();
+        return c.includes('SABESP') || c.includes('COPASA') || c.includes('CESAN') || c.includes('CEDAE') ||
+               p.includes('SABESP') || p.includes('COPASA') || p.includes('CESAN') || p.includes('CEDAE');
+      }).length;
+    }
+    if (id === 'source-saneamento-sul-centro') {
+      return opportunities.filter(o => {
+        const c = (o.client || '').toUpperCase();
+        const p = (o.portal || '').toUpperCase();
+        return c.includes('SANEPAR') || c.includes('CASAN') || c.includes('CORSAN') || c.includes('SANEAGO') || c.includes('CAESB') ||
+               p.includes('SANEPAR') || p.includes('CASAN') || p.includes('CORSAN') || p.includes('SANEAGO') || p.includes('CAESB');
+      }).length;
+    }
 
     // Para prefeituras específicas adicionadas pelo usuário
     const cityKey = (portal.city || portal.searchFilter || '').trim().toLowerCase();
@@ -269,6 +306,9 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
   };
 
   const filteredSources = sources.filter(s => {
+    if (categoryFilter === 'SANEAMENTO' && s.category !== 'SANEAMENTO') {
+      return false;
+    }
     if (categoryFilter === 'PREFEITURAS' && s.category !== 'PREFEITURA' && s.category !== 'PLATAFORMA_MUNICIPAL') {
       return false;
     }
@@ -457,6 +497,7 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {[
             { id: 'ALL', label: `Todos os Portais (${sources.length})` },
+            { id: 'SANEAMENTO', label: `Companhias de Saneamento (${sources.filter(s => s.category === 'SANEAMENTO').length})` },
             { id: 'PREFEITURAS', label: `Prefeituras & Portais Municipais (${municipalCount})` },
             { id: 'NACIONAIS', label: 'Nacionais & Estatais (PNCP / Compras.gov / Petronect)' }
           ].map(tab => (

@@ -12,7 +12,7 @@ const PNCP_PROXY_BASE = '/api-pncp/v1';
 const PNCP_DIRECT_BASE = 'https://pncp.gov.br/api/consulta/v1';
 const PNCP_SEARCH_API = 'https://pncp.gov.br/api/search/';
 
-// Termos reais dos serviços das 2 empresas para varredura em tempo real de editais abertos (Nacionais + Prefeituras/SAAEs)
+// Termos reais dos serviços das 2 empresas para varredura em tempo real de editais abertos (Nacionais + Prefeituras/SAAEs + Companhias Estaduais de Saneamento)
 export const REALTIME_SERVICE_SEARCH_QUERIES = [
   // Veeluen Solutions (Nacional + Prefeituras / SAAEs)
   'tratamento de efluentes',
@@ -31,7 +31,18 @@ export const REALTIME_SERVICE_SEARCH_QUERIES = [
   'licenciamento ambiental',
   'prefeitura licenciamento ambiental',
   'ruido ambiental',
-  'amostragem isocinetica'
+  'amostragem isocinetica',
+  // Companhias Estaduais de Saneamento (COMPESA, EMBASA, SABESP, SANEPAR, COPASA, CESAN, CASAN, CAGECE, CAESB, etc.)
+  'companhia de saneamento',
+  'CESAN',
+  'CASAN',
+  'SANEPAR',
+  'COMPESA',
+  'EMBASA',
+  'SABESP',
+  'COPASA',
+  'CAGECE',
+  'CAESB'
 ];
 
 export class PncpService {
@@ -147,8 +158,32 @@ export class PncpService {
     const orgaoUpper = orgaoNome.toUpperCase();
     const textoUpper = `${orgaoUpper} ${objeto.toUpperCase()}`;
 
-    // Identifica o portal real da licitação (Nacional, Estatal, Plataforma Municipal ou Prefeitura)
+    // Identifica o portal real da licitação (Nacional, Estatal, Companhia de Saneamento, Plataforma Municipal ou Prefeitura)
     let portal = 'PNCP';
+    const isSaneamento =
+      orgaoUpper.includes('SANEAMENTO') ||
+      orgaoUpper.includes('COMPESA') ||
+      orgaoUpper.includes('EMBASA') ||
+      orgaoUpper.includes('SABESP') ||
+      orgaoUpper.includes('SANEPAR') ||
+      orgaoUpper.includes('COPASA') ||
+      orgaoUpper.includes('CESAN') ||
+      orgaoUpper.includes('CASAN') ||
+      orgaoUpper.includes('CAGECE') ||
+      orgaoUpper.includes('CAERN') ||
+      orgaoUpper.includes('CAESB') ||
+      orgaoUpper.includes('CORSAN') ||
+      orgaoUpper.includes('SANEAGO') ||
+      orgaoUpper.includes('CEDAE') ||
+      orgaoUpper.includes('DESO') ||
+      orgaoUpper.includes('CAGEPA') ||
+      orgaoUpper.includes('CASAL') ||
+      orgaoUpper.includes('CESAMA') ||
+      orgaoUpper.includes('SAAE') ||
+      orgaoUpper.includes('SANEP') ||
+      orgaoUpper.includes('SANEAR') ||
+      orgaoUpper.includes('DMAE');
+
     const isMunicipal =
       item.esfera_id === 'M' ||
       orgaoUpper.includes('MUNICIPIO') ||
@@ -178,6 +213,27 @@ export class PncpService {
       linkOrigemLower.includes('serpro.gov.br')
     ) {
       portal = 'Compras.gov.br';
+    } else if (isSaneamento) {
+      let sigla = 'Saneamento';
+      if (orgaoUpper.includes('COMPESA')) sigla = 'COMPESA (PE)';
+      else if (orgaoUpper.includes('EMBASA')) sigla = 'EMBASA (BA)';
+      else if (orgaoUpper.includes('SABESP')) sigla = 'SABESP (SP)';
+      else if (orgaoUpper.includes('SANEPAR')) sigla = 'SANEPAR (PR)';
+      else if (orgaoUpper.includes('COPASA')) sigla = 'COPASA (MG)';
+      else if (orgaoUpper.includes('CESAN')) sigla = 'CESAN (ES)';
+      else if (orgaoUpper.includes('CASAN')) sigla = 'CASAN (SC)';
+      else if (orgaoUpper.includes('CAGECE')) sigla = 'CAGECE (CE)';
+      else if (orgaoUpper.includes('CAERN')) sigla = 'CAERN (RN)';
+      else if (orgaoUpper.includes('CAESB')) sigla = 'CAESB (DF)';
+      else if (orgaoUpper.includes('CORSAN')) sigla = 'CORSAN (RS)';
+      else if (orgaoUpper.includes('SANEAGO')) sigla = 'SANEAGO (GO)';
+      else if (orgaoUpper.includes('CEDAE')) sigla = 'CEDAE (RJ)';
+      else if (orgaoUpper.includes('DESO')) sigla = 'DESO (SE)';
+      else if (orgaoUpper.includes('CAGEPA')) sigla = 'CAGEPA (PB)';
+      else if (orgaoUpper.includes('CASAL')) sigla = 'CASAL (AL)';
+      else if (orgaoUpper.includes('CESAMA')) sigla = 'CESAMA (MG)';
+      else if (orgaoUpper.includes('SAAE')) sigla = 'SAAE';
+      portal = `Saneamento — ${sigla}`;
     } else if (isMunicipal) {
       portal = `Prefeitura — ${item.municipio_nome || orgaoNome}`;
     }

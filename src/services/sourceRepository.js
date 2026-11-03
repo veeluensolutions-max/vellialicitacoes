@@ -1,20 +1,95 @@
 /**
- * VELLIA LICITAÇÕES - SOURCE REPOSITORY (PORTAIS CONECTADOS & PREFEITURAS DO BRASIL)
- * Gerencia os portais nacionais, estatais, plataformas municipais e sites de prefeituras conectados ao Vellia.
+ * VELLIA LICITAÇÕES - SOURCE REPOSITORY (PORTAIS CONECTADOS, COMPANHIAS DE SANEAMENTO & PREFEITURAS)
+ * Gerencia os portais nacionais, companhias estaduais de saneamento, plataformas municipais e prefeituras.
  */
 
 import { EventBus } from './eventBus.js';
 
-const SOURCES_STORAGE_KEY = 'vellia_sources_db_v3_municipal';
-const OLD_SOURCES_KEYS = ['vellia_sources_db_v1', 'vellia_sources_db_v2'];
+const SOURCES_STORAGE_KEY = 'vellia_sources_db_v4_saneamento';
+const OLD_SOURCES_KEYS = ['vellia_sources_db_v1', 'vellia_sources_db_v2', 'vellia_sources_db_v3_municipal'];
 
 export const DEFAULT_CONNECTED_PORTALS = [
+  // --- GRUPO 1: COMPANHIAS ESTADUAIS DE SANEAMENTO (ETE / ETA / ANÁLISES / ENGENHARIA) ---
+  {
+    id: 'source-saneamento-nordeste',
+    name: 'COMPESA (PE) & EMBASA (BA) — Companhias de Saneamento',
+    shortName: 'COMPESA & EMBASA',
+    category: 'SANEAMENTO',
+    type: 'Companhias Estaduais de Água, Esgoto e ETE/ETA (PE & BA)',
+    status: 'Conectado',
+    baseUrl: 'https://servicos.compesa.com.br/licitacoes/',
+    uf: 'PE',
+    city: 'Pernambuco (COMPESA) & Bahia (EMBASA)',
+    esfera: 'E',
+    searchFilter: 'companhia de saneamento',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Monitora licitações de operação e manutenção de ETE/ETA, elevatórias, análises ambientais e obras de saneamento na COMPESA e EMBASA.'
+  },
+  {
+    id: 'source-saneamento-cagece-caern',
+    name: 'CAGECE (CE), CAERN (RN), CAGEPA (PB), CASAL (AL) & DESO (SE)',
+    shortName: 'Saneamento Nordeste (CAGECE/CAERN)',
+    category: 'SANEAMENTO',
+    type: 'Companhias Estaduais de Saneamento do Nordeste',
+    status: 'Conectado',
+    baseUrl: 'https://www.cagece.com.br',
+    uf: 'CE',
+    city: 'Ceará, Rio Grande do Norte, Paraíba, Alagoas e Sergipe',
+    esfera: 'E',
+    searchFilter: 'CAGECE',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Captura editais de tratamento de água/esgoto, manutenção eletromecânica e controle ambiental nas estatais de saneamento do Nordeste.'
+  },
+  {
+    id: 'source-saneamento-sudeste',
+    name: 'SABESP (SP), COPASA (MG), CESAN (ES) & CEDAE (RJ)',
+    shortName: 'SABESP / COPASA / CESAN',
+    category: 'SANEAMENTO',
+    type: 'Companhias Estaduais de Saneamento do Sudeste',
+    status: 'Conectado',
+    baseUrl: 'https://www.cesan.com.br',
+    uf: 'SP',
+    city: 'São Paulo, Minas Gerais, Espírito Santo e Rio de Janeiro',
+    esfera: 'E',
+    searchFilter: 'CESAN',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Monitoramento ativo das grandes companhias de saneamento do Sudeste (SABESP, COPASA, CESAN, CESAMA e CEDAE).'
+  },
+  {
+    id: 'source-saneamento-sul-centro',
+    name: 'SANEPAR (PR), CASAN (SC), CORSAN (RS), SANEAGO (GO) & CAESB (DF)',
+    shortName: 'SANEPAR / CASAN / CAESB',
+    category: 'SANEAMENTO',
+    type: 'Companhias Estaduais de Saneamento do Sul e Centro-Oeste',
+    status: 'Conectado',
+    baseUrl: 'https://licitacoes.sanepar.com.br',
+    uf: 'PR',
+    city: 'Paraná, Santa Catarina, Rio Grande do Sul, Goiás e DF',
+    esfera: 'E',
+    searchFilter: 'CASAN',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Integração direta com editais da SANEPAR, CASAN, CORSAN, SANEAGO e CAESB para engenharia sanitária, ETE/ETA, resíduos e efluentes.'
+  },
+
+  // --- GRUPO 2: PREFEITURAS, SAAEs E PLATAFORMAS MUNICIPAIS ---
   {
     id: 'source-prefeituras-br',
     name: 'Rede Nacional de Prefeituras & SAAEs do Brasil',
     shortName: 'Prefeituras & SAAEs (Brasil)',
     category: 'PREFEITURA',
-    type: 'Portais de Prefeituras, Secretarias Municipais e Autarquias de Água/Esgoto (SAAE/SANEAR/DMAE)',
+    type: 'Portais de Prefeituras, Secretarias Municipais e Autarquias (SAAE/SANEAR/DMAE)',
     status: 'Conectado',
     baseUrl: 'https://pncp.gov.br/app/editais',
     uf: 'BR',
@@ -25,7 +100,7 @@ export const DEFAULT_CONNECTED_PORTALS = [
     lastSuccess: new Date().toISOString(),
     isActive: true,
     isCore: true,
-    description: 'Conexão direta com editais de serviços publicados por Prefeituras Municipais, Secretarias de Meio Ambiente/Obras e Serviços Autônomos de Água e Esgoto em todo o Brasil.'
+    description: 'Conexão direta com editais de serviços publicados por Prefeituras Municipais e Serviços Autônomos de Água e Esgoto (SAAE) em todo o Brasil.'
   },
   {
     id: 'source-portal-compras-publicas',
@@ -47,10 +122,10 @@ export const DEFAULT_CONNECTED_PORTALS = [
   },
   {
     id: 'source-bll-compras',
-    name: 'BLL Compras — Bolsa de Licitações (Prefeituras)',
-    shortName: 'BLL Compras (Prefeituras)',
+    name: 'BLL Compras & Licitanet / BNC (Bolsas de Licitações Municipais)',
+    shortName: 'BLL / Licitanet / BNC',
     category: 'PLATAFORMA_MUNICIPAL',
-    type: 'Sistema de Pregão Eletrônico Municipal',
+    type: 'Sistemas de Pregão Eletrônico Municipal',
     status: 'Conectado',
     baseUrl: 'https://bll.org.br',
     uf: 'BR',
@@ -61,25 +136,7 @@ export const DEFAULT_CONNECTED_PORTALS = [
     lastSuccess: new Date().toISOString(),
     isActive: true,
     isCore: true,
-    description: 'Conector ativo para editais de prefeituras e autarquias municipais que realizam pregões eletrônicos pela BLL Compras.'
-  },
-  {
-    id: 'source-licitanet-bnc',
-    name: 'Licitanet & BNC — Bolsa Nacional de Compras (Prefeituras)',
-    shortName: 'Licitanet / BNC Municipal',
-    category: 'PLATAFORMA_MUNICIPAL',
-    type: 'Plataformas de Licitações de Prefeituras e Consórcios Intermunicipais',
-    status: 'Conectado',
-    baseUrl: 'https://licitanet.com.br',
-    uf: 'BR',
-    city: 'Prefeituras Nordeste, MG, SP, GO e BA',
-    esfera: 'M',
-    searchFilter: 'prefeitura licenciamento ambiental',
-    lastSync: 'Sincronizado em tempo real',
-    lastSuccess: new Date().toISOString(),
-    isActive: true,
-    isCore: true,
-    description: 'Integração com editais publicados por prefeituras e consórcios públicos municipais via Licitanet e Bolsa Nacional de Compras (BNC).'
+    description: 'Conector ativo para editais de prefeituras e autarquias municipais que realizam pregões eletrônicos pela BLL Compras, Licitanet e BNC.'
   },
   {
     id: 'source-licitacoes-e-bb',
@@ -90,33 +147,17 @@ export const DEFAULT_CONNECTED_PORTALS = [
     status: 'Conectado',
     baseUrl: 'https://www.licitacoes-e.com.br',
     uf: 'BR',
-    city: 'Capitais, Grandes Prefeituras e Companhias de Saneamento',
+    city: 'Capitais, Grandes Prefeituras e Companhias Estaduais',
     esfera: 'ALL',
     searchFilter: 'estacao de tratamento de esgoto',
     lastSync: 'Sincronizado em tempo real',
     lastSuccess: new Date().toISOString(),
     isActive: true,
     isCore: true,
-    description: 'Monitora licitações de grandes prefeituras, capitais e companhias estaduais/municipais de água e saneamento (EMBASA, COMPESA, SABESP, SANEPAR, CESAN).'
+    description: 'Monitora licitações de grandes prefeituras, capitais e companhias estaduais/municipais de saneamento que operam pelo Banco do Brasil.'
   },
-  {
-    id: 'source-polos-municipais',
-    name: 'Prefeituras de Polos Industriais & Portuários (PE, BA, RJ, SP, ES, RS)',
-    shortName: 'Prefeituras Polos Industriais',
-    category: 'PREFEITURA',
-    type: 'Prefeituras de Ipojuca, Recife, Camaçari, Macaé, Santos, Serra e Canoas',
-    status: 'Conectado',
-    baseUrl: 'https://pncp.gov.br/app/editais',
-    uf: 'BR',
-    city: 'Ipojuca/Recife (PE), Camaçari (BA), Macaé (RJ), Serra (ES), Santos (SP)',
-    esfera: 'M',
-    searchFilter: 'prefeitura estacao de tratamento de esgoto',
-    lastSync: 'Sincronizado em tempo real',
-    lastSuccess: new Date().toISOString(),
-    isActive: true,
-    isCore: false,
-    description: 'Monitoramento dedicado às prefeituras de municípios com forte atividade industrial, portuária e ambiental.'
-  },
+
+  // --- GRUPO 3: PORTAIS NACIONAIS E ESTATAIS ---
   {
     id: 'source-pncp',
     name: 'PNCP — Portal Nacional de Contratações Públicas',
@@ -221,30 +262,6 @@ export const QUICK_PREFEITURA_SUGGESTIONS = [
     esfera: 'M',
     searchFilter: 'municipio MG ambiental',
     description: 'Monitoramento de editais das prefeituras e SAAEs de Minas Gerais.'
-  },
-  {
-    name: 'Prefeituras do Rio de Janeiro & Espírito Santo (Macaé, Duque de Caxias, Serra, Vitória)',
-    shortName: 'Prefeituras RJ & ES',
-    category: 'PREFEITURA',
-    type: 'Portais de Licitações Municipais — RJ e ES',
-    baseUrl: 'https://pncp.gov.br/app/editais',
-    uf: 'BR',
-    city: 'Municípios de RJ e ES',
-    esfera: 'M',
-    searchFilter: 'municipio Serra efluentes',
-    description: 'Monitoramento de editais municipais nos polos industriais e portuários do RJ e ES.'
-  },
-  {
-    name: 'Prefeituras do Sul (PR, SC, RS — Curitiba, Joinville, Capivari, Canoas)',
-    shortName: 'Prefeituras Região Sul',
-    category: 'PREFEITURA',
-    type: 'Portais de Licitações Municipais — PR, SC e RS',
-    baseUrl: 'https://pncp.gov.br/app/editais',
-    uf: 'BR',
-    city: 'Municípios do PR, SC e RS',
-    esfera: 'M',
-    searchFilter: 'municipio SC efluentes',
-    description: 'Monitoramento de editais das prefeituras e autarquias municipais da Região Sul.'
   }
 ];
 

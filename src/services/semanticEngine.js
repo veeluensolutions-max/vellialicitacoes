@@ -109,9 +109,9 @@ export const SERVICE_CATALOG = [
     category: 'Monitoramento Ambiental',
     priority: 'Média',
     strategicWeight: 8,
-    technicalDescription: 'Campanhas periódicas de fiscalização e conformidade com condicionantes de Licenças Ambientais (LP, LI, LO).',
-    keywords: ['monitoramento ambiental', 'indicadores ambientais', 'relatório de conformidade', 'condicionantes ambientais', 'licença de operação'],
-    synonyms: ['acompanhamento ambiental', 'campanha ambiental periódica', 'gestão de conformidade ambiental'],
+    technicalDescription: 'Campanhas periódicas de fiscalização e conformidade com condicionantes de Licenças Ambientais (LP, LI, LO) e análises ambientais.',
+    keywords: ['monitoramento ambiental', 'indicadores ambientais', 'relatório de conformidade', 'condicionantes ambientais', 'licença de operação', 'análise de água', 'análise laboratorial', 'coleta e análise', 'qualidade da água', 'resíduos orgânicos', 'gestão ambiental'],
+    synonyms: ['acompanhamento ambiental', 'campanha ambiental periódica', 'gestão de conformidade ambiental', 'monitoramento de recursos hídricos'],
     editalPhrases: ['prestação de serviços de monitoramento ambiental contínuo']
   },
   {
@@ -175,7 +175,7 @@ export const SERVICE_CATALOG = [
     priority: 'Alta',
     strategicWeight: 10,
     technicalDescription: 'Operação contínua de Estações de Tratamento de Esgoto e Efluentes com dosagem química, controle de lodo e análises laboratoriais.',
-    keywords: ['operação de ETE', 'estação de tratamento de esgoto', 'esgoto sanitário', 'efluentes sanitários', 'tratamento biológico', 'lodos ativados', 'descarte de efluente', 'operador de ETE', 'ETDI', 'sistema de tratamento de esgoto'],
+    keywords: ['operação de ETE', 'estação de tratamento de esgoto', 'esgoto sanitário', 'efluentes sanitários', 'tratamento biológico', 'lodos ativados', 'descarte de efluente', 'operador de ETE', 'ETDI', 'sistema de tratamento de esgoto', 'esgotamento sanitário', 'saneamento', 'limpa fossa', 'estação elevatória'],
     synonyms: ['gestão operacional de ETE', 'condução operacional de sistema de tratamento de esgoto', 'acompanhamento de tratamento de esgoto sanitário', 'operação de estação de tratamento'],
     editalPhrases: [
       'operação do sistema de tratamento de esgoto sanitário',
