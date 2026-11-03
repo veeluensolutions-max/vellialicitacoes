@@ -12,20 +12,24 @@ const PNCP_PROXY_BASE = '/api-pncp/v1';
 const PNCP_DIRECT_BASE = 'https://pncp.gov.br/api/consulta/v1';
 const PNCP_SEARCH_API = 'https://pncp.gov.br/api/search/';
 
-// Termos reais dos serviços das 2 empresas para varredura em tempo real de editais abertos
+// Termos reais dos serviços das 2 empresas para varredura em tempo real de editais abertos (Nacionais + Prefeituras/SAAEs)
 export const REALTIME_SERVICE_SEARCH_QUERIES = [
-  // Veeluen Solutions
+  // Veeluen Solutions (Nacional + Prefeituras / SAAEs)
   'tratamento de efluentes',
+  'prefeitura tratamento de efluentes',
   'estacao de tratamento de esgoto',
-  'estacao de tratamento de agua',
+  'prefeitura estacao de tratamento de esgoto',
+  'SAAE tratamento de agua',
   'vasos de pressao',
   'caldeira',
   'SPDA',
-  // Excelência Ambiental
+  // Excelência Ambiental (Nacional + Prefeituras / Secretarias Municipais)
   'emissoes atmosfericas',
   'monitoramento ambiental',
+  'prefeitura monitoramento ambiental',
   'qualidade do ar',
   'licenciamento ambiental',
+  'prefeitura licenciamento ambiental',
   'ruido ambiental',
   'amostragem isocinetica'
 ];
@@ -96,7 +100,7 @@ export class PncpService {
     const url = `${PNCP_SEARCH_API}?${params.toString()}`;
 
     let lastErr = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15000);
       try {
@@ -116,7 +120,7 @@ export class PncpService {
       } catch (err) {
         clearTimeout(timeout);
         lastErr = err;
-        await new Promise(r => setTimeout(r, 400 * attempt));
+        await new Promise(r => setTimeout(r, 600 * attempt));
       }
     }
     throw lastErr || new Error('Falha na consulta ao PNCP');

@@ -1,19 +1,128 @@
 /**
- * VELLIA LICITAÇÕES - SOURCE REPOSITORY (PORTAIS CONECTADOS & PREFEITURAS)
+ * VELLIA LICITAÇÕES - SOURCE REPOSITORY (PORTAIS CONECTADOS & PREFEITURAS DO BRASIL)
  * Gerencia os portais nacionais, estatais, plataformas municipais e sites de prefeituras conectados ao Vellia.
  */
 
 import { EventBus } from './eventBus.js';
 
-const SOURCES_STORAGE_KEY = 'vellia_sources_db_v2';
+const SOURCES_STORAGE_KEY = 'vellia_sources_db_v3_municipal';
+const OLD_SOURCES_KEYS = ['vellia_sources_db_v1', 'vellia_sources_db_v2'];
 
 export const DEFAULT_CONNECTED_PORTALS = [
   {
+    id: 'source-prefeituras-br',
+    name: 'Rede Nacional de Prefeituras & SAAEs do Brasil',
+    shortName: 'Prefeituras & SAAEs (Brasil)',
+    category: 'PREFEITURA',
+    type: 'Portais de Prefeituras, Secretarias Municipais e Autarquias de Água/Esgoto (SAAE/SANEAR/DMAE)',
+    status: 'Conectado',
+    baseUrl: 'https://pncp.gov.br/app/editais',
+    uf: 'BR',
+    city: 'Todos os 5.570 Municípios',
+    esfera: 'M',
+    searchFilter: 'MUNICIPIO',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Conexão direta com editais de serviços publicados por Prefeituras Municipais, Secretarias de Meio Ambiente/Obras e Serviços Autônomos de Água e Esgoto em todo o Brasil.'
+  },
+  {
+    id: 'source-portal-compras-publicas',
+    name: 'Portal de Compras Públicas (Rede de Prefeituras)',
+    shortName: 'Portal de Compras Públicas',
+    category: 'PLATAFORMA_MUNICIPAL',
+    type: 'Plataforma Oficial de Licitações Municipais (+2.500 Prefeituras)',
+    status: 'Conectado',
+    baseUrl: 'https://www.portaldecompraspublicas.com.br',
+    uf: 'BR',
+    city: 'Prefeituras Conveniadas (27 UFs)',
+    esfera: 'M',
+    searchFilter: 'prefeitura tratamento de efluentes',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Principal plataforma utilizada por prefeituras brasileiras para pregões eletrônicos de engenharia, operação de ETE/ETA e monitoramento ambiental.'
+  },
+  {
+    id: 'source-bll-compras',
+    name: 'BLL Compras — Bolsa de Licitações (Prefeituras)',
+    shortName: 'BLL Compras (Prefeituras)',
+    category: 'PLATAFORMA_MUNICIPAL',
+    type: 'Sistema de Pregão Eletrônico Municipal',
+    status: 'Conectado',
+    baseUrl: 'https://bll.org.br',
+    uf: 'BR',
+    city: 'Prefeituras Sul, Sudeste, Centro-Oeste e Nordeste',
+    esfera: 'M',
+    searchFilter: 'prefeitura monitoramento ambiental',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Conector ativo para editais de prefeituras e autarquias municipais que realizam pregões eletrônicos pela BLL Compras.'
+  },
+  {
+    id: 'source-licitanet-bnc',
+    name: 'Licitanet & BNC — Bolsa Nacional de Compras (Prefeituras)',
+    shortName: 'Licitanet / BNC Municipal',
+    category: 'PLATAFORMA_MUNICIPAL',
+    type: 'Plataformas de Licitações de Prefeituras e Consórcios Intermunicipais',
+    status: 'Conectado',
+    baseUrl: 'https://licitanet.com.br',
+    uf: 'BR',
+    city: 'Prefeituras Nordeste, MG, SP, GO e BA',
+    esfera: 'M',
+    searchFilter: 'prefeitura licenciamento ambiental',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Integração com editais publicados por prefeituras e consórcios públicos municipais via Licitanet e Bolsa Nacional de Compras (BNC).'
+  },
+  {
+    id: 'source-licitacoes-e-bb',
+    name: 'Licitações-e (Banco do Brasil — Prefeituras & Saneamento)',
+    shortName: 'Licitações-e (BB)',
+    category: 'PLATAFORMA_MUNICIPAL',
+    type: 'Sistema Eletrônico de Licitações do Banco do Brasil',
+    status: 'Conectado',
+    baseUrl: 'https://www.licitacoes-e.com.br',
+    uf: 'BR',
+    city: 'Capitais, Grandes Prefeituras e Companhias de Saneamento',
+    esfera: 'ALL',
+    searchFilter: 'estacao de tratamento de esgoto',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: true,
+    description: 'Monitora licitações de grandes prefeituras, capitais e companhias estaduais/municipais de água e saneamento (EMBASA, COMPESA, SABESP, SANEPAR, CESAN).'
+  },
+  {
+    id: 'source-polos-municipais',
+    name: 'Prefeituras de Polos Industriais & Portuários (PE, BA, RJ, SP, ES, RS)',
+    shortName: 'Prefeituras Polos Industriais',
+    category: 'PREFEITURA',
+    type: 'Prefeituras de Ipojuca, Recife, Camaçari, Macaé, Santos, Serra e Canoas',
+    status: 'Conectado',
+    baseUrl: 'https://pncp.gov.br/app/editais',
+    uf: 'BR',
+    city: 'Ipojuca/Recife (PE), Camaçari (BA), Macaé (RJ), Serra (ES), Santos (SP)',
+    esfera: 'M',
+    searchFilter: 'prefeitura estacao de tratamento de esgoto',
+    lastSync: 'Sincronizado em tempo real',
+    lastSuccess: new Date().toISOString(),
+    isActive: true,
+    isCore: false,
+    description: 'Monitoramento dedicado às prefeituras de municípios com forte atividade industrial, portuária e ambiental.'
+  },
+  {
     id: 'source-pncp',
     name: 'PNCP — Portal Nacional de Contratações Públicas',
-    shortName: 'PNCP',
+    shortName: 'PNCP Nacional',
     category: 'NACIONAL',
-    type: 'API Oficial Nacional (Federal, Estadual e Municipal)',
+    type: 'API Oficial Nacional (União, Estados e Municípios — Lei 14.133/2021)',
     status: 'Conectado',
     baseUrl: 'https://pncp.gov.br/app/editais',
     uf: 'BR',
@@ -24,14 +133,14 @@ export const DEFAULT_CONNECTED_PORTALS = [
     lastSuccess: new Date().toISOString(),
     isActive: true,
     isCore: true,
-    description: 'Base centralizadora obrigatória da Nova Lei de Licitações (Lei 14.133/2021) para União, Estados e Prefeituras.'
+    description: 'Base centralizadora oficial de todos os editais publicados por órgãos públicos federais, estaduais e prefeituras municipais.'
   },
   {
     id: 'source-comprasgov',
-    name: 'Compras.gov.br (Comprasnet)',
+    name: 'Compras.gov.br (Governo Federal & Prefeituras Aderentes)',
     shortName: 'Compras.gov.br',
     category: 'FEDERAL',
-    type: 'Portal de Compras do Governo Federal e Municípios Aderentes',
+    type: 'Portal de Compras do Governo Federal e Municípios Conveniados',
     status: 'Conectado',
     baseUrl: 'https://www.gov.br/compras/pt-br',
     uf: 'BR',
@@ -42,7 +151,7 @@ export const DEFAULT_CONNECTED_PORTALS = [
     lastSuccess: new Date().toISOString(),
     isActive: true,
     isCore: true,
-    description: 'Pregões eletrônicos e dispensas eletrônicas de órgãos federais, forças armadas, universidades e prefeituras conveniadas.'
+    description: 'Pregões eletrônicos e contratações diretas de órgãos federais, autarquias e prefeituras que operam no Compras.gov.br.'
   },
   {
     id: 'source-petronect',
@@ -61,123 +170,81 @@ export const DEFAULT_CONNECTED_PORTALS = [
     isActive: true,
     isCore: true,
     description: 'Licitações eletrônicas (Lei 13.303) da Petrobras, Transpetro e subsidiárias para engenharia, NR-13, ETE e meio ambiente.'
-  },
-  {
-    id: 'source-prefeituras-br',
-    name: 'Rede Nacional de Prefeituras & SAAEs (Municípios)',
-    shortName: 'Prefeituras / Municipal',
-    category: 'PREFEITURA',
-    type: 'Portais de Prefeituras, Secretarias Municipais e Autarquias (SAAE/SANEAR)',
-    status: 'Conectado',
-    baseUrl: 'https://pncp.gov.br/app/editais',
-    uf: 'BR',
-    city: 'Todos os Municípios Brasileiros',
-    esfera: 'M',
-    searchFilter: 'MUNICIPIO',
-    lastSync: 'Sincronizado em tempo real',
-    lastSuccess: new Date().toISOString(),
-    isActive: true,
-    isCore: true,
-    description: 'Captura editais de serviços publicados por Prefeituras Municipais e Serviços Autônomos de Água e Esgoto (SAAE) em todo o Brasil.'
-  },
-  {
-    id: 'source-portal-compras-publicas',
-    name: 'Portal de Compras Públicas (Rede de Prefeituras)',
-    shortName: 'Portal de Compras Públicas',
-    category: 'PLATAFORMA_MUNICIPAL',
-    type: 'Plataforma de Licitações Municipais (+2.500 Prefeituras)',
-    status: 'Conectado',
-    baseUrl: 'https://www.portaldecompraspublicas.com.br',
-    uf: 'BR',
-    city: 'Municípios Conveniados',
-    esfera: 'M',
-    searchFilter: 'portaldecompraspublicas',
-    lastSync: 'Sincronizado em tempo real',
-    lastSuccess: new Date().toISOString(),
-    isActive: true,
-    isCore: false,
-    description: 'Plataforma utilizada por milhares de prefeituras brasileiras para pregões eletrônicos de engenharia, saneamento e meio ambiente.'
-  },
-  {
-    id: 'source-bll-licitanet',
-    name: 'BLL Compras / Licitanet / BNC (Portais Municipais)',
-    shortName: 'BLL / Licitanet / BNC',
-    category: 'PLATAFORMA_MUNICIPAL',
-    type: 'Bolsas de Licitações Municipais e Estaduais',
-    status: 'Conectado',
-    baseUrl: 'https://bll.org.br',
-    uf: 'BR',
-    city: 'Municípios Conveniados',
-    esfera: 'M',
-    searchFilter: 'bll',
-    lastSync: 'Sincronizado em tempo real',
-    lastSuccess: new Date().toISOString(),
-    isActive: true,
-    isCore: false,
-    description: 'Conector para editais de prefeituras operados via BLL Compras, Licitanet e Bolsa Nacional de Compras (BNC).'
   }
 ];
 
 export const QUICK_PREFEITURA_SUGGESTIONS = [
   {
-    name: 'Prefeitura Municipal de Ipojuca - PE',
-    shortName: 'Prefeitura de Ipojuca - PE',
+    name: 'Prefeituras de Pernambuco (Recife, Ipojuca, Jaboatão, Caruaru, Petrolina)',
+    shortName: 'Prefeituras de PE',
     category: 'PREFEITURA',
-    type: 'Portal de Licitações Municipal (Polo Suape / PE)',
-    baseUrl: 'https://www.ipojuca.pe.gov.br',
+    type: 'Portais de Licitações Municipais — Pernambuco',
+    baseUrl: 'https://pncp.gov.br/app/editais',
     uf: 'PE',
-    city: 'Ipojuca',
+    city: 'Municípios de Pernambuco',
     esfera: 'M',
-    searchFilter: 'Ipojuca',
-    description: 'Monitoramento de editais de engenharia, saneamento e meio ambiente do município de Ipojuca - PE.'
+    searchFilter: 'municipio PE ambiental',
+    description: 'Monitoramento de licitações das prefeituras de Pernambuco para engenharia, ETE/ETA, NR-13 e meio ambiente.'
   },
   {
-    name: 'Prefeitura do Recife - PE (Portal de Licitações)',
-    shortName: 'Prefeitura do Recife - PE',
+    name: 'Prefeituras da Bahia (Salvador, Camaçari, Feira de Santana, Candeias)',
+    shortName: 'Prefeituras da BA',
     category: 'PREFEITURA',
-    type: 'Portal de Compras e Licitações do Recife',
-    baseUrl: 'https://recife.pe.gov.br',
-    uf: 'PE',
-    city: 'Recife',
-    esfera: 'M',
-    searchFilter: 'Recife',
-    description: 'Monitoramento de licitações da Prefeitura do Recife, EMLURB e autarquias municipais.'
-  },
-  {
-    name: 'Prefeitura Municipal de Camaçari - BA',
-    shortName: 'Prefeitura de Camaçari - BA',
-    category: 'PREFEITURA',
-    type: 'Portal de Compras Municipal (Polo Industrial Camaçari)',
-    baseUrl: 'https://www.camacari.ba.gov.br',
+    type: 'Portais de Licitações Municipais — Bahia',
+    baseUrl: 'https://pncp.gov.br/app/editais',
     uf: 'BA',
-    city: 'Camaçari',
+    city: 'Municípios da Bahia',
     esfera: 'M',
-    searchFilter: 'Camacari',
-    description: 'Monitoramento de editais municipais no Polo Industrial de Camaçari - BA.'
+    searchFilter: 'municipio BA efluentes',
+    description: 'Monitoramento de editais das prefeituras e SAAEs da Bahia.'
   },
   {
-    name: 'Prefeitura Municipal de Macaé - RJ',
-    shortName: 'Prefeitura de Macaé - RJ',
+    name: 'Prefeituras de São Paulo (Capital, ABC, Santos, Campinas, Interior)',
+    shortName: 'Prefeituras de SP',
     category: 'PREFEITURA',
-    type: 'Portal de Licitações Municipal (Polo Offshore)',
-    baseUrl: 'https://www.macae.rj.gov.br',
-    uf: 'RJ',
-    city: 'Macaé',
+    type: 'Portais de Licitações Municipais — São Paulo',
+    baseUrl: 'https://pncp.gov.br/app/editais',
+    uf: 'SP',
+    city: 'Municípios de São Paulo',
     esfera: 'M',
-    searchFilter: 'Macae',
-    description: 'Editais de serviços de engenharia, ETE e monitoramento ambiental em Macaé - RJ.'
+    searchFilter: 'municipio SP tratamento',
+    description: 'Monitoramento de editais das prefeituras e autarquias municipais do Estado de São Paulo.'
   },
   {
-    name: 'Licitações-e (Banco do Brasil — Prefeituras & Estados)',
-    shortName: 'Licitações-e (BB)',
-    category: 'PLATAFORMA_MUNICIPAL',
-    type: 'Sistema Eletrônico de Licitações do Banco do Brasil',
-    baseUrl: 'https://www.licitacoes-e.com.br',
+    name: 'Prefeituras de Minas Gerais (BH, Betim, Contagem, Uberlândia, Juiz de Fora)',
+    shortName: 'Prefeituras de MG',
+    category: 'PREFEITURA',
+    type: 'Portais de Licitações Municipais — Minas Gerais',
+    baseUrl: 'https://pncp.gov.br/app/editais',
+    uf: 'MG',
+    city: 'Municípios de Minas Gerais',
+    esfera: 'M',
+    searchFilter: 'municipio MG ambiental',
+    description: 'Monitoramento de editais das prefeituras e SAAEs de Minas Gerais.'
+  },
+  {
+    name: 'Prefeituras do Rio de Janeiro & Espírito Santo (Macaé, Duque de Caxias, Serra, Vitória)',
+    shortName: 'Prefeituras RJ & ES',
+    category: 'PREFEITURA',
+    type: 'Portais de Licitações Municipais — RJ e ES',
+    baseUrl: 'https://pncp.gov.br/app/editais',
     uf: 'BR',
-    city: 'Nacional (Prefeituras e Governos Estaduais)',
-    esfera: 'ALL',
-    searchFilter: 'licitacoes-e',
-    description: 'Editais de prefeituras, companhias estaduais de saneamento e órgãos públicos que operam pelo Licitações-e.'
+    city: 'Municípios de RJ e ES',
+    esfera: 'M',
+    searchFilter: 'municipio Serra efluentes',
+    description: 'Monitoramento de editais municipais nos polos industriais e portuários do RJ e ES.'
+  },
+  {
+    name: 'Prefeituras do Sul (PR, SC, RS — Curitiba, Joinville, Capivari, Canoas)',
+    shortName: 'Prefeituras Região Sul',
+    category: 'PREFEITURA',
+    type: 'Portais de Licitações Municipais — PR, SC e RS',
+    baseUrl: 'https://pncp.gov.br/app/editais',
+    uf: 'BR',
+    city: 'Municípios do PR, SC e RS',
+    esfera: 'M',
+    searchFilter: 'municipio SC efluentes',
+    description: 'Monitoramento de editais das prefeituras e autarquias municipais da Região Sul.'
   }
 ];
 
@@ -189,6 +256,11 @@ export class SourceRepository {
   init() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
+        for (const oldKey of OLD_SOURCES_KEYS) {
+          try {
+            window.localStorage.removeItem(oldKey);
+          } catch {}
+        }
         const stored = window.localStorage.getItem(SOURCES_STORAGE_KEY);
         if (stored) {
           const parsed = JSON.parse(stored);

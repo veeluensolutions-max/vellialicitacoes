@@ -138,11 +138,25 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
         (o.url || '').toLowerCase().includes('portaldecompraspublicas')
       ).length;
     }
-    if (id === 'source-bll-licitanet') {
+    if (id === 'source-bll-compras' || id === 'source-licitanet-bnc' || id === 'source-bll-licitanet') {
       return opportunities.filter(o => {
         const u = (o.url || '').toLowerCase();
         const p = (o.portal || '').toLowerCase();
         return p.includes('bll') || p.includes('licitanet') || u.includes('bll') || u.includes('licitanet') || u.includes('bnc');
+      }).length;
+    }
+    if (id === 'source-licitacoes-e-bb') {
+      return opportunities.filter(o => {
+        const u = (o.url || '').toLowerCase();
+        const p = (o.portal || '').toLowerCase();
+        const c = (o.client || '').toUpperCase();
+        return p.includes('licitações-e') || u.includes('licitacoes-e') || c.includes('SANEAMENTO') || c.includes('SAAE') || c.includes('SANEAR');
+      }).length;
+    }
+    if (id === 'source-polos-municipais') {
+      return opportunities.filter(o => {
+        const c = (o.client || '').toUpperCase();
+        return c.includes('MUNICIPIO') || c.includes('PREFEITURA') || c.includes('SAAE') || c.includes('SANEAR');
       }).length;
     }
 
@@ -761,6 +775,156 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
           );
         })}
       </div>
+
+      {/* PREFEITURAS E ÓRGÃOS MUNICIPAIS COM EDITAIS ABERTOS CAPTURADOS EM TEMPO REAL */}
+      {(() => {
+        const municipalOpps = opportunities.filter(o => {
+          const clientUp = (o.client || '').toUpperCase();
+          const portalUp = (o.portal || '').toUpperCase();
+          return (
+            o.isMunicipal === true ||
+            o.esfera === 'M' ||
+            portalUp.includes('PREFEITURA') ||
+            portalUp.includes('COMPRAS PÚBLICAS') ||
+            portalUp.includes('BLL') ||
+            clientUp.includes('MUNICIPIO') ||
+            clientUp.includes('PREFEITURA') ||
+            clientUp.includes('SAAE') ||
+            clientUp.includes('SANEAR') ||
+            clientUp.includes('SANEAMENTO') ||
+            clientUp.includes('AUTONOMO DE AGUA')
+          );
+        });
+
+        if (municipalOpps.length === 0) return null;
+
+        return (
+          <div style={{
+            background: 'rgba(15, 23, 42, 0.82)',
+            border: '1px solid rgba(16, 185, 129, 0.25)',
+            borderRadius: '12px',
+            padding: '18px 20px',
+            marginBottom: '24px'
+          }}>
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '10px',
+              marginBottom: '14px'
+            }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Building2 size={18} color="#10b981" />
+                  <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#f8fafc' }}>
+                    Prefeituras e Autarquias Municipais com Licitações Abertas Agora ({municipalOpps.length})
+                  </h3>
+                </div>
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>
+                  Municípios brasileiros com editais reais em aberto alinhados aos serviços da Veeluen Solutions e Excelência Ambiental.
+                </p>
+              </div>
+            </div>
+
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+              gap: '12px'
+            }}>
+              {municipalOpps.map(opp => (
+                <div
+                  key={opp.id}
+                  style={{
+                    background: 'rgba(2, 6, 23, 0.65)',
+                    border: '1px solid rgba(148, 163, 184, 0.14)',
+                    borderRadius: '10px',
+                    padding: '13px 15px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '10px'
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                      <span style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        padding: '3px 8px',
+                        borderRadius: '5px',
+                        background: 'rgba(16, 185, 129, 0.14)',
+                        color: '#10b981'
+                      }}>
+                        {opp.portal}
+                      </span>
+                      <span style={{ fontSize: '0.74rem', color: '#38bdf8', fontWeight: 600 }}>
+                        {opp.location}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#f8fafc', marginBottom: '4px' }}>
+                      {opp.client}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.35 }}>
+                      {(opp.object || opp.title || '').slice(0, 110)}{(opp.object || '').length > 110 ? '...' : ''}
+                    </div>
+                  </div>
+
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    paddingTop: '8px',
+                    borderTop: '1px solid rgba(148, 163, 184, 0.1)',
+                    fontSize: '0.76rem'
+                  }}>
+                    <span style={{ color: '#94a3b8' }}>
+                      Encerra: <strong style={{ color: '#e2e8f0' }}>{opp.endDate}</strong> ({opp.daysLeft}d)
+                    </span>
+
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        onClick={() => onNavigateToOpportunities && onNavigateToOpportunities({ searchQuery: opp.client })}
+                        style={{
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid rgba(56, 189, 248, 0.3)',
+                          background: 'rgba(56, 189, 248, 0.12)',
+                          color: '#38bdf8',
+                          fontSize: '0.74rem',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Ver Edital
+                      </button>
+                      {opp.url && (
+                        <a
+                          href={opp.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            padding: '5px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid rgba(148, 163, 184, 0.2)',
+                            color: '#94a3b8',
+                            display: 'inline-flex',
+                            alignItems: 'center'
+                          }}
+                          title="Abrir portal oficial da licitação"
+                        >
+                          <ExternalLink size={12} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* SUGESTÕES RÁPIDAS DE PREFEITURAS E PORTAIS PARA CONECTAR COM 1 CLIQUE */}
       {availableSuggestions.length > 0 && (
