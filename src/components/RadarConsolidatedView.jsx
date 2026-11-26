@@ -1,15 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Radar as RadarIcon, 
-  Search, 
-  Building2, 
-  ArrowRight, 
-  ExternalLink, 
-  CheckCircle2, 
-  Clock, 
-  RefreshCw,
-  Globe2,
-  FileText
+import {
+  ArrowRight,
+  ExternalLink,
+  CheckCircle2,
+  Clock,
+  Globe2
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { SERVICE_CATALOG } from '../services/semanticEngine';
@@ -17,22 +12,14 @@ import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import PncpIntegrationModal from './PncpIntegrationModal';
 import OpportunityDetailModal from './OpportunityDetailModal';
 
-export default function RadarConsolidatedView({ 
+export default function RadarConsolidatedView({
   onNavigateToOpportunities,
   selectedCompanyScope = 'ALL',
-  searchQuery = '',
-  setSearchQuery,
-  onRefresh,
-  isSyncing = false
+  searchQuery = ''
 }) {
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
-  const [localSearch, setLocalSearch] = useState(searchQuery || '');
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
-
-  useEffect(() => {
-    setLocalSearch(searchQuery || '');
-  }, [searchQuery]);
 
   const reloadData = () => {
     setOpportunities(OpportunityService.listAll());
@@ -43,13 +30,11 @@ export default function RadarConsolidatedView({
     return unsub;
   }, []);
 
-  // Serviços de cada empresa vindos do catálogo oficial
   const veeluenServices = SERVICE_CATALOG.filter(s => s.company === 'Veeluen Solutions');
   const excelenciaServices = SERVICE_CATALOG.filter(s => s.company === 'Excelência Ambiental');
 
-  // Filtro rápido por texto se o usuário digitou algo na busca
   const matchesSearch = (opp) => {
-    const q = (localSearch || '').trim().toLowerCase();
+    const q = (searchQuery || '').trim().toLowerCase();
     if (!q) return true;
     return (
       (opp.number || '').toLowerCase().includes(q) ||
@@ -68,7 +53,13 @@ export default function RadarConsolidatedView({
     o => (o.recommendedCompany || '').toLowerCase().includes('excel') && matchesSearch(o)
   );
 
-  // Conta quantos editais batem com um serviço específico
+  const isParticipating = (opp) => {
+    return opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
+  };
+
+  const urgentCount = opportunities.filter(o => (o.daysLeft ?? 99) <= 5).length;
+  const goTotalAll = opportunities.filter(isParticipating).length;
+
   const countByService = (companyOpps, service) => {
     const sName = service.name.toLowerCase();
     return companyOpps.filter(opp => {
@@ -77,10 +68,6 @@ export default function RadarConsolidatedView({
       if (primary === sName || primary.includes(sName)) return true;
       return (service.keywords || []).some(kw => obj.includes(kw.toLowerCase()));
     }).length;
-  };
-
-  const isParticipating = (opp) => {
-    return opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
   };
 
   const handleToggleConcorrer = (e, opp) => {
@@ -114,25 +101,14 @@ export default function RadarConsolidatedView({
     }
   };
 
-  const handleSearchFormSubmit = (e) => {
-    e.preventDefault();
-    if (setSearchQuery) setSearchQuery(localSearch);
-    if (onNavigateToOpportunities) {
-      onNavigateToOpportunities({
-        searchQuery: localSearch
-      });
-    }
-  };
-
   const companiesToRender = [
     ...(selectedCompanyScope === 'ALL' || selectedCompanyScope === 'veeluen-solutions'
       ? [{
           id: 'veeluen-solutions',
           name: 'Veeluen Solutions',
-          subtitle: 'Operação e Manutenção de ETE/ETA, Tratamento de Efluentes, NR-13, Caldeiras, Vasos de Pressão e SPDA',
-          accent: '#38BDF8',
-          accentBg: 'rgba(56, 189, 248, 0.1)',
-          borderColor: 'rgba(56, 189, 248, 0.3)',
+          subtitle: 'Operação de ETE/ETA, Tratamento de Efluentes, NR-13, Caldeiras, Vasos de Pressão e SPDA',
+          dotColor: 'var(--company-veeluen)',
+          tagClass: 'v-tag-veeluen',
           services: veeluenServices,
           opps: veeluenOpps
         }]
@@ -141,10 +117,9 @@ export default function RadarConsolidatedView({
       ? [{
           id: 'excelencia-ambiental',
           name: 'Excelência Ambiental',
-          subtitle: 'Emissões Atmosféricas, Amostragem Isocinética, Modelagem AERMOD, Qualidade do Ar, Ruído e Consultoria',
-          accent: '#10B981',
-          accentBg: 'rgba(16, 185, 129, 0.1)',
-          borderColor: 'rgba(16, 185, 129, 0.3)',
+          subtitle: 'Emissões Atmosféricas, Amostragem Isocinética, Qualidade do Ar, Ruído e Licenciamento',
+          dotColor: 'var(--company-excelencia)',
+          tagClass: 'v-tag-excelencia',
           services: excelenciaServices,
           opps: excelenciaOpps
         }]
@@ -152,243 +127,146 @@ export default function RadarConsolidatedView({
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* BARRA PRINCIPAL DO RADAR DE BUSCA DE SERVIÇOS */}
-      <div style={{
-        background: '#0F172A',
-        border: '1px solid rgba(148, 163, 184, 0.18)',
-        borderRadius: '14px',
-        padding: '20px 24px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px'
-      }}>
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '12px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '10px',
-              background: 'rgba(2, 132, 199, 0.15)',
-              border: '1px solid rgba(56, 189, 248, 0.35)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#38BDF8'
-            }}>
-              <RadarIcon size={22} />
-            </div>
-            <div>
-              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#F8FAFC', margin: '0 0 3px 0' }}>
-                Radar de Busca de Serviços por Empresa
-              </h2>
-              <p style={{ fontSize: '13px', color: '#94A3B8', margin: 0 }}>
-                Busque serviços alinhados à <strong>Veeluen Solutions</strong> e <strong>Excelência Ambiental</strong> nos portais Petronect, PNCP e Compras.gov.br.
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setIsPncpModalOpen(true)}
-              style={{
-                background: 'rgba(16, 185, 129, 0.12)',
-                border: '1px solid rgba(16, 185, 129, 0.4)',
-                color: '#34D399',
-                borderRadius: '8px',
-                padding: '8px 14px',
-                fontSize: '12px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              <Globe2 size={15} />
-              <span>Busca Ao Vivo no PNCP</span>
-            </button>
-
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={() => onRefresh()}
-                disabled={isSyncing}
-                style={{
-                  background: '#0284C7',
-                  border: '1px solid rgba(56, 189, 248, 0.4)',
-                  color: '#FFFFFF',
-                  borderRadius: '8px',
-                  padding: '8px 14px',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  cursor: isSyncing ? 'wait' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}
-              >
-                <RefreshCw size={14} className={isSyncing ? 'spinning' : ''} />
-                <span>{isSyncing ? 'Varrendo Portais...' : 'Varrer Portais Agora'}</span>
-              </button>
-            )}
-          </div>
+    <div className="v-page">
+      {/* Cabeçalho da Página */}
+      <div className="v-page-header">
+        <div>
+          <h1 className="v-page-title">Radar de Serviços</h1>
+          <p className="v-page-subtitle">
+            Visão consolidada de licitações abertas distribuídas pelo escopo técnico de cada empresa.
+          </p>
         </div>
 
-        {/* CAMPO DE BUSCA DIRETA DE SERVIÇOS */}
-        <form onSubmit={handleSearchFormSubmit} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <div style={{
-            flex: 1,
-            minWidth: '240px',
-             position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            background: '#1E293B',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-            borderRadius: '8px',
-            padding: '0 12px'
-          }}>
-            <Search size={16} color="#94A3B8" />
-            <input
-              type="text"
-              value={localSearch}
-              onChange={(e) => {
-                setLocalSearch(e.target.value);
-                if (setSearchQuery) setSearchQuery(e.target.value);
-              }}
-              placeholder="Digite um serviço para buscar (ex: Operação de ETE, NR-13, Caldeiras, Emissões Atmosféricas, Isocinética)..."
-              style={{
-                width: '100%',
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: '#F8FAFC',
-                fontSize: '13px',
-                padding: '10px 10px'
-              }}
-            />
-          </div>
+        <div className="v-actions">
           <button
-            type="submit"
-            style={{
-              background: '#334155',
-              color: '#F8FAFC',
-              border: '1px solid rgba(148, 163, 184, 0.3)',
-              borderRadius: '8px',
-              padding: '0 18px',
-              fontSize: '13px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            type="button"
+            className="v-btn v-btn-secondary"
+            onClick={() => setIsPncpModalOpen(true)}
           >
-            <FileText size={15} />
-            <span>Ver nos Editais ({veeluenOpps.length + excelenciaOpps.length})</span>
+            <Globe2 size={15} strokeWidth={1.75} />
+            <span>Consulta avançada PNCP</span>
           </button>
-        </form>
+          <button
+            type="button"
+            className="v-btn v-btn-primary"
+            onClick={() => onNavigateToOpportunities && onNavigateToOpportunities({ searchQuery: '' })}
+          >
+            <span>Ver todos os editais</span>
+            <ArrowRight size={14} strokeWidth={1.9} />
+          </button>
+        </div>
       </div>
 
-      {/* PAINÉIS DAS 2 EMPRESAS: SERVIÇOS MONITORADOS + EDITAIS ALINHADOS */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: companiesToRender.length === 1 ? '1fr' : 'repeat(auto-fit, minmax(460px, 1fr))',
-        gap: '20px'
-      }}>
+      {/* Faixa de KPIs Executivos */}
+      <div className="v-kpi-grid">
+        <div
+          className="v-kpi-card clickable"
+          onClick={() => onNavigateToOpportunities && onNavigateToOpportunities({ searchQuery: '' })}
+        >
+          <span className="v-kpi-label">Editais abertos</span>
+          <span className="v-kpi-value">{opportunities.length}</span>
+          <span className="v-kpi-sub">Alinhados às 2 empresas</span>
+        </div>
+
+        <div
+          className="v-kpi-card clickable"
+          onClick={() => handleCompanyEditaisClick('Veeluen Solutions')}
+        >
+          <span className="v-kpi-label">
+            <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
+            Veeluen Solutions
+          </span>
+          <span className="v-kpi-value">{veeluenOpps.length}</span>
+          <span className="v-kpi-sub">ETE/ETA, efluentes, NR-13</span>
+        </div>
+
+        <div
+          className="v-kpi-card clickable"
+          onClick={() => handleCompanyEditaisClick('Excelência Ambiental')}
+        >
+          <span className="v-kpi-label">
+            <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
+            Excelência Ambiental
+          </span>
+          <span className="v-kpi-value">{excelenciaOpps.length}</span>
+          <span className="v-kpi-sub">Monitoramento, emissões, ar</span>
+        </div>
+
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">
+            <span className="v-dot" style={{ background: 'var(--status-success)' }} />
+            Para concorrer / Urgentes
+          </span>
+          <span className="v-kpi-value">
+            {goTotalAll}{' '}
+            <span style={{ fontSize: '0.88rem', fontWeight: 500, color: urgentCount > 0 ? 'var(--status-danger)' : 'var(--text-muted)' }}>
+              ({urgentCount} em até 5d)
+            </span>
+          </span>
+          <span className="v-kpi-sub">Marcados pela equipe</span>
+        </div>
+      </div>
+
+      {/* Painéis das Empresas */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: companiesToRender.length === 1 ? '1fr' : 'repeat(auto-fit, minmax(460px, 1fr))',
+          gap: '18px'
+        }}
+      >
         {companiesToRender.map((comp) => {
-          const goTotal = comp.opps.filter(isParticipating).length;
-          const topEditais = comp.opps.slice(0, 5);
+          const topEditais = comp.opps.slice(0, 6);
 
           return (
-            <div
+            <section
               key={comp.id}
-              style={{
-                background: '#0F172A',
-                border: `1px solid ${comp.borderColor}`,
-                borderRadius: '14px',
-                padding: '20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '18px'
-              }}
+              className="v-panel"
+              style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
             >
-              {/* Cabeçalho da Empresa */}
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: '12px',
-                borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
-                paddingBottom: '14px'
-              }}>
+              {/* Cabeçalho do Painel */}
+              <div
+                style={{
+                  padding: '18px 20px',
+                  borderBottom: '1px solid var(--border-default)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: '12px'
+                }}
+              >
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                    <Building2 size={18} color={comp.accent} />
-                    <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#F8FAFC', margin: 0 }}>
-                      {comp.name}
-                    </h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+                    <span className="v-dot" style={{ width: '9px', height: '9px', background: comp.dotColor }} />
+                    <h2 style={{ fontSize: '1.02rem', fontWeight: 700, margin: 0 }}>{comp.name}</h2>
                   </div>
-                  <p style={{ fontSize: '12px', color: '#94A3B8', margin: 0 }}>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0 }}>
                     {comp.subtitle}
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                  <div style={{
-                    background: comp.accentBg,
-                    border: `1px solid ${comp.borderColor}`,
-                    borderRadius: '8px',
-                    padding: '6px 12px',
-                    textAlign: 'center'
-                  }}>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: comp.accent, lineHeight: 1.1 }}>
-                      {comp.opps.length}
-                    </div>
-                    <div style={{ fontSize: '10px', color: '#CBD5E1', fontWeight: 600 }}>
-                      Editais
-                    </div>
-                  </div>
-
-                  {goTotal > 0 && (
-                    <div style={{
-                      background: 'rgba(16, 185, 129, 0.12)',
-                      border: '1px solid rgba(16, 185, 129, 0.35)',
-                      borderRadius: '8px',
-                      padding: '6px 10px',
-                      textAlign: 'center'
-                    }}>
-                      <div style={{ fontSize: '16px', fontWeight: 800, color: '#10B981', lineHeight: 1.1 }}>
-                        {goTotal}
-                      </div>
-                      <div style={{ fontSize: '10px', color: '#A7F3D0', fontWeight: 600 }}>
-                        Concorrendo
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  className="v-btn v-btn-ghost v-btn-sm"
+                  onClick={() => handleCompanyEditaisClick(comp.name)}
+                >
+                  <span>Ver todos ({comp.opps.length})</span>
+                  <ArrowRight size={13} />
+                </button>
               </div>
 
-              {/* Catálogo de Serviços Monitorados da Empresa */}
-              <div>
-                <div style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  color: '#94A3B8',
-                  marginBottom: '10px'
-                }}>
-                  Serviços Monitorados no Radar (Clique para filtrar editais):
+              {/* Catálogo de Serviços Clicáveis */}
+              <div
+                style={{
+                  padding: '14px 20px',
+                  borderBottom: '1px solid var(--border-default)',
+                  background: 'var(--bg-subtle)'
+                }}
+              >
+                <div style={{ fontSize: '0.69rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                  Escopos monitorados
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {comp.services.map((srv) => {
                     const count = countByService(comp.opps, srv);
                     return (
@@ -396,31 +274,16 @@ export default function RadarConsolidatedView({
                         key={srv.id}
                         type="button"
                         onClick={() => handleServiceClick(comp.name, srv.name)}
+                        className={`v-tag ${count > 0 ? comp.tagClass : ''}`}
                         style={{
-                          background: count > 0 ? comp.accentBg : 'rgba(30, 41, 59, 0.7)',
-                          border: count > 0 ? `1px solid ${comp.borderColor}` : '1px solid rgba(148, 163, 184, 0.15)',
-                          color: count > 0 ? '#F8FAFC' : '#94A3B8',
-                          borderRadius: '8px',
-                          padding: '6px 11px',
-                          fontSize: '12px',
-                          fontWeight: 600,
                           cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '7px',
-                          transition: 'all 0.15s'
+                          padding: '4px 9px',
+                          fontSize: '0.74rem'
                         }}
                         title={srv.technicalDescription}
                       >
                         <span>{srv.name}</span>
-                        <span style={{
-                          background: count > 0 ? comp.accent : 'rgba(148, 163, 184, 0.2)',
-                          color: count > 0 ? '#0F172A' : '#94A3B8',
-                          fontSize: '10px',
-                          fontWeight: 800,
-                          padding: '1px 6px',
-                          borderRadius: '999px'
-                        }}>
+                        <span className="mono" style={{ opacity: count > 0 ? 1 : 0.65, fontWeight: 700 }}>
                           {count}
                         </span>
                       </button>
@@ -429,143 +292,83 @@ export default function RadarConsolidatedView({
                 </div>
               </div>
 
-              {/* Lista Direta dos Editais Alinhados à Empresa */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center'
-                }}>
-                  <span style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    color: '#94A3B8'
-                  }}>
-                    Editais para Concorrer ({comp.opps.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCompanyEditaisClick(comp.name)}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: comp.accent,
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px'
-                    }}
-                  >
-                    <span>Ver todos de {comp.name}</span>
-                    <ArrowRight size={13} />
-                  </button>
-                </div>
-
+              {/* Lista Limpa de Editais */}
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {topEditais.length === 0 ? (
-                  <div style={{
-                    background: 'rgba(30, 41, 59, 0.4)',
-                    border: '1px dashed rgba(148, 163, 184, 0.2)',
-                    borderRadius: '10px',
-                    padding: '20px',
-                    textAlign: 'center',
-                    color: '#94A3B8',
-                    fontSize: '13px'
-                  }}>
-                    Nenhum edital encontrado com o filtro atual.
+                  <div className="v-empty" style={{ padding: '32px 20px' }}>
+                    <span style={{ fontSize: '0.84rem' }}>Nenhum edital aberto encontrado com o filtro atual.</span>
                   </div>
                 ) : (
-                  topEditais.map((opp) => {
+                  topEditais.map((opp, idx) => {
                     const participating = isParticipating(opp);
                     return (
                       <div
                         key={opp.id}
                         onClick={() => setSelectedDetailId(opp.id)}
                         style={{
-                          background: participating ? 'rgba(16, 185, 129, 0.06)' : '#1E293B',
-                          border: participating ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(148, 163, 184, 0.14)',
-                          borderRadius: '10px',
-                          padding: '12px 14px',
+                          padding: '14px 20px',
+                          borderBottom: idx === topEditais.length - 1 ? 'none' : '1px solid var(--border-default)',
                           cursor: 'pointer',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '8px',
-                          transition: 'all 0.15s'
+                          gap: '7px',
+                          background: participating ? 'var(--status-success-bg)' : 'transparent',
+                          transition: 'background-color 140ms ease'
+                        }}
+                        onMouseEnter={(e) => {
+                          if (!participating) e.currentTarget.style.background = 'var(--bg-hover)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = participating ? 'var(--status-success-bg)' : 'transparent';
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{
-                              fontSize: '10px',
-                              fontWeight: 800,
-                              padding: '2px 7px',
-                              borderRadius: '4px',
-                              background: 'rgba(2, 132, 199, 0.2)',
-                              color: '#38BDF8'
-                            }}>
-                              {opp.portal}
-                            </span>
-                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#E2E8F0', fontFamily: 'monospace' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                            <span className="mono" style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                               #{opp.number}
                             </span>
-                            <span style={{ fontSize: '12px', color: '#94A3B8' }}>
-                              • {opp.client} ({opp.location})
+                            <span className="v-tag">{opp.portal}</span>
+                            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '240px' }}>
+                              {opp.client}
                             </span>
                           </div>
 
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{
-                              fontSize: '11px',
-                              color: opp.daysLeft <= 3 ? '#F87171' : '#CBD5E1',
+                          <span
+                            className="tabular"
+                            style={{
+                              fontSize: '0.75rem',
                               fontWeight: opp.daysLeft <= 3 ? 700 : 500,
+                              color: opp.daysLeft <= 3 ? 'var(--status-danger)' : 'var(--text-muted)',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '4px'
-                            }}>
-                              <Clock size={12} />
-                              {opp.endDate} ({opp.daysLeft}d)
-                            </span>
-                          </div>
+                            }}
+                          >
+                            <Clock size={12} strokeWidth={1.75} />
+                            {opp.endDate} ({opp.daysLeft === 0 ? 'hoje' : `${opp.daysLeft}d`})
+                          </span>
                         </div>
 
-                        <div style={{ fontSize: '13px', color: '#F8FAFC', fontWeight: 500, lineHeight: 1.4 }}>
-                          {opp.object}
+                        <div style={{ fontSize: '0.83rem', color: 'var(--text-primary)', fontWeight: 500, lineHeight: 1.42 }}>
+                          {(opp.object || '').length > 155 ? `${opp.object.slice(0, 155)}...` : opp.object}
                         </div>
 
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            color: comp.accent,
-                            background: comp.accentBg,
-                            padding: '2px 8px',
-                            borderRadius: '4px'
-                          }}>
-                            Serviço: {opp.primaryService}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            <span>{opp.primaryService}</span>
+                            <span>•</span>
+                            <span className="tabular" style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                              {opp.estimatedValue || 'Ver no edital'}
+                            </span>
+                          </div>
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={(e) => handleToggleConcorrer(e, opp)}
-                              style={{
-                                background: participating ? '#10B981' : 'rgba(16, 185, 129, 0.12)',
-                                color: participating ? '#0F172A' : '#34D399',
-                                border: '1px solid rgba(16, 185, 129, 0.4)',
-                                borderRadius: '6px',
-                                padding: '4px 10px',
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px'
-                              }}
+                              className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
                             >
-                              <CheckCircle2 size={12} />
+                              <CheckCircle2 size={12} strokeWidth={1.9} />
                               <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
                             </button>
 
@@ -574,23 +377,10 @@ export default function RadarConsolidatedView({
                                 href={opp.url}
                                 target="_blank"
                                 rel="noreferrer noopener"
-                                style={{
-                                  background: 'rgba(148, 163, 184, 0.12)',
-                                  color: '#E2E8F0',
-                                  border: '1px solid rgba(148, 163, 184, 0.25)',
-                                  borderRadius: '6px',
-                                  padding: '4px 9px',
-                                  fontSize: '11px',
-                                  fontWeight: 600,
-                                  textDecoration: 'none',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px'
-                                }}
+                                className="v-btn v-btn-ghost v-btn-sm"
                                 title="Abrir edital no portal oficial"
                               >
-                                <ExternalLink size={11} />
-                                <span>Edital</span>
+                                <ExternalLink size={12} strokeWidth={1.8} />
                               </a>
                             )}
                           </div>
@@ -599,43 +389,21 @@ export default function RadarConsolidatedView({
                     );
                   })
                 )}
-
-                {comp.opps.length > 5 && (
-                  <button
-                    type="button"
-                    onClick={() => handleCompanyEditaisClick(comp.name)}
-                    style={{
-                      background: 'rgba(30, 41, 59, 0.8)',
-                      border: `1px solid ${comp.borderColor}`,
-                      color: '#F8FAFC',
-                      borderRadius: '8px',
-                      padding: '10px',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      textAlign: 'center'
-                    }}
-                  >
-                    Ver todos os {comp.opps.length} editais de {comp.name} →
-                  </button>
-                )}
               </div>
-            </div>
+            </section>
           );
         })}
       </div>
 
-      {/* Modal de Busca Ao Vivo no PNCP */}
       <PncpIntegrationModal
         isOpen={isPncpModalOpen}
         onClose={() => setIsPncpModalOpen(false)}
         onSuccess={() => reloadData()}
       />
 
-      {/* Modal Limpo de Detalhes do Edital */}
       <OpportunityDetailModal
         opportunityId={selectedDetailId}
-        isOpen={!!selectedDetailId}
+        isOpen={Boolean(selectedDetailId)}
         onClose={() => setSelectedDetailId(null)}
         onUpdated={() => reloadData()}
       />

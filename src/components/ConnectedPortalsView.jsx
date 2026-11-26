@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Globe,
   Plus,
   RefreshCw,
   ExternalLink,
@@ -8,12 +7,10 @@ import {
   PauseCircle,
   Trash2,
   MapPin,
-  Building2,
-  Landmark,
   FileText,
   X,
-  Sparkles,
-  Search
+  Search,
+  AlertCircle
 } from 'lucide-react';
 import { sourceRepository, QUICK_PREFEITURA_SUGGESTIONS } from '../services/sourceRepository';
 import { OpportunityService } from '../services/opportunityService';
@@ -26,43 +23,13 @@ const UF_LIST = [
   'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'
 ];
 
-const CATEGORY_META = {
-  SANEAMENTO: {
-    label: 'Companhia Estadual de Saneamento',
-    color: '#06b6d4',
-    bg: 'rgba(6, 182, 212, 0.12)',
-    border: 'rgba(6, 182, 212, 0.3)'
-  },
-  PREFEITURA: {
-    label: 'Prefeitura / SAAE Municipal',
-    color: '#10b981',
-    bg: 'rgba(16, 185, 129, 0.12)',
-    border: 'rgba(16, 185, 129, 0.3)'
-  },
-  PLATAFORMA_MUNICIPAL: {
-    label: 'Plataforma de Prefeituras',
-    color: '#38bdf8',
-    bg: 'rgba(56, 189, 248, 0.12)',
-    border: 'rgba(56, 189, 248, 0.3)'
-  },
-  NACIONAL: {
-    label: 'Portal Nacional Oficial',
-    color: '#818cf8',
-    bg: 'rgba(129, 140, 248, 0.12)',
-    border: 'rgba(129, 140, 248, 0.3)'
-  },
-  FEDERAL: {
-    label: 'Governo Federal',
-    color: '#60a5fa',
-    bg: 'rgba(96, 165, 250, 0.12)',
-    border: 'rgba(96, 165, 250, 0.3)'
-  },
-  ESTATAL: {
-    label: 'Portal Estatal / Petrobras',
-    color: '#f59e0b',
-    bg: 'rgba(245, 158, 11, 0.12)',
-    border: 'rgba(245, 158, 11, 0.3)'
-  }
+const CATEGORY_LABEL = {
+  SANEAMENTO: { label: 'Saneamento Estadual', tagClass: 'v-tag-info' },
+  PREFEITURA: { label: 'Prefeitura / SAAE', tagClass: 'v-tag-success' },
+  PLATAFORMA_MUNICIPAL: { label: 'Plataforma Municipal', tagClass: 'v-tag-info' },
+  NACIONAL: { label: 'Portal Nacional', tagClass: '' },
+  FEDERAL: { label: 'Governo Federal', tagClass: '' },
+  ESTATAL: { label: 'Portal Estatal', tagClass: 'v-tag-warning' }
 };
 
 export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefreshAll, isGlobalSyncing = false }) {
@@ -104,14 +71,11 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
     setTimeout(() => setFeedbackBanner(null), 4500);
   };
 
-  // Conta quantos editais reais abertos correspondem a cada portal/prefeitura
   const countEditaisForPortal = (portal) => {
     if (!portal) return 0;
     const id = portal.id;
 
-    if (id === 'source-pncp') {
-      return opportunities.length;
-    }
+    if (id === 'source-pncp') return opportunities.length;
     if (id === 'source-comprasgov') {
       return opportunities.filter(o => (o.portal || '').toLowerCase().includes('compras.gov')).length;
     }
@@ -159,12 +123,6 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
         return p.includes('licitações-e') || u.includes('licitacoes-e') || c.includes('SANEAMENTO') || c.includes('SAAE') || c.includes('SANEAR');
       }).length;
     }
-    if (id === 'source-polos-municipais') {
-      return opportunities.filter(o => {
-        const c = (o.client || '').toUpperCase();
-        return c.includes('MUNICIPIO') || c.includes('PREFEITURA') || c.includes('SAAE') || c.includes('SANEAR');
-      }).length;
-    }
     if (id === 'source-saneamento-nordeste') {
       return opportunities.filter(o => {
         const c = (o.client || '').toUpperCase();
@@ -197,10 +155,8 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
       }).length;
     }
 
-    // Para prefeituras específicas adicionadas pelo usuário
     const cityKey = (portal.city || portal.searchFilter || '').trim().toLowerCase();
     const nameKey = (portal.shortName || portal.name || '').trim().toLowerCase();
-
     return opportunities.filter(o => {
       const loc = (o.location || '').toLowerCase();
       const cli = (o.client || '').toLowerCase();
@@ -228,7 +184,7 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
       reloadAll();
       showFeedback(
         'success',
-        `Sincronização concluída com "${portal.shortName || portal.name}": ${res.scanned} editais verificados (${res.added} novos adicionados).`
+        `Sincronização concluída com "${portal.shortName || portal.name}": ${res.scanned} verificados (${res.added} novos).`
       );
     } catch (err) {
       showFeedback('error', `Aviso ao consultar "${portal.name}": ${err.message}`);
@@ -242,9 +198,7 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
     reloadAll();
     showFeedback(
       'info',
-      updated?.isActive
-        ? `Portal "${portal.name}" ativado para busca de editais.`
-        : `Portal "${portal.name}" pausado temporariamente.`
+      updated?.isActive ? `Portal "${portal.name}" ativado.` : `Portal "${portal.name}" pausado.`
     );
   };
 
@@ -252,13 +206,13 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
     if (portal.isCore) return;
     sourceRepository.removeSource(portal.id);
     reloadAll();
-    showFeedback('info', `Portal "${portal.name}" removido da lista.`);
+    showFeedback('info', `Portal "${portal.name}" removido.`);
   };
 
   const handleQuickAddSuggestion = async (suggestion) => {
     const created = sourceRepository.addSource(suggestion);
     reloadAll();
-    showFeedback('success', `"${created.name}" conectado! Buscando editais abertos...`);
+    showFeedback('success', `"${created.name}" conectado. Buscando editais abertos...`);
     await handleSyncSinglePortal(created);
   };
 
@@ -281,7 +235,7 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
       searchFilter: newPortalForm.searchFilter.trim() || cityClean,
       description:
         newPortalForm.description.trim() ||
-        `Monitoramento automático de licitações de serviços para Veeluen Solutions e Excelência Ambiental em ${cityClean} - ${newPortalForm.uf}.`
+        `Monitoramento automático de licitações de serviços em ${cityClean} - ${newPortalForm.uf}.`
     });
 
     const shouldSync = newPortalForm.syncImmediately;
@@ -301,20 +255,14 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
     if (shouldSync) {
       await handleSyncSinglePortal(created);
     } else {
-      showFeedback('success', `Portal "${created.name}" conectado com sucesso!`);
+      showFeedback('success', `Portal "${created.name}" conectado com sucesso.`);
     }
   };
 
   const filteredSources = sources.filter(s => {
-    if (categoryFilter === 'SANEAMENTO' && s.category !== 'SANEAMENTO') {
-      return false;
-    }
-    if (categoryFilter === 'PREFEITURAS' && s.category !== 'PREFEITURA' && s.category !== 'PLATAFORMA_MUNICIPAL') {
-      return false;
-    }
-    if (categoryFilter === 'NACIONAIS' && s.category !== 'NACIONAL' && s.category !== 'FEDERAL' && s.category !== 'ESTATAL') {
-      return false;
-    }
+    if (categoryFilter === 'SANEAMENTO' && s.category !== 'SANEAMENTO') return false;
+    if (categoryFilter === 'PREFEITURAS' && s.category !== 'PREFEITURA' && s.category !== 'PLATAFORMA_MUNICIPAL') return false;
+    if (categoryFilter === 'NACIONAIS' && s.category !== 'NACIONAL' && s.category !== 'FEDERAL' && s.category !== 'ESTATAL') return false;
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
       return (
@@ -328,396 +276,192 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
   });
 
   const activeCount = sources.filter(s => s.isActive !== false).length;
+  const saneamentoCount = sources.filter(s => s.category === 'SANEAMENTO').length;
   const municipalCount = sources.filter(s => s.category === 'PREFEITURA' || s.category === 'PLATAFORMA_MUNICIPAL').length;
-
-  // Filtra sugestões rápidas que ainda não estão cadastradas
   const availableSuggestions = QUICK_PREFEITURA_SUGGESTIONS.filter(
     sug => !sources.some(s => s.name.toLowerCase() === sug.name.toLowerCase())
   );
 
   return (
-    <div style={{ padding: '24px 28px', maxWidth: '1440px', margin: '0 auto', color: '#f8fafc' }}>
-      {/* Notificação Flutuante */}
+    <div className="v-page">
       {feedbackBanner && (
-        <div style={{
-          marginBottom: '18px',
-          padding: '12px 18px',
-          borderRadius: '10px',
-          background: feedbackBanner.type === 'success'
-            ? 'rgba(6, 78, 59, 0.9)'
-            : feedbackBanner.type === 'error'
-            ? 'rgba(127, 29, 29, 0.9)'
-            : 'rgba(15, 23, 42, 0.95)',
-          border: feedbackBanner.type === 'success'
-            ? '1px solid #10b981'
-            : feedbackBanner.type === 'error'
-            ? '1px solid #ef4444'
-            : '1px solid #38bdf8',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          fontSize: '0.88rem',
-          color: '#ffffff'
-        }}>
-          <Sparkles size={16} color="#34d399" />
+        <div className={`v-banner v-banner-${feedbackBanner.type}`}>
+          {feedbackBanner.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
           <span>{feedbackBanner.message}</span>
         </div>
       )}
 
-      {/* CABEÇALHO PRINCIPAL */}
-      <div style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '16px',
-        marginBottom: '22px',
-        paddingBottom: '18px',
-        borderBottom: '1px solid rgba(148, 163, 184, 0.14)'
-      }}>
+      <div className="v-page-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-            <Globe size={22} color="#38bdf8" />
-            <h1 style={{ fontSize: '1.35rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-              Portais Conectados & Prefeituras do Brasil
-            </h1>
-          </div>
-          <p style={{ margin: 0, fontSize: '0.88rem', color: '#94a3b8' }}>
-            Gerencie os portais oficiais integrados ao Vellia Licitações e conecte novos sites de Prefeituras e Autarquias Municipais (SAAE).
+          <h1 className="v-page-title">Portais Conectados</h1>
+          <p className="v-page-subtitle">
+            Fontes oficiais integradas ao Vellia Licitações: PNCP, Companhias Estaduais de Saneamento, Prefeituras e plataformas municipais.
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div className="v-actions">
           <button
+            type="button"
+            className="v-btn v-btn-secondary"
             onClick={() => onRefreshAll && onRefreshAll()}
             disabled={isGlobalSyncing}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 16px',
-              borderRadius: '8px',
-              border: '1px solid rgba(56, 189, 248, 0.35)',
-              background: 'rgba(15, 23, 42, 0.8)',
-              color: '#e2e8f0',
-              fontSize: '0.85rem',
-              fontWeight: 600,
-              cursor: isGlobalSyncing ? 'wait' : 'pointer'
-            }}
           >
-            <RefreshCw size={15} className={isGlobalSyncing ? 'spin' : ''} />
-            <span>{isGlobalSyncing ? 'Sincronizando Portais...' : 'Sincronizar Todos'}</span>
+            <RefreshCw size={14} strokeWidth={1.8} className={isGlobalSyncing ? 'spinning' : ''} />
+            <span>{isGlobalSyncing ? 'Sincronizando...' : 'Sincronizar todos'}</span>
           </button>
 
           <button
+            type="button"
+            className="v-btn v-btn-primary"
             onClick={() => setIsAddModalOpen(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 18px',
-              borderRadius: '8px',
-              border: 'none',
-              background: 'linear-gradient(135deg, #10b981, #059669)',
-              color: '#ffffff',
-              fontSize: '0.86rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)'
-            }}
           >
-            <Plus size={16} />
-            <span>Conectar Prefeitura / Novo Portal</span>
+            <Plus size={15} strokeWidth={1.9} />
+            <span>Conectar portal / prefeitura</span>
           </button>
         </div>
       </div>
 
-      {/* RESUMO OBJETIVO DE CONECTIVIDADE */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-        gap: '14px',
-        marginBottom: '22px'
-      }}>
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.75)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '16px 18px'
-        }}>
-          <div style={{ fontSize: '0.76rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Portais Ativos Conectados
-          </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px' }}>
-            <span style={{ fontSize: '1.6rem', fontWeight: 700, color: '#10b981' }}>{activeCount}</span>
-            <span style={{ fontSize: '0.82rem', color: '#64748b' }}>de {sources.length} cadastrados</span>
-          </div>
+      <div className="v-kpi-grid">
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Fontes ativas</span>
+          <span className="v-kpi-value">{activeCount}</span>
+          <span className="v-kpi-sub">de {sources.length} conectores configurados</span>
         </div>
 
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.75)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '16px 18px'
-        }}>
-          <div style={{ fontSize: '0.76rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Portais de Prefeituras & SAAE
-          </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px' }}>
-            <span style={{ fontSize: '1.6rem', fontWeight: 700, color: '#38bdf8' }}>{municipalCount}</span>
-            <span style={{ fontSize: '0.82rem', color: '#64748b' }}>conectores municipais integrados</span>
-          </div>
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Companhias de saneamento</span>
+          <span className="v-kpi-value">{saneamentoCount}</span>
+          <span className="v-kpi-sub">Grupos estaduais integrados</span>
         </div>
 
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.75)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '16px 18px'
-        }}>
-          <div style={{ fontSize: '0.76rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Editais Reais Abertos no Radar
-          </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px' }}>
-            <span style={{ fontSize: '1.6rem', fontWeight: 700, color: '#f8fafc' }}>{opportunities.length}</span>
-            <span style={{ fontSize: '0.82rem', color: '#64748b' }}>alinhados às 2 empresas</span>
-          </div>
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Prefeituras & SAAEs</span>
+          <span className="v-kpi-value">{municipalCount}</span>
+          <span className="v-kpi-sub">Conectores municipais ativos</span>
+        </div>
+
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Editais abertos no radar</span>
+          <span className="v-kpi-value">{opportunities.length}</span>
+          <span className="v-kpi-sub">Sincronizados em tempo real</span>
         </div>
       </div>
 
-      {/* BARRA DE FILTROS E BUSCA DE PORTAIS */}
-      <div style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '12px',
-        marginBottom: '18px'
-      }}>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+      <div className="v-toolbar">
+        <div className="v-segmented">
           {[
-            { id: 'ALL', label: `Todos os Portais (${sources.length})` },
-            { id: 'SANEAMENTO', label: `Companhias de Saneamento (${sources.filter(s => s.category === 'SANEAMENTO').length})` },
-            { id: 'PREFEITURAS', label: `Prefeituras & Portais Municipais (${municipalCount})` },
-            { id: 'NACIONAIS', label: 'Nacionais & Estatais (PNCP / Compras.gov / Petronect)' }
+            { id: 'ALL', label: `Todos (${sources.length})` },
+            { id: 'SANEAMENTO', label: `Saneamento (${saneamentoCount})` },
+            { id: 'PREFEITURAS', label: `Prefeituras (${municipalCount})` },
+            { id: 'NACIONAIS', label: 'Nacionais & Estatais' }
           ].map(tab => (
             <button
               key={tab.id}
+              type="button"
+              className={`v-segmented-btn ${categoryFilter === tab.id ? 'active' : ''}`}
               onClick={() => setCategoryFilter(tab.id)}
-              style={{
-                padding: '7px 14px',
-                borderRadius: '8px',
-                fontSize: '0.82rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                border: categoryFilter === tab.id ? '1px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)',
-                background: categoryFilter === tab.id ? 'rgba(56, 189, 248, 0.14)' : 'rgba(15, 23, 42, 0.6)',
-                color: categoryFilter === tab.id ? '#38bdf8' : '#94a3b8'
-              }}
             >
               {tab.label}
             </button>
           ))}
         </div>
 
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          background: 'rgba(15, 23, 42, 0.8)',
-          border: '1px solid rgba(148, 163, 184, 0.2)',
-          borderRadius: '8px',
-          padding: '7px 12px',
-          minWidth: '260px'
-        }}>
-          <Search size={15} color="#64748b" />
+        <div className="v-search-field" style={{ maxWidth: '320px' }}>
+          <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
           <input
             type="text"
-            placeholder="Filtrar portal, prefeitura ou UF..."
+            placeholder="Filtrar portal, estado ou município..."
             value={searchText}
             onChange={e => setSearchText(e.target.value)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              color: '#f8fafc',
-              fontSize: '0.83rem',
-              width: '100%'
-            }}
           />
         </div>
       </div>
 
-      {/* GRID DE PORTAIS CONECTADOS */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))',
-        gap: '16px',
-        marginBottom: '28px'
-      }}>
+      {/* Grid de Portais */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '14px' }}>
         {filteredSources.map(portal => {
-          const catMeta = CATEGORY_META[portal.category] || CATEGORY_META.PREFEITURA;
+          const catMeta = CATEGORY_LABEL[portal.category] || CATEGORY_LABEL.PREFEITURA;
           const editalCount = countEditaisForPortal(portal);
           const isSyncingThis = syncingPortalId === portal.id;
           const isActive = portal.isActive !== false;
 
           return (
-            <div
+            <article
               key={portal.id}
+              className="v-panel"
               style={{
-                background: 'rgba(15, 23, 42, 0.82)',
-                border: isActive
-                  ? '1px solid rgba(148, 163, 184, 0.18)'
-                  : '1px solid rgba(148, 163, 184, 0.08)',
-                borderRadius: '12px',
                 padding: '18px 20px',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
-                opacity: isActive ? 1 : 0.65,
-                transition: 'all 0.2s ease'
+                gap: '14px',
+                opacity: isActive ? 1 : 0.62
               }}
             >
               <div>
-                {/* Topo do Card: Categoria + Status */}
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '8px',
-                  marginBottom: '12px'
-                }}>
-                  <span style={{
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    background: catMeta.bg,
-                    color: catMeta.color,
-                    border: `1px solid ${catMeta.border}`
-                  }}>
-                    {catMeta.label}
-                  </span>
-
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.76rem',
-                    fontWeight: 600,
-                    color: isActive ? '#10b981' : '#94a3b8',
-                    background: isActive ? 'rgba(16, 185, 129, 0.1)' : 'rgba(148, 163, 184, 0.1)',
-                    padding: '4px 10px',
-                    borderRadius: '999px'
-                  }}>
-                    <span style={{
-                      width: '7px',
-                      height: '7px',
-                      borderRadius: '50%',
-                      background: isActive ? '#10b981' : '#64748b'
-                    }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                  <span className={`v-tag ${catMeta.tagClass}`}>{catMeta.label}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.74rem', fontWeight: 600, color: isActive ? 'var(--status-success)' : 'var(--text-muted)' }}>
+                    <span className="v-dot" style={{ background: isActive ? 'var(--status-success)' : 'var(--text-light)' }} />
                     {isActive ? 'Conectado' : 'Pausado'}
                   </span>
                 </div>
 
-                {/* Nome do Portal / Prefeitura */}
-                <h3 style={{
-                  fontSize: '1.02rem',
-                  fontWeight: 700,
-                  color: '#f8fafc',
-                  margin: '0 0 6px 0',
-                  lineHeight: 1.35
-                }}>
+                <h3 style={{ fontSize: '0.96rem', fontWeight: 700, margin: '0 0 6px 0', lineHeight: 1.35 }}>
                   {portal.name}
                 </h3>
 
-                {/* Localidade e Tipo */}
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '12px',
-                  fontSize: '0.8rem',
-                  color: '#94a3b8',
-                  marginBottom: '10px',
-                  flexWrap: 'wrap'
-                }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <MapPin size={13} color="#38bdf8" />
-                    {portal.city} {portal.uf && portal.uf !== 'BR' ? `• ${portal.uf}` : ''}
-                  </span>
-                  <span>•</span>
-                  <span>{portal.type}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '8px', flexWrap: 'wrap' }}>
+                  <MapPin size={12} strokeWidth={1.75} />
+                  <span>{portal.city}{portal.uf && portal.uf !== 'BR' ? ` • ${portal.uf}` : ''}</span>
                 </div>
 
-                {/* Descrição */}
-                <p style={{
-                  fontSize: '0.82rem',
-                  color: '#cbd5e1',
-                  margin: '0 0 14px 0',
-                  lineHeight: 1.45
-                }}>
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.48, margin: 0 }}>
                   {portal.description}
                 </p>
               </div>
 
               <div>
-                {/* Faixa de Métricas do Portal */}
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  background: 'rgba(2, 6, 23, 0.55)',
-                  border: '1px solid rgba(148, 163, 184, 0.1)',
-                  borderRadius: '8px',
-                  padding: '10px 12px',
-                  marginBottom: '14px'
-                }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '9px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-default)',
+                    marginBottom: '12px',
+                    fontSize: '0.78rem'
+                  }}
+                >
                   <div>
-                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Editais Alinhados</div>
-                    <div style={{ fontSize: '0.95rem', fontWeight: 700, color: editalCount > 0 ? '#10b981' : '#94a3b8' }}>
-                      {editalCount} {editalCount === 1 ? 'edital aberto' : 'editais abertos'}
-                    </div>
+                    <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.69rem' }}>Editais abertos</span>
+                    <strong className="tabular" style={{ color: editalCount > 0 ? 'var(--status-success)' : 'var(--text-secondary)' }}>
+                      {editalCount} {editalCount === 1 ? 'edital' : 'editais'}
+                    </strong>
                   </div>
-
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Última Verificação</div>
-                    <div style={{ fontSize: '0.78rem', color: '#cbd5e1' }}>
-                      {portal.lastSync || 'Tempo real'}
-                    </div>
+                    <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.69rem' }}>Verificação</span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{portal.lastSync || 'Tempo real'}</span>
                   </div>
                 </div>
 
-                {/* Botões de Ação do Card */}
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '8px',
-                  flexWrap: 'wrap'
-                }}>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '6px' }}>
                     <button
+                      type="button"
+                      className="v-btn v-btn-secondary v-btn-sm"
                       onClick={() => handleSyncSinglePortal(portal)}
                       disabled={Boolean(syncingPortalId)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '7px 12px',
-                        borderRadius: '7px',
-                        border: '1px solid rgba(56, 189, 248, 0.35)',
-                        background: 'rgba(56, 189, 248, 0.12)',
-                        color: '#38bdf8',
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        cursor: syncingPortalId ? 'wait' : 'pointer'
-                      }}
                     >
-                      <RefreshCw size={13} className={isSyncingThis ? 'spin' : ''} />
+                      <RefreshCw size={12} className={isSyncingThis ? 'spinning' : ''} />
                       <span>{isSyncingThis ? 'Buscando...' : 'Sincronizar'}</span>
                     </button>
 
                     <button
+                      type="button"
+                      className="v-btn v-btn-ghost v-btn-sm"
                       onClick={() => {
                         if (onNavigateToOpportunities) {
                           const q =
@@ -731,506 +475,172 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
                           onNavigateToOpportunities({ searchQuery: q });
                         }
                       }}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '7px 12px',
-                        borderRadius: '7px',
-                        border: '1px solid rgba(148, 163, 184, 0.2)',
-                        background: 'rgba(30, 41, 59, 0.7)',
-                        color: '#e2e8f0',
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
                     >
-                      <FileText size={13} />
-                      <span>Ver Editais</span>
+                      <FileText size={12} />
+                      <span>Editais</span>
                     </button>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                     {portal.baseUrl && (
                       <a
                         href={portal.baseUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title="Abrir site oficial do portal/prefeitura"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          padding: '7px',
-                          borderRadius: '7px',
-                          border: '1px solid rgba(148, 163, 184, 0.18)',
-                          background: 'rgba(15, 23, 42, 0.7)',
-                          color: '#94a3b8'
-                        }}
+                        className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
+                        title="Abrir site oficial"
                       >
-                        <ExternalLink size={14} />
+                        <ExternalLink size={14} strokeWidth={1.75} />
                       </a>
                     )}
-
                     <button
+                      type="button"
+                      className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
                       onClick={() => handleTogglePortal(portal)}
-                      title={isActive ? 'Pausar conexão' : 'Ativar conexão'}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: '7px',
-                        borderRadius: '7px',
-                        border: '1px solid rgba(148, 163, 184, 0.18)',
-                        background: 'rgba(15, 23, 42, 0.7)',
-                        color: isActive ? '#10b981' : '#64748b',
-                        cursor: 'pointer'
-                      }}
+                      title={isActive ? 'Pausar conector' : 'Ativar conector'}
                     >
-                      {isActive ? <CheckCircle2 size={14} /> : <PauseCircle size={14} />}
+                      {isActive ? <CheckCircle2 size={14} color="var(--status-success)" /> : <PauseCircle size={14} />}
                     </button>
-
                     {!portal.isCore && (
                       <button
+                        type="button"
+                        className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
                         onClick={() => handleRemovePortal(portal)}
-                        title="Remover prefeitura/portal"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          padding: '7px',
-                          borderRadius: '7px',
-                          border: '1px solid rgba(239, 68, 68, 0.25)',
-                          background: 'rgba(127, 29, 29, 0.2)',
-                          color: '#f87171',
-                          cursor: 'pointer'
-                        }}
+                        title="Remover portal"
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={14} color="var(--status-danger)" />
                       </button>
                     )}
                   </div>
                 </div>
               </div>
-            </div>
+            </article>
           );
         })}
       </div>
 
-      {/* PREFEITURAS E ÓRGÃOS MUNICIPAIS COM EDITAIS ABERTOS CAPTURADOS EM TEMPO REAL */}
-      {(() => {
-        const municipalOpps = opportunities.filter(o => {
-          const clientUp = (o.client || '').toUpperCase();
-          const portalUp = (o.portal || '').toUpperCase();
-          return (
-            o.isMunicipal === true ||
-            o.esfera === 'M' ||
-            portalUp.includes('PREFEITURA') ||
-            portalUp.includes('COMPRAS PÚBLICAS') ||
-            portalUp.includes('BLL') ||
-            clientUp.includes('MUNICIPIO') ||
-            clientUp.includes('PREFEITURA') ||
-            clientUp.includes('SAAE') ||
-            clientUp.includes('SANEAR') ||
-            clientUp.includes('SANEAMENTO') ||
-            clientUp.includes('AUTONOMO DE AGUA')
-          );
-        });
-
-        if (municipalOpps.length === 0) return null;
-
-        return (
-          <div style={{
-            background: 'rgba(15, 23, 42, 0.82)',
-            border: '1px solid rgba(16, 185, 129, 0.25)',
-            borderRadius: '12px',
-            padding: '18px 20px',
-            marginBottom: '24px'
-          }}>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '10px',
-              marginBottom: '14px'
-            }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Building2 size={18} color="#10b981" />
-                  <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#f8fafc' }}>
-                    Prefeituras e Autarquias Municipais com Licitações Abertas Agora ({municipalOpps.length})
-                  </h3>
-                </div>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>
-                  Municípios brasileiros com editais reais em aberto alinhados aos serviços da Veeluen Solutions e Excelência Ambiental.
-                </p>
-              </div>
-            </div>
-
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-              gap: '12px'
-            }}>
-              {municipalOpps.map(opp => (
-                <div
-                  key={opp.id}
-                  style={{
-                    background: 'rgba(2, 6, 23, 0.65)',
-                    border: '1px solid rgba(148, 163, 184, 0.14)',
-                    borderRadius: '10px',
-                    padding: '13px 15px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: '10px'
-                  }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                      <span style={{
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
-                        padding: '3px 8px',
-                        borderRadius: '5px',
-                        background: 'rgba(16, 185, 129, 0.14)',
-                        color: '#10b981'
-                      }}>
-                        {opp.portal}
-                      </span>
-                      <span style={{ fontSize: '0.74rem', color: '#38bdf8', fontWeight: 600 }}>
-                        {opp.location}
-                      </span>
-                    </div>
-
-                    <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#f8fafc', marginBottom: '4px' }}>
-                      {opp.client}
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.35 }}>
-                      {(opp.object || opp.title || '').slice(0, 110)}{(opp.object || '').length > 110 ? '...' : ''}
-                    </div>
-                  </div>
-
-                  <div style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    paddingTop: '8px',
-                    borderTop: '1px solid rgba(148, 163, 184, 0.1)',
-                    fontSize: '0.76rem'
-                  }}>
-                    <span style={{ color: '#94a3b8' }}>
-                      Encerra: <strong style={{ color: '#e2e8f0' }}>{opp.endDate}</strong> ({opp.daysLeft}d)
-                    </span>
-
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <button
-                        onClick={() => onNavigateToOpportunities && onNavigateToOpportunities({ searchQuery: opp.client })}
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: '6px',
-                          border: '1px solid rgba(56, 189, 248, 0.3)',
-                          background: 'rgba(56, 189, 248, 0.12)',
-                          color: '#38bdf8',
-                          fontSize: '0.74rem',
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Ver Edital
-                      </button>
-                      {opp.url && (
-                        <a
-                          href={opp.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            padding: '5px 8px',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(148, 163, 184, 0.2)',
-                            color: '#94a3b8',
-                            display: 'inline-flex',
-                            alignItems: 'center'
-                          }}
-                          title="Abrir portal oficial da licitação"
-                        >
-                          <ExternalLink size={12} />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* SUGESTÕES RÁPIDAS DE PREFEITURAS E PORTAIS PARA CONECTAR COM 1 CLIQUE */}
+      {/* Conexão rápida por estado */}
       {availableSuggestions.length > 0 && (
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.65)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '18px 20px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-            <Landmark size={18} color="#10b981" />
-            <h3 style={{ fontSize: '0.96rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-              Conexão Rápida de Prefeituras & Polos Industriais (1 Clique)
-            </h3>
-          </div>
-          <p style={{ margin: '0 0 14px 0', fontSize: '0.82rem', color: '#94a3b8' }}>
-            Adicione rapidamente portais de prefeituras estratégicas ou clique em <strong>"+ Conectar Prefeitura / Novo Portal"</strong> acima para cadastrar qualquer município do Brasil.
+        <section className="v-panel" style={{ padding: '18px 20px' }}>
+          <h3 style={{ fontSize: '0.92rem', margin: '0 0 4px 0' }}>Conexão rápida por estado</h3>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0 0 12px 0' }}>
+            Adicione conectores regionais de prefeituras ou utilize o botão acima para cadastrar qualquer município.
           </p>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
             {availableSuggestions.map((sug, index) => (
               <button
                 key={index}
+                type="button"
+                className="v-btn v-btn-secondary v-btn-sm"
                 onClick={() => handleQuickAddSuggestion(sug)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '9px 14px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(16, 185, 129, 0.3)',
-                  background: 'rgba(16, 185, 129, 0.08)',
-                  color: '#e2e8f0',
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
               >
-                <Plus size={14} color="#10b981" />
+                <Plus size={13} />
                 <span>{sug.name}</span>
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* MODAL PARA CONECTAR NOVA PREFEITURA OU PORTAL DE LICITAÇÕES */}
+      {/* Modal Conectar Nova Prefeitura / Portal */}
       {isAddModalOpen && (
-        <div
-          onClick={() => setIsAddModalOpen(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(2, 6, 23, 0.8)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px'
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              background: '#0f172a',
-              border: '1px solid rgba(148, 163, 184, 0.22)',
-              borderRadius: '14px',
-              width: '100%',
-              maxWidth: '560px',
-              padding: '24px',
-              color: '#f8fafc',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.6)'
-            }}
-          >
+        <div className="v-modal-backdrop" onClick={() => setIsAddModalOpen(false)}>
+          <div className="v-modal-card" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Building2 size={20} color="#10b981" />
-                <h2 style={{ margin: 0, fontSize: '1.12rem', fontWeight: 700 }}>
-                  Conectar Prefeitura ou Portal de Licitações
-                </h2>
-              </div>
-              <button
-                onClick={() => setIsAddModalOpen(false)}
-                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-              >
-                <X size={20} />
+              <h2 style={{ fontSize: '1.08rem', margin: 0 }}>Conectar Prefeitura ou Portal</h2>
+              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={() => setIsAddModalOpen(false)}>
+                <X size={18} />
               </button>
             </div>
 
             <form onSubmit={handleCreateCustomPortal} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                  Nome da Prefeitura, SAAE ou Portal *
-                </label>
+                <label className="v-label">Nome da Prefeitura, SAAE ou Portal *</label>
                 <input
                   type="text"
                   required
+                  className="v-input"
                   placeholder="Ex: Prefeitura Municipal de Caruaru ou SAAE de Alagoinhas"
                   value={newPortalForm.name}
                   onChange={e => setNewPortalForm({ ...newPortalForm, name: e.target.value })}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    fontSize: '0.86rem'
-                  }}
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 1fr', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    Tipo de Portal
-                  </label>
+                  <label className="v-label">Categoria</label>
                   <select
+                    className="v-select"
                     value={newPortalForm.category}
                     onChange={e => setNewPortalForm({ ...newPortalForm, category: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 10px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.84rem'
-                    }}
                   >
                     <option value="PREFEITURA">Prefeitura / SAAE</option>
+                    <option value="SANEAMENTO">Companhia de Saneamento</option>
                     <option value="PLATAFORMA_MUNICIPAL">Plataforma Municipal</option>
                     <option value="ESTATAL">Estatal / Companhia</option>
-                    <option value="NACIONAL">Portal Nacional</option>
                   </select>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    UF
-                  </label>
+                  <label className="v-label">UF</label>
                   <select
+                    className="v-select"
                     value={newPortalForm.uf}
                     onChange={e => setNewPortalForm({ ...newPortalForm, uf: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 10px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.84rem'
-                    }}
                   >
-                    {UF_LIST.map(uf => (
-                      <option key={uf} value={uf}>{uf}</option>
-                    ))}
+                    {UF_LIST.map(uf => <option key={uf} value={uf}>{uf}</option>)}
                   </select>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    Município / Cidade
-                  </label>
+                  <label className="v-label">Município</label>
                   <input
                     type="text"
+                    className="v-input"
                     placeholder="Ex: Caruaru"
                     value={newPortalForm.city}
                     onChange={e => setNewPortalForm({ ...newPortalForm, city: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.84rem'
-                    }}
                   />
                 </div>
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                  URL do Site / Portal de Licitações da Prefeitura
-                </label>
+                <label className="v-label">URL do portal de licitações</label>
                 <input
                   type="url"
+                  className="v-input"
                   placeholder="https://..."
                   value={newPortalForm.baseUrl}
                   onChange={e => setNewPortalForm({ ...newPortalForm, baseUrl: e.target.value })}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    fontSize: '0.84rem'
-                  }}
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                  Palavra-Chave do Órgão ou CNPJ (para varredura automática de editais)
-                </label>
+                <label className="v-label">Termo de busca ou CNPJ do órgão</label>
                 <input
                   type="text"
-                  placeholder="Ex: nome do município, SAAE ou CNPJ do órgão"
+                  className="v-input"
+                  placeholder="Nome do município, sigla ou CNPJ"
                   value={newPortalForm.searchFilter}
                   onChange={e => setNewPortalForm({ ...newPortalForm, searchFilter: e.target.value })}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    fontSize: '0.84rem'
-                  }}
                 />
               </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#cbd5e1', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={newPortalForm.syncImmediately}
                   onChange={e => setNewPortalForm({ ...newPortalForm, syncImmediately: e.target.checked })}
                 />
-                <span>Buscar imediatamente editais abertos de serviços desta Prefeitura ao salvar</span>
+                <span>Buscar imediatamente editais abertos ao salvar</span>
               </label>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  style={{
-                    padding: '9px 16px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: 'transparent',
-                    color: '#94a3b8',
-                    fontSize: '0.84rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <button type="button" className="v-btn v-btn-secondary" onClick={() => setIsAddModalOpen(false)}>
                   Cancelar
                 </button>
-                <button
-                  type="submit"
-                  style={{
-                    padding: '9px 18px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: 'linear-gradient(135deg, #10b981, #059669)',
-                    color: '#ffffff',
-                    fontSize: '0.84rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Conectar Portal
+                <button type="submit" className="v-btn v-btn-primary">
+                  Conectar portal
                 </button>
               </div>
             </form>
@@ -1240,4 +650,3 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
     </div>
   );
 }
-

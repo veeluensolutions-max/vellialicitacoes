@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Radar as RadarIcon,
+import {
+  Compass,
   FileText,
   Globe,
   KeyRound,
@@ -9,8 +9,9 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
-  Building2,
-  CheckCircle2
+  CheckCircle2,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
@@ -19,17 +20,18 @@ import { authAccessService } from '../services/authAccessService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import './Sidebar.css';
 
-export default function Sidebar({ 
-  activeTab, 
-  setActiveTab, 
-  mobileOpen, 
+export default function Sidebar({
+  activeTab,
+  setActiveTab,
+  mobileOpen,
   setMobileOpen,
   isCollapsed = false,
   setIsCollapsed,
-  selectedCompanyScope = 'ALL',
   onSelectCompanyScope,
   currentUser,
-  onLogout
+  onLogout,
+  theme = 'light',
+  onToggleTheme
 }) {
   const [localCollapsed, setLocalCollapsed] = useState(false);
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
@@ -72,53 +74,43 @@ export default function Sidebar({
     (o) => o.decision === 'GO' || o.status === 'Participando' || o.status === 'Interessante' || o.status === 'Go'
   ).length;
 
-  const navItems = [
-    {
-      id: 'radar',
-      label: 'Radar de Serviços',
-      icon: RadarIcon,
-      badge: '2 Empresas'
-    },
-    {
-      id: 'oportunidades',
-      label: 'Editais para Concorrer',
-      icon: FileText,
-      badge: String(totalEditais)
-    },
-    {
-      id: 'vencidas',
-      label: 'Licitações Vencidas',
-      icon: Archive,
-      badge: String(expiredCount)
-    },
-    {
-      id: 'portais',
-      label: 'Portais Conectados',
-      icon: Globe,
-      badge: `${activePortalsCount} Ativos`
-    },
-    {
-      id: 'acessos',
-      label: 'Acessos & Logins',
-      icon: KeyRound,
-      badge: `${loginsCount}`
-    }
+  const primaryNav = [
+    { id: 'radar', label: 'Radar de Serviços', icon: Compass },
+    { id: 'oportunidades', label: 'Editais Abertos', icon: FileText, badge: String(totalEditais) },
+    { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) }
   ];
 
-  const currentTab =
-    activeTab === 'oportunidades'
-      ? 'oportunidades'
-      : activeTab === 'vencidas'
-      ? 'vencidas'
-      : activeTab === 'portais'
-      ? 'portais'
-      : activeTab === 'acessos'
-      ? 'acessos'
-      : 'radar';
+  const managementNav = [
+    { id: 'portais', label: 'Portais Conectados', icon: Globe, badge: String(activePortalsCount) },
+    { id: 'acessos', label: 'Acessos & Logins', icon: KeyRound, badge: String(loginsCount) }
+  ];
 
   const handleSelect = (id) => {
     setActiveTab(id);
     if (setMobileOpen) setMobileOpen(false);
+  };
+
+  const renderItem = (item) => {
+    const Icon = item.icon;
+    const isActive = activeTab === item.id;
+    return (
+      <li key={item.id}>
+        <button
+          type="button"
+          onClick={() => handleSelect(item.id)}
+          className={`nav-link ${isActive ? 'active' : ''}`}
+          title={collapsed ? item.label : undefined}
+        >
+          <div className="nav-link-content">
+            <Icon size={17} strokeWidth={1.75} className="nav-icon" />
+            {!collapsed && <span className="nav-text">{item.label}</span>}
+          </div>
+          {!collapsed && item.badge !== undefined && (
+            <span className="nav-badge">{item.badge}</span>
+          )}
+        </button>
+      </li>
+    );
   };
 
   return (
@@ -127,15 +119,11 @@ export default function Sidebar({
         <div className="sidebar-backdrop" onClick={() => setMobileOpen(false)} />
       )}
       <aside className={`sidebar-container ${mobileOpen ? 'mobile-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
-        {/* LOGO */}
+        {/* Marca */}
         <div className="sidebar-header">
           <div className="brand-wrapper" onClick={() => handleSelect('radar')} title="Vellia Licitações">
-            <div className="brand-logo-gem" style={{ overflow: 'hidden', borderRadius: '8px', background: 'transparent' }}>
-              <img 
-                src="/favicon.png" 
-                alt="Vellia Licitações" 
-                style={{ width: '32px', height: '32px', objectFit: 'contain', display: 'block' }} 
-              />
+            <div className="brand-logo-box">
+              <img src="/favicon.png" alt="Vellia Licitações" />
             </div>
             {!collapsed && (
               <div className="brand-text-block">
@@ -143,154 +131,117 @@ export default function Sidebar({
                   <span className="brand-title-main">VELLIA</span>
                   <span className="brand-tag">LICITAÇÕES</span>
                 </div>
-                <p className="brand-subtitle">Radar & Editais</p>
+                <span className="brand-subtitle">Veeluen & Excelência</span>
               </div>
             )}
           </div>
 
-          <button 
-            className="sidebar-close-btn" 
+          <button
+            type="button"
+            className="sidebar-close-btn"
             onClick={() => setMobileOpen(false)}
             aria-label="Fechar menu"
           >
-            <X size={18} />
+            <X size={18} strokeWidth={1.75} />
           </button>
         </div>
 
-        {/* NAVEGAÇÃO PRINCIPAL OBJETIVA */}
+        {/* Navegação */}
         <nav className="sidebar-nav">
           <div className="nav-section-group">
-            {!collapsed && (
-              <div className="nav-group-label">MENU PRINCIPAL</div>
-            )}
+            {!collapsed && <div className="nav-group-label">Monitoramento</div>}
             <ul className="nav-list">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = currentTab === item.id;
-                return (
-                  <li key={item.id} className="nav-item">
-                    <button
-                      onClick={() => handleSelect(item.id)}
-                      className={`nav-link ${isActive ? 'active' : ''}`}
-                      title={collapsed ? item.label : undefined}
-                    >
-                      <div className="nav-link-content">
-                        <Icon size={18} className="nav-icon" />
-                        {!collapsed && (
-                          <span className="nav-text">{item.label}</span>
-                        )}
-                      </div>
-
-                      {!collapsed && item.badge && (
-                        <div className="nav-badge-wrap">
-                          <span className="nav-badge">{item.badge}</span>
-                        </div>
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
+              {primaryNav.map(renderItem)}
+              {goCount > 0 && !collapsed && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onSelectCompanyScope) onSelectCompanyScope('ALL');
+                      handleSelect('oportunidades');
+                      setTimeout(() => {
+                        window.dispatchEvent(new CustomEvent('vellia-filter-opportunities', {
+                          detail: { decisionFilter: 'CONCORRER' }
+                        }));
+                      }, 50);
+                    }}
+                    className="nav-link"
+                  >
+                    <div className="nav-link-content">
+                      <CheckCircle2 size={17} strokeWidth={1.75} className="nav-icon" style={{ color: '#34D399' }} />
+                      <span className="nav-text">Para Concorrer</span>
+                    </div>
+                    <span className="nav-badge">{goCount}</span>
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
 
-          {/* ATALHO RÁPIDO POR EMPRESA */}
-          {!collapsed && onSelectCompanyScope && (
-            <div className="nav-section-group" style={{ marginTop: '20px' }}>
-              <div className="nav-group-label">EMPRESAS DO GRUPO</div>
-              <ul className="nav-list">
-                <li className="nav-item">
-                  <button
-                    onClick={() => {
-                      onSelectCompanyScope('veeluen-solutions');
-                      handleSelect('oportunidades');
-                    }}
-                    className={`nav-link ${selectedCompanyScope === 'veeluen-solutions' ? 'active' : ''}`}
-                  >
-                    <div className="nav-link-content">
-                      <Building2 size={16} className="nav-icon" style={{ color: '#38BDF8' }} />
-                      <span className="nav-text">Veeluen Solutions</span>
-                    </div>
-                  </button>
-                </li>
-                <li className="nav-item">
-                  <button
-                    onClick={() => {
-                      onSelectCompanyScope('excelencia-ambiental');
-                      handleSelect('oportunidades');
-                    }}
-                    className={`nav-link ${selectedCompanyScope === 'excelencia-ambiental' ? 'active' : ''}`}
-                  >
-                    <div className="nav-link-content">
-                      <Building2 size={16} className="nav-icon" style={{ color: '#10B981' }} />
-                      <span className="nav-text">Excelência Ambiental</span>
-                    </div>
-                  </button>
-                </li>
-                {goCount > 0 && (
-                  <li className="nav-item" style={{ marginTop: '6px' }}>
-                    <button
-                      onClick={() => {
-                        onSelectCompanyScope('ALL');
-                        handleSelect('oportunidades');
-                        setTimeout(() => {
-                          window.dispatchEvent(new CustomEvent('vellia-filter-opportunities', {
-                            detail: { decisionFilter: 'CONCORRER' }
-                          }));
-                        }, 50);
-                      }}
-                      className="nav-link"
-                    >
-                      <div className="nav-link-content">
-                        <CheckCircle2 size={16} className="nav-icon" style={{ color: '#10B981' }} />
-                        <span className="nav-text">Para Concorrer ({goCount})</span>
-                      </div>
-                    </button>
-                  </li>
-                )}
-              </ul>
-            </div>
-          )}
+          <div className="nav-section-group">
+            {!collapsed && <div className="nav-group-label">Configuração</div>}
+            <ul className="nav-list">
+              {managementNav.map(renderItem)}
+            </ul>
+          </div>
         </nav>
 
-        {/* RODAPÉ SIMPLES COM USUÁRIO LOGADO E BOTÃO DE SAIR */}
+        {/* Rodapé */}
         <div className="sidebar-footer">
+          {onToggleTheme && (
+            <button
+              type="button"
+              className="sidebar-theme-btn"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Mudar para Claro Corporativo' : 'Mudar para Escuro Sóbrio'}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                {theme === 'dark' ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
+                {!collapsed && <span>{theme === 'dark' ? 'Tema Claro' : 'Tema Escuro'}</span>}
+              </span>
+            </button>
+          )}
+
           {!collapsed ? (
             <div className="sidebar-user-card">
               <div className="user-avatar-circle">
                 <span>{(currentUser?.name || 'VL').slice(0, 2).toUpperCase()}</span>
               </div>
               <div className="user-info-text">
-                <span className="user-name">{currentUser?.name || 'Vellia Licitações'}</span>
-                <span className="user-role">{currentUser?.roleLabel || 'Veeluen & Excelência'}</span>
+                <span className="user-name">{currentUser?.name || 'Administrador'}</span>
+                <span className="user-role">{currentUser?.roleLabel || 'Vellia Licitações'}</span>
               </div>
               {onLogout && (
                 <button
-                  className="btn-collapse-toggle"
+                  type="button"
+                  className="sidebar-icon-btn danger"
                   onClick={onLogout}
-                  title="Sair / Trocar Login"
+                  title="Sair / Bloquear sessão"
                   aria-label="Sair"
-                  style={{ color: '#f87171' }}
                 >
-                  <LogOut size={15} />
+                  <LogOut size={15} strokeWidth={1.75} />
                 </button>
               )}
-              <button 
-                className="btn-collapse-toggle"
+              <button
+                type="button"
+                className="sidebar-icon-btn desktop-collapse-btn"
                 onClick={toggleCollapsed}
                 title="Recolher menu"
                 aria-label="Recolher menu"
               >
-                <PanelLeftClose size={16} />
+                <PanelLeftClose size={15} strokeWidth={1.75} />
               </button>
             </div>
           ) : (
-            <button 
-              className="btn-expand-toggle"
+            <button
+              type="button"
+              className="sidebar-icon-btn desktop-collapse-btn"
+              style={{ width: '100%' }}
               onClick={toggleCollapsed}
               title="Expandir menu"
               aria-label="Expandir menu"
             >
-              <PanelLeftOpen size={18} />
+              <PanelLeftOpen size={16} strokeWidth={1.75} />
             </button>
           )}
         </div>

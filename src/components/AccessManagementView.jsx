@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  KeyRound,
   UserPlus,
-  ShieldCheck,
   Eye,
   EyeOff,
   Copy,
@@ -10,10 +8,9 @@ import {
   Ban,
   Trash2,
   LogOut,
-  Building2,
-  Sparkles,
   Lock,
-  X
+  X,
+  AlertCircle
 } from 'lucide-react';
 import {
   authAccessService,
@@ -83,7 +80,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
         department: ''
       });
       setIsModalOpen(false);
-      notify('success', `Login de acesso criado com sucesso para "${created.name}" (${created.login})!`);
+      notify('success', `Login criado para "${created.name}" (${created.login}).`);
     } catch (err) {
       notify('error', err.message || 'Erro ao criar login.');
     }
@@ -94,7 +91,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text);
     }
-    notify('success', `Credenciais de "${u.name}" copiadas para a área de transferência!`);
+    notify('success', `Credenciais de "${u.name}" copiadas.`);
   };
 
   const handleToggleStatus = (u) => {
@@ -103,9 +100,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
       reloadUsers();
       notify(
         'info',
-        updated.status === 'ATIVO'
-          ? `Acesso de "${u.name}" reativado.`
-          : `Acesso de "${u.name}" bloqueado.`
+        updated.status === 'ATIVO' ? `Acesso de "${u.name}" reativado.` : `Acesso de "${u.name}" bloqueado.`
       );
     } catch (err) {
       notify('error', err.message);
@@ -130,7 +125,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     }
     authAccessService.updateUser(editingPasswordUser.id, { password: newPassValue.trim() });
     reloadUsers();
-    notify('success', `Senha de "${editingPasswordUser.name}" atualizada com sucesso!`);
+    notify('success', `Senha de "${editingPasswordUser.name}" atualizada.`);
     setEditingPasswordUser(null);
     setNewPassValue('');
   };
@@ -138,206 +133,83 @@ export default function AccessManagementView({ currentUser, onLogout }) {
   const activeUsersCount = users.filter(u => u.status === 'ATIVO').length;
 
   return (
-    <div style={{ padding: '24px 28px', maxWidth: '1440px', margin: '0 auto', color: '#f8fafc' }}>
-      {/* Notificação Flutuante */}
+    <div className="v-page">
       {feedback && (
-        <div style={{
-          marginBottom: '18px',
-          padding: '12px 18px',
-          borderRadius: '10px',
-          background: feedback.type === 'success'
-            ? 'rgba(6, 78, 59, 0.92)'
-            : feedback.type === 'error'
-            ? 'rgba(127, 29, 29, 0.92)'
-            : 'rgba(15, 23, 42, 0.95)',
-          border: feedback.type === 'success'
-            ? '1px solid #10b981'
-            : feedback.type === 'error'
-            ? '1px solid #ef4444'
-            : '1px solid #38bdf8',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          fontSize: '0.88rem',
-          color: '#ffffff'
-        }}>
-          <Sparkles size={16} color="#34d399" />
+        <div className={`v-banner v-banner-${feedback.type}`}>
+          {feedback.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
           <span>{feedback.message}</span>
         </div>
       )}
 
-      {/* CABEÇALHO */}
-      <div style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '16px',
-        marginBottom: '22px',
-        paddingBottom: '18px',
-        borderBottom: '1px solid rgba(148, 163, 184, 0.14)'
-      }}>
+      <div className="v-page-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-            <KeyRound size={22} color="#38bdf8" />
-            <h1 style={{ fontSize: '1.35rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-              Criação de Login & Controle de Acesso
-            </h1>
-          </div>
-          <p style={{ margin: 0, fontSize: '0.88rem', color: '#94a3b8' }}>
-            Cadastre logins e senhas de acesso à ferramenta para a equipe da <strong>Veeluen Solutions</strong> e <strong>Excelência Ambiental</strong>.
+          <h1 className="v-page-title">Acessos & Logins</h1>
+          <p className="v-page-subtitle">
+            Gestão de credenciais, perfis de permissão e escopo por empresa para a equipe da Veeluen Solutions e Excelência Ambiental.
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div className="v-actions">
           {onLogout && (
-            <button
-              onClick={onLogout}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                border: '1px solid rgba(248, 113, 113, 0.35)',
-                background: 'rgba(127, 29, 29, 0.25)',
-                color: '#fca5a5',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-            >
-              <LogOut size={15} />
-              <span>Bloquear / Ir para Tela de Login</span>
+            <button type="button" className="v-btn v-btn-secondary" onClick={onLogout}>
+              <LogOut size={14} strokeWidth={1.75} />
+              <span>Bloquear / Tela de Login</span>
             </button>
           )}
 
-          <button
-            onClick={() => setIsModalOpen(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 18px',
-              borderRadius: '8px',
-              border: 'none',
-              background: 'linear-gradient(135deg, #10b981, #059669)',
-              color: '#ffffff',
-              fontSize: '0.86rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)'
-            }}
-          >
-            <UserPlus size={16} />
-            <span>Criar Novo Login de Acesso</span>
+          <button type="button" className="v-btn v-btn-primary" onClick={() => setIsModalOpen(true)}>
+            <UserPlus size={15} strokeWidth={1.85} />
+            <span>Novo login de acesso</span>
           </button>
         </div>
       </div>
 
-      {/* INDICADORES DE ACESSO */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-        gap: '14px',
-        marginBottom: '24px'
-      }}>
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.78)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '16px 18px'
-        }}>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Logins Ativos na Ferramenta
-          </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px' }}>
-            <span style={{ fontSize: '1.6rem', fontWeight: 700, color: '#10b981' }}>{activeUsersCount}</span>
-            <span style={{ fontSize: '0.82rem', color: '#64748b' }}>de {users.length} cadastrados</span>
-          </div>
+      <div className="v-kpi-grid">
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Usuários ativos</span>
+          <span className="v-kpi-value">{activeUsersCount}</span>
+          <span className="v-kpi-sub">de {users.length} logins cadastrados</span>
         </div>
 
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.78)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '16px 18px'
-        }}>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Sessão Conectada Agora
-          </div>
-          <div style={{ marginTop: '6px' }}>
-            <div style={{ fontSize: '1rem', fontWeight: 700, color: '#38bdf8' }}>
-              {currentUser?.name || 'Administrador Vellia'}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
-              {currentUser?.login || 'admin@vellia.com.br'} • {currentUser?.roleLabel || 'Administrador Total'}
-            </div>
-          </div>
-        </div>
-
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.78)',
-          border: '1px solid rgba(148, 163, 184, 0.14)',
-          borderRadius: '12px',
-          padding: '16px 18px'
-        }}>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Escopo de Empresas
-          </div>
-          <div style={{ marginTop: '6px' }}>
-            <div style={{ fontSize: '1rem', fontWeight: 700, color: '#f8fafc' }}>
-              Veeluen & Excelência Ambiental
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
-              Permissão configurável por empresa em cada login
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* LISTA DE LOGINS CADASTRADOS */}
-      <div style={{
-        background: 'rgba(15, 23, 42, 0.82)',
-        border: '1px solid rgba(148, 163, 184, 0.16)',
-        borderRadius: '12px',
-        overflow: 'hidden'
-      }}>
-        <div style={{
-          padding: '16px 20px',
-          borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ShieldCheck size={18} color="#10b981" />
-            <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#f8fafc' }}>
-              Logins Cadastrados ({users.length})
-            </h2>
-          </div>
-          <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-            Clique em "Copiar Acesso" para enviar o login e senha ao usuário
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Sessão atual</span>
+          <span className="v-kpi-value" style={{ fontSize: '1.1rem', marginTop: '4px' }}>
+            {currentUser?.name || 'Administrador Vellia'}
+          </span>
+          <span className="v-kpi-sub">
+            {currentUser?.login || 'admin@vellia.com.br'} • {currentUser?.roleLabel || 'Administrador Total'}
           </span>
         </div>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+        <div className="v-kpi-card">
+          <span className="v-kpi-label">Escopo corporativo</span>
+          <span className="v-kpi-value" style={{ fontSize: '1.1rem', marginTop: '4px' }}>
+            Veeluen & Excelência
+          </span>
+          <span className="v-kpi-sub">Permissão individual por empresa</span>
+        </div>
+      </div>
+
+      {/* Tabela de Usuários */}
+      <div className="v-table-wrap">
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border-default)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <h2 style={{ fontSize: '0.94rem', margin: 0 }}>Logins cadastrados ({users.length})</h2>
+          <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            Use "Copiar acesso" para enviar usuário e senha ao colaborador.
+          </span>
+        </div>
+
+        <div className="v-table-scroll">
+          <table className="v-table">
             <thead>
-              <tr style={{
-                background: 'rgba(2, 6, 23, 0.6)',
-                borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
-                fontSize: '0.75rem',
-                color: '#94a3b8',
-                textTransform: 'uppercase'
-              }}>
-                <th style={{ padding: '13px 18px' }}>Usuário / Setor</th>
-                <th style={{ padding: '13px 16px' }}>Login / E-mail</th>
-                <th style={{ padding: '13px 16px' }}>Senha de Acesso</th>
-                <th style={{ padding: '13px 16px' }}>Perfil</th>
-                <th style={{ padding: '13px 16px' }}>Empresa Autorizada</th>
-                <th style={{ padding: '13px 16px' }}>Status</th>
-                <th style={{ padding: '13px 18px', textAlign: 'right' }}>Ações</th>
+              <tr>
+                <th>Usuário / Setor</th>
+                <th>Login / E-mail</th>
+                <th>Senha</th>
+                <th>Perfil</th>
+                <th>Empresa autorizada</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -346,172 +218,101 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                 const isActive = u.status === 'ATIVO';
 
                 return (
-                  <tr
-                    key={u.id}
-                    style={{
-                      borderBottom: '1px solid rgba(148, 163, 184, 0.08)',
-                      opacity: isActive ? 1 : 0.6
-                    }}
-                  >
-                    <td style={{ padding: '14px 18px' }}>
-                      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#f8fafc' }}>
-                        {u.name}
-                      </div>
-                      <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                  <tr key={u.id} style={{ opacity: isActive ? 1 : 0.6 }}>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{u.name}</div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                         {u.department || 'Licitações & Comercial'}
                       </div>
                     </td>
 
-                    <td style={{ padding: '14px 16px', fontSize: '0.86rem', color: '#38bdf8', fontWeight: 600 }}>
+                    <td className="mono" style={{ fontSize: '0.8rem', color: 'var(--brand-accent)' }}>
                       {u.login}
                     </td>
 
-                    <td style={{ padding: '14px 16px' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                        <code style={{
-                          padding: '4px 8px',
-                          borderRadius: '6px',
-                          background: 'rgba(2, 6, 23, 0.7)',
-                          border: '1px solid rgba(148, 163, 184, 0.16)',
-                          color: isPassShown ? '#10b981' : '#94a3b8',
-                          fontSize: '0.82rem'
-                        }}>
+                    <td>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <code
+                          className="mono"
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: '5px',
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-default)',
+                            fontSize: '0.78rem',
+                            color: isPassShown ? 'var(--text-primary)' : 'var(--text-muted)'
+                          }}
+                        >
                           {isPassShown ? u.password : '••••••••'}
                         </code>
                         <button
+                          type="button"
+                          className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
                           onClick={() => toggleShowPassword(u.id)}
-                          title={isPassShown ? 'Ocultar senha' : 'Ver senha'}
-                          style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#94a3b8',
-                            cursor: 'pointer',
-                            padding: '4px'
-                          }}
+                          title={isPassShown ? 'Ocultar senha' : 'Mostrar senha'}
                         >
-                          {isPassShown ? <EyeOff size={15} /> : <Eye size={15} />}
+                          {isPassShown ? <EyeOff size={14} /> : <Eye size={14} />}
                         </button>
                       </div>
                     </td>
 
-                    <td style={{ padding: '14px 16px' }}>
-                      <span style={{
-                        fontSize: '0.76rem',
-                        fontWeight: 600,
-                        padding: '4px 10px',
-                        borderRadius: '6px',
-                        background: u.role === 'ADMIN' ? 'rgba(129, 140, 248, 0.14)' : 'rgba(56, 189, 248, 0.12)',
-                        color: u.role === 'ADMIN' ? '#818cf8' : '#38bdf8'
-                      }}>
+                    <td>
+                      <span className={`v-tag ${u.role === 'ADMIN' ? 'v-tag-info' : ''}`}>
                         {u.roleLabel}
                       </span>
                     </td>
 
-                    <td style={{ padding: '14px 16px' }}>
-                      <span style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        fontSize: '0.8rem',
-                        color: '#cbd5e1'
-                      }}>
-                        <Building2 size={14} color={u.companyScope === 'excelencia-ambiental' ? '#10b981' : '#38bdf8'} />
-                        {u.companyScopeLabel}
-                      </span>
+                    <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                      {u.companyScopeLabel}
                     </td>
 
-                    <td style={{ padding: '14px 16px' }}>
-                      <span style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        fontSize: '0.76rem',
-                        fontWeight: 600,
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        background: isActive ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.15)',
-                        color: isActive ? '#10b981' : '#f87171'
-                      }}>
+                    <td>
+                      <span className={`v-tag ${isActive ? 'v-tag-success' : 'v-tag-danger'}`}>
+                        <span className="v-dot" style={{ background: isActive ? 'var(--status-success)' : 'var(--status-danger)' }} />
                         {isActive ? 'Ativo' : 'Bloqueado'}
                       </span>
                     </td>
 
-                    <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <td style={{ textAlign: 'right' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                         <button
+                          type="button"
+                          className="v-btn v-btn-secondary v-btn-sm"
                           onClick={() => handleCopyCredentials(u)}
-                          title="Copiar Login e Senha"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            padding: '6px 10px',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(56, 189, 248, 0.3)',
-                            background: 'rgba(56, 189, 248, 0.1)',
-                            color: '#38bdf8',
-                            fontSize: '0.76rem',
-                            fontWeight: 600,
-                            cursor: 'pointer'
-                          }}
                         >
-                          <Copy size={13} />
-                          <span>Copiar Acesso</span>
+                          <Copy size={12} />
+                          <span>Copiar acesso</span>
                         </button>
 
                         <button
+                          type="button"
+                          className="v-btn v-btn-ghost v-btn-sm"
                           onClick={() => {
                             setEditingPasswordUser(u);
                             setNewPassValue(u.password);
                           }}
-                          title="Alterar Senha"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            padding: '6px 10px',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(148, 163, 184, 0.2)',
-                            background: 'rgba(30, 41, 59, 0.7)',
-                            color: '#e2e8f0',
-                            fontSize: '0.76rem',
-                            fontWeight: 600,
-                            cursor: 'pointer'
-                          }}
                         >
-                          <Lock size={13} />
+                          <Lock size={12} />
                           <span>Senha</span>
                         </button>
 
                         <button
+                          type="button"
+                          className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
                           onClick={() => handleToggleStatus(u)}
-                          title={isActive ? 'Bloquear login' : 'Ativar login'}
-                          style={{
-                            padding: '6px 8px',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(148, 163, 184, 0.2)',
-                            background: 'rgba(15, 23, 42, 0.7)',
-                            color: isActive ? '#10b981' : '#f59e0b',
-                            cursor: 'pointer'
-                          }}
+                          title={isActive ? 'Bloquear login' : 'Reativar login'}
                         >
-                          {isActive ? <CheckCircle2 size={14} /> : <Ban size={14} />}
+                          {isActive ? <CheckCircle2 size={14} color="var(--status-success)" /> : <Ban size={14} color="var(--status-warning)" />}
                         </button>
 
                         {!u.isMaster && (
                           <button
+                            type="button"
+                            className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
                             onClick={() => handleDeleteUser(u)}
                             title="Excluir login"
-                            style={{
-                              padding: '6px 8px',
-                              borderRadius: '6px',
-                              border: '1px solid rgba(239, 68, 68, 0.25)',
-                              background: 'rgba(127, 29, 29, 0.2)',
-                              color: '#f87171',
-                              cursor: 'pointer'
-                            }}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={14} color="var(--status-danger)" />
                           </button>
                         )}
                       </div>
@@ -524,251 +325,116 @@ export default function AccessManagementView({ currentUser, onLogout }) {
         </div>
       </div>
 
-      {/* MODAL DE CRIAÇÃO DE NOVO LOGIN */}
+      {/* Modal Criar Login */}
       {isModalOpen && (
-        <div
-          onClick={() => setIsModalOpen(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(2, 6, 23, 0.82)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px'
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              background: '#0f172a',
-              border: '1px solid rgba(148, 163, 184, 0.22)',
-              borderRadius: '14px',
-              width: '100%',
-              maxWidth: '520px',
-              padding: '24px',
-              color: '#f8fafc',
-              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.65)'
-            }}
-          >
+        <div className="v-modal-backdrop" onClick={() => setIsModalOpen(false)}>
+          <div className="v-modal-card" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <UserPlus size={20} color="#10b981" />
-                <h2 style={{ margin: 0, fontSize: '1.12rem', fontWeight: 700 }}>
-                  Criar Novo Login de Acesso
-                </h2>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-              >
-                <X size={20} />
+              <h2 style={{ fontSize: '1.08rem', margin: 0 }}>Criar Novo Login de Acesso</h2>
+              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={() => setIsModalOpen(false)}>
+                <X size={18} />
               </button>
             </div>
 
             <form onSubmit={handleCreateLogin} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                  Nome Completo do Usuário *
-                </label>
+                <label className="v-label">Nome completo *</label>
                 <input
                   type="text"
                   required
+                  className="v-input"
                   placeholder="Ex: Alexandre Silva"
                   value={form.name}
                   onChange={e => setForm({ ...form, name: e.target.value })}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    fontSize: '0.86rem'
-                  }}
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    E-mail ou Usuário de Login *
-                  </label>
+                  <label className="v-label">E-mail ou usuário *</label>
                   <input
                     type="text"
                     required
-                    placeholder="Ex: alexandre@veeluen.com.br"
+                    className="v-input"
+                    placeholder="alexandre@veeluen.com.br"
                     value={form.login}
                     onChange={e => setForm({ ...form, login: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.85rem'
-                    }}
                   />
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    Cargo / Setor
-                  </label>
+                  <label className="v-label">Cargo / Setor</label>
                   <input
                     type="text"
+                    className="v-input"
                     placeholder="Ex: Diretoria Comercial"
                     value={form.department}
                     onChange={e => setForm({ ...form, department: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.85rem'
-                    }}
                   />
                 </div>
               </div>
 
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1' }}>
-                    Senha de Acesso *
-                  </label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                  <label className="v-label" style={{ marginBottom: 0 }}>Senha de acesso *</label>
                   <button
                     type="button"
                     onClick={generateStrongPassword}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: '#38bdf8',
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
+                    style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--brand-accent)' }}
                   >
-                    Gerar senha automática
+                    Gerar senha forte
                   </button>
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
                     type={showFormPass ? 'text' : 'password'}
                     required
-                    placeholder="Digite a senha de acesso..."
+                    className="v-input"
+                    placeholder="Digite a senha..."
                     value={form.password}
                     onChange={e => setForm({ ...form, password: e.target.value })}
-                    style={{
-                      flex: 1,
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.86rem'
-                    }}
                   />
                   <button
                     type="button"
+                    className="v-btn v-btn-secondary v-btn-icon"
+                    style={{ height: '36px', width: '38px' }}
                     onClick={() => setShowFormPass(!showFormPass)}
-                    style={{
-                      padding: '0 12px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#94a3b8',
-                      cursor: 'pointer'
-                    }}
                   >
-                    {showFormPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                    {showFormPass ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    Perfil de Permissão
-                  </label>
+                  <label className="v-label">Perfil de permissão</label>
                   <select
+                    className="v-select"
                     value={form.role}
                     onChange={e => setForm({ ...form, role: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 10px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.84rem'
-                    }}
                   >
-                    {ACCESS_ROLES.map(r => (
-                      <option key={r.id} value={r.id}>{r.label}</option>
-                    ))}
+                    {ACCESS_ROLES.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
                   </select>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
-                    Empresa Autorizada
-                  </label>
+                  <label className="v-label">Empresa autorizada</label>
                   <select
+                    className="v-select"
                     value={form.companyScope}
                     onChange={e => setForm({ ...form, companyScope: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '10px 10px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      background: '#020617',
-                      color: '#f8fafc',
-                      fontSize: '0.84rem'
-                    }}
                   >
-                    {COMPANY_ACCESS_SCOPES.map(s => (
-                      <option key={s.id} value={s.id}>{s.label}</option>
-                    ))}
+                    {COMPANY_ACCESS_SCOPES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </select>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  style={{
-                    padding: '9px 16px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: 'transparent',
-                    color: '#94a3b8',
-                    fontSize: '0.84rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <button type="button" className="v-btn v-btn-secondary" onClick={() => setIsModalOpen(false)}>
                   Cancelar
                 </button>
-                <button
-                  type="submit"
-                  style={{
-                    padding: '9px 18px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: 'linear-gradient(135deg, #10b981, #059669)',
-                    color: '#ffffff',
-                    fontSize: '0.84rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Salvar Login de Acesso
+                <button type="submit" className="v-btn v-btn-primary">
+                  Salvar login
                 </button>
               </div>
             </form>
@@ -776,87 +442,36 @@ export default function AccessManagementView({ currentUser, onLogout }) {
         </div>
       )}
 
-      {/* MODAL RÁPIDO PARA ALTERAR SENHA */}
+      {/* Modal Alterar Senha */}
       {editingPasswordUser && (
-        <div
-          onClick={() => setEditingPasswordUser(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(2, 6, 23, 0.82)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 9999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px'
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              background: '#0f172a',
-              border: '1px solid rgba(148, 163, 184, 0.22)',
-              borderRadius: '14px',
-              width: '100%',
-              maxWidth: '420px',
-              padding: '22px',
-              color: '#f8fafc'
-            }}
-          >
-            <h3 style={{ margin: '0 0 8px 0', fontSize: '1.02rem' }}>
-              Alterar Senha — {editingPasswordUser.name}
-            </h3>
-            <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', color: '#94a3b8' }}>
-              Login: {editingPasswordUser.login}
+        <div className="v-modal-backdrop" onClick={() => setEditingPasswordUser(null)}>
+          <div className="v-modal-card" style={{ maxWidth: '420px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h2 style={{ fontSize: '1.02rem', margin: 0 }}>Alterar senha</h2>
+              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={() => setEditingPasswordUser(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
+              Definir nova senha para <strong>{editingPasswordUser.name}</strong> ({editingPasswordUser.login}).
             </p>
             <form onSubmit={handleSaveNewPassword} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <input
-                type="text"
-                required
-                value={newPassValue}
-                onChange={e => setNewPassValue(e.target.value)}
-                placeholder="Digite a nova senha..."
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(148, 163, 184, 0.25)',
-                  background: '#020617',
-                  color: '#f8fafc',
-                  fontSize: '0.86rem'
-                }}
-              />
+              <div>
+                <label className="v-label">Nova senha</label>
+                <input
+                  type="text"
+                  required
+                  className="v-input"
+                  value={newPassValue}
+                  onChange={e => setNewPassValue(e.target.value)}
+                />
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setEditingPasswordUser(null)}
-                  style={{
-                    padding: '8px 14px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    background: 'transparent',
-                    color: '#94a3b8',
-                    fontSize: '0.82rem',
-                    cursor: 'pointer'
-                  }}
-                >
+                <button type="button" className="v-btn v-btn-secondary" onClick={() => setEditingPasswordUser(null)}>
                   Cancelar
                 </button>
-                <button
-                  type="submit"
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: '#10b981',
-                    color: '#ffffff',
-                    fontSize: '0.82rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Atualizar Senha
+                <button type="submit" className="v-btn v-btn-primary">
+                  Atualizar senha
                 </button>
               </div>
             </form>
@@ -866,4 +481,3 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     </div>
   );
 }
-

@@ -1,143 +1,40 @@
-/* VELLIA LICITAÇÕES — APP GLOBAL & BANNER STYLES */
+/* VELLIA LICITAÇÕES — LAYOUT AUXILIAR, TOAST E RODAPÉ CORPORATIVO */
 
-/* Banner Corporativo Executivo */
-.welcome-banner {
-  background: linear-gradient(135deg, #0D1424 0%, #111A2E 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-lg, 12px);
-  padding: 22px 28px;
-  color: #FFFFFF;
+.app-toast {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 1200;
+  background: #0B192C;
+  color: #F8FAFC;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-md);
+  padding: 11px 16px;
+  box-shadow: var(--shadow-modal);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 24px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  position: relative;
-  overflow: hidden;
-}
-
-.welcome-banner::before {
-  content: '';
-  position: absolute;
-  top: -80px;
-  right: -80px;
-  width: 240px;
-  height: 240px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(2, 132, 199, 0.15) 0%, rgba(2, 132, 199, 0) 70%);
-  pointer-events: none;
-}
-
-.welcome-content {
-  flex: 1;
-  max-width: 820px;
-}
-
-.welcome-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  background: rgba(2, 132, 199, 0.12);
-  border: 1px solid rgba(2, 132, 199, 0.28);
-  border-radius: 9999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: #38BDF8;
-  margin-bottom: 8px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.welcome-title {
-  font-size: 1.35rem;
-  font-weight: 700;
-  color: #F8FAFC;
-  letter-spacing: -0.02em;
-  margin-bottom: 4px;
-}
-
-.welcome-desc {
+  gap: 10px;
   font-size: 0.82rem;
-  color: #94A3B8;
-  line-height: 1.5;
+  font-weight: 500;
+  max-width: 420px;
 }
 
-.welcome-desc strong {
-  color: #E2E8F0;
-  font-weight: 600;
+.app-toast.toast-success {
+  border-left: 3px solid #10B981;
 }
 
-/* Status Card lateral dentro do banner */
-.welcome-status-card {
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: var(--radius-md, 8px);
-  padding: 14px 18px;
-  min-width: 250px;
+.app-toast.toast-error {
+  border-left: 3px solid #EF4444;
 }
 
-.status-card-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.app-toast.toast-info {
+  border-left: 3px solid #38BDF8;
 }
 
-.status-card-label {
-  font-size: 0.65rem;
-  font-weight: 600;
-  color: #94A3B8;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.status-card-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.status-card-text {
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: #F8FAFC;
-}
-
-.status-card-info {
-  font-size: 0.7rem;
-  color: #64748B;
-}
-
-.btn-quick-engine {
-  margin-top: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 10px;
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  border-radius: 6px;
-  color: #34D399;
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-quick-engine:hover {
-  background: rgba(16, 185, 129, 0.22);
-  color: #FFFFFF;
-  transform: translateX(2px);
-}
-
-/* Footer Corporativo Elegante */
 .app-footer {
-  padding: 18px 32px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: #060911;
+  padding: 14px 32px;
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-surface);
 }
 
 .footer-content {
@@ -146,12 +43,14 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  font-size: 0.74rem;
-  color: #64748B;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  max-width: 1520px;
+  margin: 0 auto;
 }
 
 .footer-brand strong {
-  color: #38BDF8;
+  color: var(--text-primary);
   font-weight: 700;
 }
 
@@ -159,19 +58,18 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #475569;
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-size: 0.72rem;
 }
 
-/* Responsividade do Banner */
-@media (max-width: 1024px) {
-  .welcome-banner {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 18px 20px;
+@media (max-width: 768px) {
+  .app-footer {
+    padding: 14px 16px;
   }
-  .welcome-status-card {
-    width: 100%;
+  .app-toast {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    max-width: none;
   }
 }

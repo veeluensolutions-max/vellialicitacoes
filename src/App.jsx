@@ -16,13 +16,25 @@ import { pncpContinuousIngestionWorker } from './services/pncp/pncpContinuousIng
 import { petronectContinuousIngestionWorker } from './services/petronect/petronectContinuousIngestionWorker';
 import { comprasGovContinuousIngestionWorker } from './services/comprasgov/comprasGovContinuousIngestionWorker';
 import { cloudSyncService } from './services/cloud/cloudSyncService';
-import { Sparkles } from 'lucide-react';
+import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import './App.css';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('radar');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    return localStorage.getItem('vellia_ui_theme_v1') || 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('vellia_ui_theme_v1', theme);
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+  };
   const [lastSyncText, setLastSyncText] = useState(() => {
     const d = new Date();
     return `Hoje às ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -52,8 +64,9 @@ export default function App() {
     }
   };
 
-  // Monitoramento em background dos portais (PNCP, Petronect, Compras.gov e sincronização Supabase)
+  // Monitoramento em background dos portais (somente após autenticação)
   useEffect(() => {
+    if (!currentUser) return;
     opportunityRepository.purgeDemoData();
     cloudSyncService.start(20);
     pncpContinuousIngestionWorker.start(10);
@@ -64,7 +77,7 @@ export default function App() {
       comprasGovContinuousIngestionWorker.pause();
       cloudSyncService.stop();
     };
-  }, []);
+  }, [currentUser]);
 
   // Listener para navegação contextual entre Radar e Editais
   useEffect(() => {
@@ -146,31 +159,21 @@ export default function App() {
 
   return (
     <div className="app-container">
-      {/* Toast flutuante de busca */}
+      {/* Toast discreto de sincronização */}
       {syncToast && (
-        <div style={{
-          position: 'fixed',
-          top: '75px',
-          right: '25px',
-          zIndex: 9999,
-          background: syncToast.type === 'success' ? '#064e3b' : syncToast.type === 'error' ? '#7f1d1d' : '#0f172a',
-          color: '#ffffff',
-          border: syncToast.type === 'success' ? '1px solid #10b981' : syncToast.type === 'error' ? '1px solid #ef4444' : '1px solid #38bdf8',
-          borderRadius: '8px',
-          padding: '12px 18px',
-          boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          fontSize: '0.85rem',
-          maxWidth: '420px'
-        }}>
-          <Sparkles size={16} color={syncToast.type === 'success' ? '#34d399' : syncToast.type === 'error' ? '#f87171' : '#38bdf8'} />
+        <div className={`app-toast toast-${syncToast.type || 'info'}`} role="status">
+          {syncToast.type === 'success' ? (
+            <CheckCircle2 size={16} strokeWidth={1.9} color="#34D399" />
+          ) : syncToast.type === 'error' ? (
+            <AlertCircle size={16} strokeWidth={1.9} color="#F87171" />
+          ) : (
+            <RefreshCw size={15} strokeWidth={1.9} color="#38BDF8" className="spinning" />
+          )}
           <span>{syncToast.message}</span>
         </div>
       )}
 
-      {/* Menu Lateral Simplificado */}
+      {/* Menu Lateral Corporativo */}
       <Sidebar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -180,11 +183,14 @@ export default function App() {
         onSelectCompanyScope={handleSelectCompanyScope}
         currentUser={currentUser}
         onLogout={handleLogout}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       {/* Área Principal */}
       <div className="main-wrapper">
         <Header
+          activeTab={activeTab}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
           onToggleMobile={() => setMobileOpen(!mobileOpen)}

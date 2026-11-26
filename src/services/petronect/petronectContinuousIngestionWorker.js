@@ -1,3 +1,4 @@
+
 /**
  * VELLIA LICITAÇÕES — WORKER DE INGESTÃO CONTÍNUA DA PETRONECT / PETROBRAS
  * Conector Autônomo para Oportunidades Públicas do Portal Petronect
@@ -138,7 +139,7 @@ class PetronectContinuousIngestionWorker {
     this.status = PETRONECT_WORKER_STATUS.ACTIVE;
     this.lastError = null;
     this.lastLogMessage = `Worker Petronect ATIVO. Varredura pública configurada a cada ${this.intervalMinutes} min.`;
-    
+
     this.scheduleNextRun();
     this.emitStatus();
 
@@ -239,8 +240,8 @@ class PetronectContinuousIngestionWorker {
 
         try {
           const dto = PetronectAdapter.toDTO(raw);
-          const existing = currentList.find(e => 
-            e.number === dto.externalId || 
+          const existing = currentList.find(e =>
+            e.number === dto.externalId ||
             e.id === `PETRO-${dto.externalId}` ||
             (e.url && dto.url && e.url === dto.url)
           );
@@ -291,7 +292,7 @@ class PetronectContinuousIngestionWorker {
             const adherenceScore = newEntity.score || newEntity.adherenceScore || 0;
             if (adherenceScore >= 75 || newEntity.priority === 'Crítica') {
               relevantCount++;
-              
+
               AlertService.createAlert({
                 type: AlertType.NEW_CRITICAL,
                 level: adherenceScore >= 85 ? AlertLevel.CRITICAL : AlertLevel.HIGH,

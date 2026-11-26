@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  ExternalLink, 
-  Building2, 
-  MapPin, 
-  Calendar, 
-  DollarSign, 
-  CheckCircle2, 
+import {
+  X,
+  ExternalLink,
+  Building2,
+  MapPin,
+  Calendar,
+  DollarSign,
+  CheckCircle2,
   Clock,
   ShieldCheck,
   XCircle,
@@ -15,7 +15,14 @@ import {
 import { OpportunityService } from '../services/opportunityService';
 import './OpportunityDetailModal.css';
 
-export default function OpportunityDetailModal({ opportunityId, opportunity = null, isOpen, onClose, onUpdated, readOnly = false }) {
+export default function OpportunityDetailModal({
+  opportunityId,
+  opportunity = null,
+  isOpen,
+  onClose,
+  onUpdated,
+  readOnly = false
+}) {
   const [opp, setOpp] = useState(null);
   const [notes, setNotes] = useState('');
   const [responsible, setResponsible] = useState('');
@@ -30,10 +37,18 @@ export default function OpportunityDetailModal({ opportunityId, opportunity = nu
     }
   }, [isOpen, opportunityId, opportunity]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape' && onClose) onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !opp) return null;
 
   const isExpired = Boolean(readOnly || opp.isExpired || opp.canonicalStatus === 'Vencida');
-
   const isParticipating = opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
   const isDiscarded = opp.decision === 'NO-GO' || opp.status === 'Descartada' || opp.status === 'No-Go';
   const isExcel = (opp.recommendedCompany || '').toLowerCase().includes('excel');
@@ -58,135 +73,74 @@ export default function OpportunityDetailModal({ opportunityId, opportunity = nu
   };
 
   return (
-    <div className="detail-modal-backdrop" onClick={onClose}>
-      <div
-        className="detail-modal-container"
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: '760px' }}
-      >
-        {/* CABEÇALHO LIMPO E OBJETIVO */}
-        <div className="detail-modal-header" style={{ paddingBottom: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span className="opp-number-pill mono">Edital #{opp.number}</span>
-              <span className="opp-portal-pill">{opp.portal}</span>
-              <span style={{
-                fontSize: '11.5px',
-                fontWeight: 700,
-                padding: '3px 10px',
-                borderRadius: '6px',
-                background: isExcel ? 'rgba(16, 185, 129, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-                color: isExcel ? '#34D399' : '#38BDF8',
-                border: isExcel ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(56, 189, 248, 0.35)'
-              }}>
+    <div className="v-drawer-backdrop" onClick={onClose}>
+      <aside className="v-drawer" onClick={(e) => e.stopPropagation()} aria-label="Detalhes do edital">
+        <div className="v-drawer-header">
+          <div className="drawer-meta-row">
+            <div className="drawer-badges">
+              <span className="v-tag mono">#{opp.number}</span>
+              <span className="v-tag">{opp.portal || 'PNCP'}</span>
+              <span className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`}>
+                <span
+                  className="v-dot"
+                  style={{ background: isExcel ? 'var(--company-excelencia)' : 'var(--company-veeluen)' }}
+                />
                 {opp.recommendedCompany || 'Veeluen Solutions'}
               </span>
             </div>
 
-            <button className="detail-close-btn" onClick={onClose} title="Fechar">
-              <X size={20} />
+            <button
+              type="button"
+              className="v-btn v-btn-ghost v-btn-icon"
+              onClick={onClose}
+              aria-label="Fechar painel"
+              title="Fechar (Esc)"
+            >
+              <X size={18} strokeWidth={1.75} />
             </button>
           </div>
 
-          <h2 className="detail-title" style={{ margin: '0 0 6px 0', fontSize: '19px' }}>
-            {opp.title}
-          </h2>
-          <p className="detail-client-sub" style={{ margin: 0 }}>
-            {opp.client} • {opp.location}
-          </p>
+          <div>
+            <h2 className="drawer-title">{opp.title}</h2>
+            <p className="drawer-client">
+              {opp.client} • {opp.location}
+            </p>
+          </div>
 
-          {/* BARRA DE DECISÃO RÁPIDA (CONCORRER | EM ANÁLISE | DESCARTAR) OU BANNER ENCERRADO */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '10px',
-            marginTop: '16px',
-            paddingTop: '14px',
-            borderTop: '1px solid rgba(148, 163, 184, 0.15)'
-          }}>
+          <div className="drawer-action-bar">
             {isExpired ? (
-              <div style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '6px 12px',
-                borderRadius: '8px',
-                background: 'rgba(245, 158, 11, 0.14)',
-                border: '1px solid rgba(245, 158, 11, 0.35)',
-                color: '#f59e0b',
-                fontSize: '12px',
-                fontWeight: 700
-              }}>
-                <Clock size={14} />
-                <span>Edital Encerrado / Histórico ({opp.daysAgo ? `venceu há ${opp.daysAgo}d` : `encerrado em ${opp.endDate}`})</span>
-              </div>
-            ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '12px', color: '#94A3B8', fontWeight: 600 }}>
-                Participação no Edital:
+              <span className="v-tag v-tag-warning">
+                <Clock size={12} strokeWidth={1.9} />
+                Edital encerrado ({opp.daysAgo ? `há ${opp.daysAgo}d` : opp.endDate})
               </span>
+            ) : (
+              <div className="drawer-decision-group">
+                <button
+                  type="button"
+                  onClick={() => handleDecision('GO')}
+                  className={`v-btn v-btn-sm ${isParticipating ? 'v-btn-success-solid' : 'v-btn-success-soft'}`}
+                >
+                  <CheckCircle2 size={13} strokeWidth={1.9} />
+                  <span>{isParticipating ? 'Selecionado para concorrer' : 'Concorrer'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => handleDecision('GO')}
-                style={{
-                  background: isParticipating ? '#10B981' : 'rgba(16, 185, 129, 0.12)',
-                  color: isParticipating ? '#0F172A' : '#34D399',
-                  border: '1px solid rgba(16, 185, 129, 0.45)',
-                  borderRadius: '8px',
-                  padding: '7px 14px',
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}
-              >
-                <CheckCircle2 size={14} />
-                <span>{isParticipating ? 'Selecionado para Concorrer' : 'Concorrer neste Edital'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleDecision('EM_ANALISE')}
+                  className={`v-btn v-btn-sm ${!isParticipating && !isDiscarded ? 'v-btn-secondary' : 'v-btn-ghost'}`}
+                >
+                  Em análise
+                </button>
 
-              <button
-                type="button"
-                onClick={() => handleDecision('EM_ANALISE')}
-                style={{
-                  background: !isParticipating && !isDiscarded ? 'rgba(56, 189, 248, 0.2)' : 'rgba(30, 41, 59, 0.8)',
-                  color: !isParticipating && !isDiscarded ? '#38BDF8' : '#94A3B8',
-                  border: !isParticipating && !isDiscarded ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid rgba(148, 163, 184, 0.2)',
-                  borderRadius: '8px',
-                  padding: '7px 12px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
-              >
-                Em Análise
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDecision('NO-GO')}
-                style={{
-                  background: isDiscarded ? 'rgba(239, 68, 68, 0.2)' : 'rgba(30, 41, 59, 0.8)',
-                  color: isDiscarded ? '#F87171' : '#94A3B8',
-                  border: isDiscarded ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid rgba(148, 163, 184, 0.2)',
-                  borderRadius: '8px',
-                  padding: '7px 12px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px'
-                }}
-              >
-                <XCircle size={13} />
-                <span>Descartar</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => handleDecision('NO-GO')}
+                  className={`v-btn v-btn-sm ${isDiscarded ? 'v-btn-danger-soft' : 'v-btn-ghost'}`}
+                >
+                  <XCircle size={13} strokeWidth={1.9} />
+                  <span>Descartar</span>
+                </button>
+              </div>
             )}
 
             {opp.url && (
@@ -194,143 +148,116 @@ export default function OpportunityDetailModal({ opportunityId, opportunity = nu
                 href={opp.url}
                 target="_blank"
                 rel="noreferrer noopener"
-                style={{
-                  background: '#0284C7',
-                  color: '#FFFFFF',
-                  border: '1px solid rgba(56, 189, 248, 0.4)',
-                  borderRadius: '8px',
-                  padding: '7px 14px',
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  textDecoration: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}
+                className="v-btn v-btn-primary v-btn-sm"
               >
-                <ExternalLink size={14} />
-                <span>Abrir Edital no {opp.portal}</span>
+                <span>Abrir portal oficial</span>
+                <ExternalLink size={12} strokeWidth={1.9} />
               </a>
             )}
           </div>
         </div>
 
-        {/* CORPO OBJETIVO DO EDITAL */}
-        <div className="detail-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {/* Grade de Dados Principais */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: '12px',
-            background: 'rgba(15, 23, 42, 0.7)',
-            border: '1px solid rgba(148, 163, 184, 0.15)',
-            borderRadius: '10px',
-            padding: '14px 16px'
-          }}>
-            <div>
-              <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Building2 size={12} /> Empresa & Serviço Alinhado
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: '#F8FAFC' }}>
-                {opp.recommendedCompany} — {opp.primaryService}
-              </div>
+        <div className="v-drawer-body">
+          <div className="drawer-info-grid">
+            <div className="drawer-info-item">
+              <span className="drawer-info-label">
+                <Building2 size={12} strokeWidth={1.75} /> Serviço alinhado
+              </span>
+              <span className="drawer-info-val">{opp.primaryService || 'Serviços técnicos'}</span>
             </div>
 
-            <div>
-              <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Clock size={12} /> Prazo / Encerramento
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: isExpired || opp.daysLeft <= 3 ? '#F87171' : '#F8FAFC' }}>
+            <div className="drawer-info-item">
+              <span className="drawer-info-label">
+                <Clock size={12} strokeWidth={1.75} /> Encerramento
+              </span>
+              <span
+                className="drawer-info-val tabular"
+                style={{ color: isExpired || opp.daysLeft <= 3 ? 'var(--status-danger)' : 'var(--text-primary)' }}
+              >
                 {isExpired
-                  ? `${opp.endDate} (Encerrado${opp.daysAgo ? ` há ${opp.daysAgo}d` : ''})`
-                  : `${opp.endDate} (${opp.daysLeft === 0 ? 'Encerra hoje' : `${opp.daysLeft} dias restantes`})`}
-              </div>
+                  ? `${opp.endDate} (encerrado)`
+                  : `${opp.endDate} (${opp.daysLeft === 0 ? 'hoje' : `${opp.daysLeft}d`})`}
+              </span>
             </div>
 
-            <div>
-              <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <DollarSign size={12} /> Valor Estimado
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: '#F8FAFC', fontFamily: 'monospace' }}>
-                {opp.estimatedValue || 'Sob consulta'}
-              </div>
+            <div className="drawer-info-item">
+              <span className="drawer-info-label">
+                <DollarSign size={12} strokeWidth={1.75} /> Valor estimado
+              </span>
+              <span className="drawer-info-val tabular">{opp.estimatedValue || 'Ver no edital'}</span>
             </div>
 
-            <div>
-              <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <ShieldCheck size={12} /> Modalidade
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: '#CBD5E1' }}>
-                {opp.modality || 'Licitação Eletrônica'}
-              </div>
+            <div className="drawer-info-item">
+              <span className="drawer-info-label">
+                <ShieldCheck size={12} strokeWidth={1.75} /> Modalidade
+              </span>
+              <span className="drawer-info-val">{opp.modality || 'Pregão Eletrônico'}</span>
             </div>
 
-            <div>
-              <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <MapPin size={12} /> Local de Execução
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: '#CBD5E1' }}>
-                {opp.location}
-              </div>
+            <div className="drawer-info-item">
+              <span className="drawer-info-label">
+                <MapPin size={12} strokeWidth={1.75} /> Localidade
+              </span>
+              <span className="drawer-info-val">{opp.location}</span>
             </div>
 
-            <div>
-              <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Calendar size={12} /> Data de Publicação
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: '#CBD5E1' }}>
-                {opp.publishDate}
-              </div>
+            <div className="drawer-info-item">
+              <span className="drawer-info-label">
+                <Calendar size={12} strokeWidth={1.75} /> Publicação
+              </span>
+              <span className="drawer-info-val tabular">{opp.publishDate}</span>
             </div>
           </div>
 
-          {/* Objeto Completo da Licitação */}
-          <div className="detail-card">
-            <h4 className="card-subheading">Objeto e Escopo do Edital</h4>
-            <p className="card-body-text" style={{ marginBottom: opp.description && opp.description !== opp.object ? '10px' : 0 }}>
-              {opp.object}
-            </p>
+          <div className="drawer-section-card">
+            <h3 className="drawer-section-title">Objeto e escopo do edital</h3>
+            <p className="drawer-body-text">{opp.object}</p>
             {opp.description && opp.description !== opp.object && (
-              <p className="card-body-text" style={{ color: '#94A3B8', fontSize: '13px' }}>
+              <p className="drawer-body-text" style={{ color: 'var(--text-muted)', paddingTop: '8px', borderTop: '1px solid var(--border-default)' }}>
                 {opp.description}
               </p>
             )}
           </div>
 
-          {/* Anotações Rápidas para Concorrer (somente para editais ativos) */}
           {!isExpired && (
-          <div className="detail-card">
-            <h4 className="card-subheading">Anotações Internas (Responsável / Observações para Concorrer)</h4>
-            <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <input
-                type="text"
-                value={responsible}
-                onChange={(e) => setResponsible(e.target.value)}
-                placeholder="Responsável pelo edital (opcional)..."
-                className="modal-input"
-              />
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Anote informações rápidas sobre documentação, visita técnica ou formação de preço..."
-                className="modal-textarea"
-              />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
-                {savedFeedback && (
-                  <span style={{ fontSize: '12px', color: '#10B981', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <Check size={13} /> Salvo!
-                  </span>
-                )}
-                <button type="submit" className="btn-save-resp">
-                  Salvar Anotação
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="drawer-section-card">
+              <h3 className="drawer-section-title">Acompanhamento interno</h3>
+              <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div>
+                  <label className="v-label">Responsável pelo edital</label>
+                  <input
+                    type="text"
+                    value={responsible}
+                    onChange={(e) => setResponsible(e.target.value)}
+                    placeholder="Nome do responsável técnico ou comercial"
+                    className="v-input"
+                  />
+                </div>
+                <div>
+                  <label className="v-label">Observações para proposta / habilitação</label>
+                  <textarea
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Documentação, visita técnica, atestados ou precificação..."
+                    className="v-textarea"
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
+                  {savedFeedback && (
+                    <span style={{ fontSize: '0.78rem', color: 'var(--status-success)', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                      <Check size={14} /> Anotações salvas
+                    </span>
+                  )}
+                  <button type="submit" className="v-btn v-btn-primary v-btn-sm">
+                    Salvar anotações
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
         </div>
-      </div>
+      </aside>
     </div>
   );
 }
