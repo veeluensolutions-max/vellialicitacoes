@@ -6,6 +6,8 @@
 
 import { supabaseClient } from './supabaseClient.js';
 import { opportunityRepository, OpportunityRepository } from '../opportunityRepository.js';
+import { sourceRepository } from '../sourceRepository.js';
+import { authAccessService } from '../authAccessService.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { logService, LogType } from '../logService.js';
 
@@ -27,7 +29,7 @@ class SupabaseRealtimeService {
     this.reconnectAttempts = 0;
     this.maxReconnectAttempts = 10;
     this.msgRef = 1;
-    this.joinedTopic = 'realtime:public:opportunities';
+    this.joinedTopic = 'realtime:public:vellia';
     this.listeners = new Set();
     this.lastEventTime = null;
     this.totalEventsReceived = 0;
@@ -121,7 +123,7 @@ class SupabaseRealtimeService {
   }
 
   /**
-   * Assina o canal de mudanças da tabela opportunities
+   * Assina o canal de mudanças das tabelas opportunities, access_users e connected_portals
    */
   joinChannel() {
     this.send(this.joinedTopic, 'phx_join', {
@@ -132,6 +134,16 @@ class SupabaseRealtimeService {
             event: '*',
             schema: 'public',
             table: 'opportunities'
+          },
+          {
+            event: '*',
+            schema: 'public',
+            table: 'access_users'
+          },
+          {
+            event: '*',
+            schema: 'public',
+            table: 'connected_portals'
           }
         ]
       }
@@ -201,14 +213,28 @@ class SupabaseRealtimeService {
   }
 
   /**
-   * Processa eventos INSERT, UPDATE ou DELETE do PostgreSQL
+   * Processa eventos INSERT, UPDATE ou DELETE do PostgreSQL em todas as tabelas sincronizadas
    */
   handlePostgresChange(payload) {
     if (!payload || !payload.data) return;
 
     this.totalEventsReceived++;
     this.lastEventTime = new Date().toISOString();
-    const { eventType, record, old_record } = payload.data;
+    const { table, eventType, record, old_record } = payload.data;
+
+    if (table === 'access_users') {
+      authAccessService.applyRealtimeChange(eventType, record, old_record);
+      logService.addLog(LogType.SYNC, `Realtime: Alteração de acesso recebida (${eventType}).`);
+      this.emitStatus();
+      return;
+    }
+
+    if (table === 'connected_portals') {
+      sourceRepository.applyRealtimeChange(eventType, record, old_record);
+      logService.addLog(LogType.SYNC, `Realtime: Atualização de portal conectado recebida (${eventType}).`);
+      this.emitStatus();
+      return;
+    }
 
     if (eventType === 'INSERT' && record) {
       const mapped = supabaseClient.mapFromDb(record);

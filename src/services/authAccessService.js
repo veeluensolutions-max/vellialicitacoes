@@ -5,6 +5,7 @@
 
 import { EventBus } from './eventBus.js';
 import { supabaseClient } from './cloud/supabaseClient.js';
+import { hashPassword, verifyPassword, isPasswordHash } from './passwordCrypto.js';
 
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
@@ -176,8 +177,29 @@ class AuthAccessService {
       const remoteUsers = await supabaseClient.fetchAccessUsers();
 
       if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
-        this.saveUsers(remoteUsers);
+        // Migra automaticamente eventuais senhas legadas em texto puro para hash PBKDF2-SHA256
+        const upgradedUsers = [];
+        let needsCloudUpgrade = false;
+        for (const u of remoteUsers) {
+          if (u.password && !isPasswordHash(u.password)) {
+            try {
+              const hashed = await hashPassword(u.password);
+              upgradedUsers.push({ ...u, password: hashed });
+              needsCloudUpgrade = true;
+            } catch {
+              upgradedUsers.push(u);
+            }
+          } else {
+            upgradedUsers.push(u);
+          }
+        }
+
+        this.saveUsers(upgradedUsers);
         this.cloudSynced = true;
+
+        if (needsCloudUpgrade) {
+          supabaseClient.bulkUpsertAccessUsers(upgradedUsers).catch(() => {});
+        }
 
         // Revalida sessão ativa contra dados atualizados da nuvem
         const activeSession = this.getCurrentSession();
@@ -193,13 +215,22 @@ class AuthAccessService {
           EventBus.emit('vellia-auth-session-changed', { user: activeSession });
         }
 
-        return { synced: true, direction: 'pull', count: remoteUsers.length };
+        return { synced: true, direction: 'pull', count: upgradedUsers.length, upgraded: needsCloudUpgrade };
       }
 
-      // Banco ainda vazio: envia os usuários locais (incluindo admin padrão) para a nuvem
-      await supabaseClient.bulkUpsertAccessUsers(this.users);
+      // Banco ainda vazio: criptografa senhas antes de enviar à nuvem
+      const preparedUsers = [];
+      for (const u of this.users) {
+        if (u.password && !isPasswordHash(u.password)) {
+          preparedUsers.push({ ...u, password: await hashPassword(u.password) });
+        } else {
+          preparedUsers.push(u);
+        }
+      }
+      this.saveUsers(preparedUsers);
+      await supabaseClient.bulkUpsertAccessUsers(preparedUsers);
       this.cloudSynced = true;
-      return { synced: true, direction: 'seed', count: this.users.length };
+      return { synced: true, direction: 'seed', count: preparedUsers.length };
     } catch (err) {
       console.warn('[AuthAccessService] Falha suave ao sincronizar logins com Supabase:', err.message);
       return { synced: false, error: err.message, count: this.users.length };
@@ -207,42 +238,51 @@ class AuthAccessService {
   }
 
   /**
-   * Autenticação síncrona local (mantida para compatibilidade)
+   * Aplica evento WebSocket Realtime recebido da tabela public.access_users (sem eco para nuvem)
    */
-  authenticate(loginInput, passwordInput, { rememberMe = true } = {}) {
-    const cleanLogin = String(loginInput || '').trim().toLowerCase();
-    const cleanPass = String(passwordInput || '').trim();
-
-    if (!cleanLogin || !cleanPass) {
-      return { success: false, message: 'Informe o e-mail/usuário e a senha de acesso.' };
+  applyRealtimeChange(eventType, record, oldRecord) {
+    if (eventType === 'DELETE' && oldRecord?.id) {
+      this.users = this.users.filter((u) => u.id !== oldRecord.id);
+      this.saveUsers(this.users);
+    } else if ((eventType === 'INSERT' || eventType === 'UPDATE') && record) {
+      const mapped = supabaseClient.mapUserFromDb(record);
+      if (!mapped?.id) return;
+      const idx = this.users.findIndex((u) => u.id === mapped.id);
+      if (idx >= 0) {
+        this.users[idx] = mapped;
+      } else {
+        this.users.push(mapped);
+      }
+      this.saveUsers([...this.users]);
     }
 
-    const userIndex = this.users.findIndex(
-      u => u.login.toLowerCase() === cleanLogin || u.name.toLowerCase() === cleanLogin
-    );
-
-    if (userIndex === -1) {
-      return { success: false, message: 'Login ou e-mail não encontrado.' };
+    // Revalida sessão local instantaneamente (ex.: se o admin bloqueou ou alterou perfil deste usuário)
+    const rawLocalSession =
+      typeof window !== 'undefined' &&
+      ((window.localStorage && window.localStorage.getItem(SESSION_STORAGE_KEY)) ||
+        (window.sessionStorage && window.sessionStorage.getItem(SESSION_STORAGE_KEY)));
+    const activeSession = this.getCurrentSession();
+    if (rawLocalSession && !activeSession) {
+      this.logout();
+    } else if (activeSession) {
+      EventBus.emit('vellia-auth-session-changed', { user: activeSession });
     }
+  }
 
+  /**
+   * Persiste sessão autenticada após validação de senha
+   */
+  _finalizeSession(userIndex, { rememberMe = true, upgradedPasswordHash = null } = {}) {
     const user = this.users[userIndex];
-
-    if (user.status !== 'ATIVO') {
-      return { success: false, message: 'Este login está temporariamente bloqueado/inativo.' };
-    }
-
-    if (user.password !== cleanPass) {
-      return { success: false, message: 'Senha incorreta. Verifique suas credenciais.' };
-    }
-
     const updatedUser = {
       ...user,
+      ...(upgradedPasswordHash ? { password: upgradedPasswordHash } : {}),
       lastLogin: new Date().toISOString()
     };
     this.users[userIndex] = updatedUser;
     this.saveUsers(this.users);
 
-    // Atualiza last_login na nuvem em background
+    // Atualiza last_login (e eventual upgrade de hash) na nuvem em background
     supabaseClient.upsertAccessUser(updatedUser).catch(() => {});
 
     try {
@@ -266,16 +306,80 @@ class AuthAccessService {
   }
 
   /**
-   * Autenticação assíncrona com sincronização prévia no Supabase (permite entrar em qualquer PC)
+   * Autenticação síncrona local (compatibilidade para senhas legadas não-hasheadas)
+   */
+  authenticate(loginInput, passwordInput, { rememberMe = true } = {}) {
+    const cleanLogin = String(loginInput || '').trim().toLowerCase();
+    const cleanPass = String(passwordInput || '').trim();
+
+    if (!cleanLogin || !cleanPass) {
+      return { success: false, message: 'Informe o e-mail/usuário e a senha de acesso.' };
+    }
+
+    const userIndex = this.users.findIndex(
+      u => u.login.toLowerCase() === cleanLogin || u.name.toLowerCase() === cleanLogin
+    );
+
+    if (userIndex === -1) {
+      return { success: false, message: 'Login ou e-mail não encontrado.' };
+    }
+
+    const user = this.users[userIndex];
+    if (user.status !== 'ATIVO') {
+      return { success: false, message: 'Este login está temporariamente bloqueado/inativo.' };
+    }
+
+    if (user.password !== cleanPass) {
+      return { success: false, message: 'Senha incorreta. Verifique suas credenciais.' };
+    }
+
+    return this._finalizeSession(userIndex, { rememberMe });
+  }
+
+  /**
+   * Autenticação segura com sincronização prévia no Supabase e verificação PBKDF2-SHA256
    */
   async authenticateAsync(loginInput, passwordInput, { rememberMe = true } = {}) {
+    const cleanLogin = String(loginInput || '').trim().toLowerCase();
+    const cleanPass = String(passwordInput || '').trim();
+
+    if (!cleanLogin || !cleanPass) {
+      return { success: false, message: 'Informe o e-mail/usuário e a senha de acesso.' };
+    }
+
     try {
       await Promise.race([
         this.syncWithCloud(),
         new Promise((resolve) => setTimeout(resolve, 3500))
       ]);
     } catch {}
-    return this.authenticate(loginInput, passwordInput, { rememberMe });
+
+    const userIndex = this.users.findIndex(
+      u => u.login.toLowerCase() === cleanLogin || u.name.toLowerCase() === cleanLogin
+    );
+
+    if (userIndex === -1) {
+      return { success: false, message: 'Login ou e-mail não encontrado.' };
+    }
+
+    const user = this.users[userIndex];
+    if (user.status !== 'ATIVO') {
+      return { success: false, message: 'Este login está temporariamente bloqueado/inativo.' };
+    }
+
+    const check = await verifyPassword(cleanPass, user.password);
+    if (!check.valid) {
+      return { success: false, message: 'Senha incorreta. Verifique suas credenciais.' };
+    }
+
+    let upgradedHash = null;
+    if (check.needsUpgrade) {
+      try {
+        upgradedHash = await hashPassword(cleanPass);
+      } catch {}
+    }
+
+    return this._finalizeSession(userIndex, { rememberMe, upgradedPasswordHash: upgradedHash });
   }
 
   logout() {
@@ -286,6 +390,39 @@ class AuthAccessService {
       }
     } catch {}
     EventBus.emit('vellia-auth-session-changed', { user: null });
+  }
+
+  async createUserAsync({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }) {
+    const cleanPassword = String(password || '').trim();
+    if (!cleanPassword || cleanPassword.length < 4) {
+      throw new Error('A senha deve ter pelo menos 4 caracteres.');
+    }
+    const hashedPassword = await hashPassword(cleanPassword);
+    return this.createUser({
+      name,
+      login,
+      password: hashedPassword,
+      role,
+      companyScope,
+      department
+    });
+  }
+
+  async updateUserAsync(id, fields) {
+    const nextFields = { ...fields };
+    const rawPass = fields.password !== undefined ? String(fields.password || '').trim() : '';
+
+    if (rawPass) {
+      if (rawPass.length < 4) {
+        throw new Error('A nova senha deve ter pelo menos 4 caracteres.');
+      }
+      nextFields.password = await hashPassword(rawPass);
+    } else {
+      // Em edição, campo de senha em branco preserva o hash atual
+      delete nextFields.password;
+    }
+
+    return this.updateUser(id, nextFields);
   }
 
   createUser({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }) {

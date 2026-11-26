@@ -10,13 +10,15 @@ import {
   Trash2,
   LogOut,
   X,
-  AlertCircle
+  AlertCircle,
+  ShieldCheck
 } from 'lucide-react';
 import {
   authAccessService,
   ACCESS_ROLES,
   COMPANY_ACCESS_SCOPES
 } from '../services/authAccessService';
+import { isPasswordHash } from '../services/passwordCrypto';
 import { EventBus } from '../services/eventBus';
 
 const EMPTY_FORM = {
@@ -32,10 +34,12 @@ export default function AccessManagementView({ currentUser, onLogout }) {
   const [users, setUsers] = useState(() => authAccessService.getUsers());
   const [visiblePasswords, setVisiblePasswords] = useState({});
   const [feedback, setFeedback] = useState(null);
+  const [recentCredential, setRecentCredential] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
   const [showFormPass, setShowFormPass] = useState(true);
 
   const reloadUsers = () => {
@@ -80,7 +84,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     setForm({
       name: user.name || '',
       login: user.login || '',
-      password: user.password || '',
+      password: isPasswordHash(user.password) ? '' : (user.password || ''),
       role: user.role || 'ANALISTA',
       companyScope: user.companyScope || 'ALL',
       department: user.department || ''
@@ -96,29 +100,55 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     setFormError('');
   };
 
-  const handleSubmitForm = (e) => {
+  const handleSubmitForm = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     setFormError('');
+    setIsSaving(true);
+
+    const typedPlainPass = String(form.password || '').trim();
 
     try {
       if (editingUserId) {
-        const updated = authAccessService.updateUser(editingUserId, form);
+        const updated = await authAccessService.updateUserAsync(editingUserId, form);
         reloadUsers();
         closeModal();
-        notify('success', `Cadastro de "${updated.name}" (${updated.login}) atualizado com sucesso.`);
+        if (typedPlainPass) {
+          setRecentCredential({
+            name: updated.name,
+            login: updated.login,
+            password: typedPlainPass,
+            roleLabel: updated.roleLabel,
+            companyScopeLabel: updated.companyScopeLabel
+          });
+        }
+        notify('success', `Cadastro de "${updated.name}" (${updated.login}) atualizado com senha protegida no Supabase.`);
       } else {
-        const created = authAccessService.createUser(form);
+        const created = await authAccessService.createUserAsync(form);
         reloadUsers();
         closeModal();
-        notify('success', `Login criado para "${created.name}" (${created.login}).`);
+        setRecentCredential({
+          name: created.name,
+          login: created.login,
+          password: typedPlainPass,
+          roleLabel: created.roleLabel,
+          companyScopeLabel: created.companyScopeLabel
+        });
+        notify('success', `Login criado para "${created.name}" (${created.login}) com criptografia PBKDF2.`);
       }
     } catch (err) {
       setFormError(err.message || 'Erro ao salvar cadastro.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleCopyCredentials = (u) => {
-    const text = `Acesso Vellia Licitações\nUsuário/E-mail: ${u.login}\nSenha: ${u.password}\nPerfil: ${u.roleLabel}\nEmpresa: ${u.companyScopeLabel}`;
+  const handleCopyCredentials = (u, plainPasswordOverride = null) => {
+    const hasPlain = Boolean(plainPasswordOverride) || (u.password && !isPasswordHash(u.password));
+    const passLine = hasPlain
+      ? `Senha: ${plainPasswordOverride || u.password}`
+      : 'Senha: [Criptografada em PBKDF2 — use "Editar" para definir uma nova senha]';
+    const text = `Acesso Vellia Licitações\nUsuário/E-mail: ${u.login}\n${passLine}\nPerfil: ${u.roleLabel}\nEmpresa: ${u.companyScopeLabel}`;
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text);
     }
@@ -156,6 +186,39 @@ export default function AccessManagementView({ currentUser, onLogout }) {
         <div className={`v-banner v-banner-${feedback.type}`}>
           {feedback.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
           <span>{feedback.message}</span>
+        </div>
+      )}
+
+      {recentCredential && (
+        <div
+          className="v-banner v-banner-info"
+          style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <ShieldCheck size={16} />
+            <span>
+              Nova senha definida para <strong>{recentCredential.name}</strong> ({recentCredential.login}).
+              Copie agora para enviar ao colaborador — por segurança ela fica armazenada apenas em hash PBKDF2.
+            </span>
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <button
+              type="button"
+              className="v-btn v-btn-primary v-btn-sm"
+              onClick={() => handleCopyCredentials(recentCredential, recentCredential.password)}
+            >
+              <Copy size={12} />
+              <span>Copiar login e senha</span>
+            </button>
+            <button
+              type="button"
+              className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
+              onClick={() => setRecentCredential(null)}
+              aria-label="Dispensar aviso"
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -249,29 +312,39 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                     </td>
 
                     <td>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                        <code
-                          className="mono"
-                          style={{
-                            padding: '3px 8px',
-                            borderRadius: '5px',
-                            background: 'var(--bg-subtle)',
-                            border: '1px solid var(--border-default)',
-                            fontSize: '0.78rem',
-                            color: isPassShown ? 'var(--text-primary)' : 'var(--text-muted)'
-                          }}
+                      {isPasswordHash(u.password) ? (
+                        <span
+                          className="v-tag v-tag-success"
+                          title="Senha armazenada com hash criptográfico PBKDF2-SHA256 com salt aleatório"
                         >
-                          {isPassShown ? u.password : '••••••••'}
-                        </code>
-                        <button
-                          type="button"
-                          className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
-                          onClick={() => toggleShowPassword(u.id)}
-                          title={isPassShown ? 'Ocultar senha' : 'Mostrar senha'}
-                        >
-                          {isPassShown ? <EyeOff size={14} /> : <Eye size={14} />}
-                        </button>
-                      </div>
+                          <ShieldCheck size={12} strokeWidth={1.9} />
+                          <span>Protegida (PBKDF2)</span>
+                        </span>
+                      ) : (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <code
+                            className="mono"
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '5px',
+                              background: 'var(--bg-subtle)',
+                              border: '1px solid var(--border-default)',
+                              fontSize: '0.78rem',
+                              color: isPassShown ? 'var(--text-primary)' : 'var(--text-muted)'
+                            }}
+                          >
+                            {isPassShown ? u.password : '••••••••'}
+                          </code>
+                          <button
+                            type="button"
+                            className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
+                            onClick={() => toggleShowPassword(u.id)}
+                            title={isPassShown ? 'Ocultar senha' : 'Mostrar senha'}
+                          >
+                            {isPassShown ? <EyeOff size={14} /> : <Eye size={14} />}
+                          </button>
+                        </div>
+                      )}
                     </td>
 
                     <td>
@@ -402,7 +475,9 @@ export default function AccessManagementView({ currentUser, onLogout }) {
 
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
-                  <label className="v-label" style={{ marginBottom: 0 }}>Senha de acesso *</label>
+                  <label className="v-label" style={{ marginBottom: 0 }}>
+                    {editingUserId ? 'Nova senha (opcional — deixe em branco para manter)' : 'Senha de acesso *'}
+                  </label>
                   <button
                     type="button"
                     onClick={generateStrongPassword}
@@ -414,9 +489,9 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
                     type={showFormPass ? 'text' : 'password'}
-                    required
+                    required={!editingUserId}
                     className="v-input"
-                    placeholder="Digite a senha..."
+                    placeholder={editingUserId ? 'Deixe em branco para manter a senha atual...' : 'Digite a senha...'}
                     value={form.password}
                     onChange={e => setForm({ ...form, password: e.target.value })}
                   />
@@ -460,8 +535,8 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                 <button type="button" className="v-btn v-btn-secondary" onClick={closeModal}>
                   Cancelar
                 </button>
-                <button type="submit" className="v-btn v-btn-primary">
-                  {editingUserId ? 'Salvar alterações' : 'Salvar login'}
+                <button type="submit" className="v-btn v-btn-primary" disabled={isSaving}>
+                  {isSaving ? 'Criptografando e salvando...' : (editingUserId ? 'Salvar alterações' : 'Salvar login')}
                 </button>
               </div>
             </form>

@@ -346,6 +346,28 @@ export class SourceRepository {
     }
   }
 
+  /**
+   * Aplica evento WebSocket Realtime recebido da tabela public.connected_portals (sem eco para nuvem)
+   */
+  applyRealtimeChange(eventType, record, oldRecord) {
+    if (eventType === 'DELETE' && oldRecord?.id) {
+      this.sources = this.sources.filter((s) => s.id !== oldRecord.id);
+      this.save([...this.sources]);
+      return;
+    }
+    if ((eventType === 'INSERT' || eventType === 'UPDATE') && record) {
+      const mapped = supabaseClient.mapPortalFromDb(record);
+      if (!mapped?.id) return;
+      const idx = this.sources.findIndex((s) => s.id === mapped.id);
+      if (idx >= 0) {
+        this.sources[idx] = mapped;
+      } else {
+        this.sources.push(mapped);
+      }
+      this.save([...this.sources]);
+    }
+  }
+
   addSource(newPortal) {
     const id = newPortal.id || `source-custom-${Date.now()}`;
     const entry = {

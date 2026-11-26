@@ -260,8 +260,15 @@ DO $$ BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.document_vault;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+ALTER TABLE public.connected_portals REPLICA IDENTITY FULL;
+ALTER TABLE public.access_users REPLICA IDENTITY FULL;
+
 DO $$ BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.connected_portals;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.access_users;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ============================================================================
