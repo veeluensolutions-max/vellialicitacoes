@@ -38,6 +38,56 @@ export const COMPANY_ACCESS_SCOPES = [
   { id: 'excelencia-ambiental', label: 'Apenas Excelência Ambiental' }
 ];
 
+/**
+ * Matriz central de permissões reais (RBAC) por perfil e escopo de empresa
+ */
+export function getUserPermissions(user) {
+  const role = String(user?.role || 'VISUALIZADOR').toUpperCase();
+  const scope = user?.companyScope || 'ALL';
+  const lockedCompanyScope =
+    scope === 'veeluen-solutions' || scope === 'excelencia-ambiental' ? scope : null;
+
+  const isAdmin = role === 'ADMIN';
+  const isDiretoria = role === 'DIRETORIA';
+  const isAnalista = role === 'ANALISTA';
+  const isVisualizador = !isAdmin && !isDiretoria && !isAnalista;
+
+  return {
+    role,
+    isAdmin,
+    isDiretoria,
+    isAnalista,
+    isVisualizador,
+    canManageAccess: isAdmin,
+    canManagePortals: isAdmin || isDiretoria,
+    canSyncPortals: isAdmin || isDiretoria || isAnalista,
+    canDecideOpportunities: isAdmin || isDiretoria || isAnalista,
+    canEditNotes: isAdmin || isDiretoria || isAnalista,
+    canCreateOpportunity: isAdmin || isDiretoria || isAnalista,
+    canExportReports: true,
+    lockedCompanyScope,
+    canSwitchCompanyScope: !lockedCompanyScope,
+    allowedCompanyName:
+      lockedCompanyScope === 'veeluen-solutions'
+        ? 'Veeluen Solutions'
+        : lockedCompanyScope === 'excelencia-ambiental'
+          ? 'Excelência Ambiental'
+          : null
+  };
+}
+
+export function matchesCompanyScope(opportunity, scope) {
+  if (!scope || scope === 'ALL') return true;
+  const comp = (opportunity?.recommendedCompany || '').toLowerCase();
+  if (scope === 'veeluen-solutions') {
+    return comp.includes('veeluen') || !comp || opportunity?.companyScope === 'veeluen-solutions';
+  }
+  if (scope === 'excelencia-ambiental') {
+    return comp.includes('excel') || opportunity?.companyScope === 'excelencia-ambiental';
+  }
+  return true;
+}
+
 const INITIAL_ADMIN_USER = {
   id: 'usr-master-admin',
   name: 'Administrador Vellia',

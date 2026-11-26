@@ -7,6 +7,7 @@ import {
   Globe2
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { matchesCompanyScope } from '../services/authAccessService';
 import { SERVICE_CATALOG } from '../services/semanticEngine';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import PncpIntegrationModal from './PncpIntegrationModal';
@@ -15,11 +16,17 @@ import OpportunityDetailModal from './OpportunityDetailModal';
 export default function RadarConsolidatedView({
   onNavigateToOpportunities,
   selectedCompanyScope = 'ALL',
-  searchQuery = ''
+  searchQuery = '',
+  permissions = null
 }) {
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
+
+  const lockedScope = permissions?.lockedCompanyScope || null;
+  const effectiveScope = lockedScope || selectedCompanyScope;
+  const canDecide = permissions ? permissions.canDecideOpportunities !== false : true;
+  const canCreate = permissions ? permissions.canCreateOpportunity !== false : true;
 
   const reloadData = () => {
     setOpportunities(OpportunityService.listAll());
@@ -29,6 +36,10 @@ export default function RadarConsolidatedView({
     const unsub = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, reloadData);
     return unsub;
   }, []);
+
+  const scopedOpportunities = lockedScope
+    ? opportunities.filter((o) => matchesCompanyScope(o, lockedScope))
+    : opportunities;
 
   const veeluenServices = SERVICE_CATALOG.filter(s => s.company === 'Veeluen Solutions');
   const excelenciaServices = SERVICE_CATALOG.filter(s => s.company === 'Excelência Ambiental');
@@ -46,10 +57,10 @@ export default function RadarConsolidatedView({
     );
   };
 
-  const veeluenOpps = opportunities.filter(
+  const veeluenOpps = scopedOpportunities.filter(
     o => ((o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany) && matchesSearch(o)
   );
-  const excelenciaOpps = opportunities.filter(
+  const excelenciaOpps = scopedOpportunities.filter(
     o => (o.recommendedCompany || '').toLowerCase().includes('excel') && matchesSearch(o)
   );
 
@@ -57,8 +68,8 @@ export default function RadarConsolidatedView({
     return opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
   };
 
-  const urgentCount = opportunities.filter(o => (o.daysLeft ?? 99) <= 5).length;
-  const goTotalAll = opportunities.filter(isParticipating).length;
+  const urgentCount = scopedOpportunities.filter(o => (o.daysLeft ?? 99) <= 5).length;
+  const goTotalAll = scopedOpportunities.filter(isParticipating).length;
 
   const countByService = (companyOpps, service) => {
     const sName = service.name.toLowerCase();
@@ -72,6 +83,7 @@ export default function RadarConsolidatedView({
 
   const handleToggleConcorrer = (e, opp) => {
     e.stopPropagation();
+    if (!canDecide) return;
     const nextDecision = isParticipating(opp) ? 'EM_ANALISE' : 'GO';
     OpportunityService.recordDecision(opp.id, nextDecision);
     reloadData();
@@ -102,7 +114,7 @@ export default function RadarConsolidatedView({
   };
 
   const companiesToRender = [
-    ...(selectedCompanyScope === 'ALL' || selectedCompanyScope === 'veeluen-solutions'
+    ...(effectiveScope === 'ALL' || effectiveScope === 'veeluen-solutions'
       ? [{
           id: 'veeluen-solutions',
           name: 'Veeluen Solutions',
@@ -113,7 +125,7 @@ export default function RadarConsolidatedView({
           opps: veeluenOpps
         }]
       : []),
-    ...(selectedCompanyScope === 'ALL' || selectedCompanyScope === 'excelencia-ambiental'
+    ...(effectiveScope === 'ALL' || effectiveScope === 'excelencia-ambiental'
       ? [{
           id: 'excelencia-ambiental',
           name: 'Excelência Ambiental',
@@ -133,19 +145,23 @@ export default function RadarConsolidatedView({
         <div>
           <h1 className="v-page-title">Radar de Serviços</h1>
           <p className="v-page-subtitle">
-            Visão consolidada de licitações abertas distribuídas pelo escopo técnico de cada empresa.
+            {lockedScope
+              ? `Visão consolidada de licitações abertas para ${permissions?.allowedCompanyName}.`
+              : 'Visão consolidada de licitações abertas distribuídas pelo escopo técnico de cada empresa.'}
           </p>
         </div>
 
         <div className="v-actions">
-          <button
-            type="button"
-            className="v-btn v-btn-secondary"
-            onClick={() => setIsPncpModalOpen(true)}
-          >
-            <Globe2 size={15} strokeWidth={1.75} />
-            <span>Consulta avançada PNCP</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              className="v-btn v-btn-secondary"
+              onClick={() => setIsPncpModalOpen(true)}
+            >
+              <Globe2 size={15} strokeWidth={1.75} />
+              <span>Consulta avançada PNCP</span>
+            </button>
+          )}
           <button
             type="button"
             className="v-btn v-btn-primary"
@@ -164,33 +180,37 @@ export default function RadarConsolidatedView({
           onClick={() => onNavigateToOpportunities && onNavigateToOpportunities({ searchQuery: '' })}
         >
           <span className="v-kpi-label">Editais abertos</span>
-          <span className="v-kpi-value">{opportunities.length}</span>
-          <span className="v-kpi-sub">Alinhados às 2 empresas</span>
+          <span className="v-kpi-value">{scopedOpportunities.length}</span>
+          <span className="v-kpi-sub">{lockedScope ? permissions?.allowedCompanyName : 'Alinhados às 2 empresas'}</span>
         </div>
 
-        <div
-          className="v-kpi-card clickable"
-          onClick={() => handleCompanyEditaisClick('Veeluen Solutions')}
-        >
-          <span className="v-kpi-label">
-            <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
-            Veeluen Solutions
-          </span>
-          <span className="v-kpi-value">{veeluenOpps.length}</span>
-          <span className="v-kpi-sub">ETE/ETA, efluentes, NR-13</span>
-        </div>
+        {(!lockedScope || lockedScope === 'veeluen-solutions') && (
+          <div
+            className="v-kpi-card clickable"
+            onClick={() => handleCompanyEditaisClick('Veeluen Solutions')}
+          >
+            <span className="v-kpi-label">
+              <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
+              Veeluen Solutions
+            </span>
+            <span className="v-kpi-value">{veeluenOpps.length}</span>
+            <span className="v-kpi-sub">ETE/ETA, efluentes, NR-13</span>
+          </div>
+        )}
 
-        <div
-          className="v-kpi-card clickable"
-          onClick={() => handleCompanyEditaisClick('Excelência Ambiental')}
-        >
-          <span className="v-kpi-label">
-            <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
-            Excelência Ambiental
-          </span>
-          <span className="v-kpi-value">{excelenciaOpps.length}</span>
-          <span className="v-kpi-sub">Monitoramento, emissões, ar</span>
-        </div>
+        {(!lockedScope || lockedScope === 'excelencia-ambiental') && (
+          <div
+            className="v-kpi-card clickable"
+            onClick={() => handleCompanyEditaisClick('Excelência Ambiental')}
+          >
+            <span className="v-kpi-label">
+              <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
+              Excelência Ambiental
+            </span>
+            <span className="v-kpi-value">{excelenciaOpps.length}</span>
+            <span className="v-kpi-sub">Monitoramento, emissões, ar</span>
+          </div>
+        )}
 
         <div className="v-kpi-card">
           <span className="v-kpi-label">
@@ -363,14 +383,18 @@ export default function RadarConsolidatedView({
                           </div>
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              onClick={(e) => handleToggleConcorrer(e, opp)}
-                              className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
-                            >
-                              <CheckCircle2 size={12} strokeWidth={1.9} />
-                              <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
-                            </button>
+                            {canDecide ? (
+                              <button
+                                type="button"
+                                onClick={(e) => handleToggleConcorrer(e, opp)}
+                                className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
+                              >
+                                <CheckCircle2 size={12} strokeWidth={1.9} />
+                                <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
+                              </button>
+                            ) : participating ? (
+                              <span className="v-tag v-tag-success">Concorrendo</span>
+                            ) : null}
 
                             {opp.url && (
                               <a
@@ -395,17 +419,20 @@ export default function RadarConsolidatedView({
         })}
       </div>
 
-      <PncpIntegrationModal
-        isOpen={isPncpModalOpen}
-        onClose={() => setIsPncpModalOpen(false)}
-        onSuccess={() => reloadData()}
-      />
+      {canCreate && (
+        <PncpIntegrationModal
+          isOpen={isPncpModalOpen}
+          onClose={() => setIsPncpModalOpen(false)}
+          onSuccess={() => reloadData()}
+        />
+      )}
 
       <OpportunityDetailModal
         opportunityId={selectedDetailId}
         isOpen={Boolean(selectedDetailId)}
         onClose={() => setSelectedDetailId(null)}
         onUpdated={() => reloadData()}
+        permissions={permissions}
       />
     </div>
   );

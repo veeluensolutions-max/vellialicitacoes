@@ -32,7 +32,14 @@ const CATEGORY_LABEL = {
   ESTATAL: { label: 'Portal Estatal', tagClass: 'v-tag-warning' }
 };
 
-export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefreshAll, isGlobalSyncing = false }) {
+export default function ConnectedPortalsView({
+  onNavigateToOpportunities,
+  onRefreshAll,
+  isGlobalSyncing = false,
+  permissions = null
+}) {
+  const canManagePortals = permissions ? permissions.canManagePortals === true : true;
+  const canSyncPortals = permissions ? permissions.canSyncPortals !== false : true;
   const [sources, setSources] = useState(() => sourceRepository.getAll());
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -300,24 +307,28 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
         </div>
 
         <div className="v-actions">
-          <button
-            type="button"
-            className="v-btn v-btn-secondary"
-            onClick={() => onRefreshAll && onRefreshAll()}
-            disabled={isGlobalSyncing}
-          >
-            <RefreshCw size={14} strokeWidth={1.8} className={isGlobalSyncing ? 'spinning' : ''} />
-            <span>{isGlobalSyncing ? 'Sincronizando...' : 'Sincronizar todos'}</span>
-          </button>
+          {canSyncPortals && (
+            <button
+              type="button"
+              className="v-btn v-btn-secondary"
+              onClick={() => onRefreshAll && onRefreshAll()}
+              disabled={isGlobalSyncing}
+            >
+              <RefreshCw size={14} strokeWidth={1.8} className={isGlobalSyncing ? 'spinning' : ''} />
+              <span>{isGlobalSyncing ? 'Sincronizando...' : 'Sincronizar todos'}</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            className="v-btn v-btn-primary"
-            onClick={() => setIsAddModalOpen(true)}
-          >
-            <Plus size={15} strokeWidth={1.9} />
-            <span>Conectar portal / prefeitura</span>
-          </button>
+          {canManagePortals && (
+            <button
+              type="button"
+              className="v-btn v-btn-primary"
+              onClick={() => setIsAddModalOpen(true)}
+            >
+              <Plus size={15} strokeWidth={1.9} />
+              <span>Conectar portal / prefeitura</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -449,15 +460,17 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                   <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="v-btn v-btn-secondary v-btn-sm"
-                      onClick={() => handleSyncSinglePortal(portal)}
-                      disabled={Boolean(syncingPortalId)}
-                    >
-                      <RefreshCw size={12} className={isSyncingThis ? 'spinning' : ''} />
-                      <span>{isSyncingThis ? 'Buscando...' : 'Sincronizar'}</span>
-                    </button>
+                    {canSyncPortals && (
+                      <button
+                        type="button"
+                        className="v-btn v-btn-secondary v-btn-sm"
+                        onClick={() => handleSyncSinglePortal(portal)}
+                        disabled={Boolean(syncingPortalId)}
+                      >
+                        <RefreshCw size={12} className={isSyncingThis ? 'spinning' : ''} />
+                        <span>{isSyncingThis ? 'Buscando...' : 'Sincronizar'}</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -493,23 +506,27 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
                         <ExternalLink size={14} strokeWidth={1.75} />
                       </a>
                     )}
-                    <button
-                      type="button"
-                      className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
-                      onClick={() => handleTogglePortal(portal)}
-                      title={isActive ? 'Pausar conector' : 'Ativar conector'}
-                    >
-                      {isActive ? <CheckCircle2 size={14} color="var(--status-success)" /> : <PauseCircle size={14} />}
-                    </button>
-                    {!portal.isCore && (
-                      <button
-                        type="button"
-                        className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
-                        onClick={() => handleRemovePortal(portal)}
-                        title="Remover portal"
-                      >
-                        <Trash2 size={14} color="var(--status-danger)" />
-                      </button>
+                    {canManagePortals && (
+                      <>
+                        <button
+                          type="button"
+                          className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
+                          onClick={() => handleTogglePortal(portal)}
+                          title={isActive ? 'Pausar conector' : 'Ativar conector'}
+                        >
+                          {isActive ? <CheckCircle2 size={14} color="var(--status-success)" /> : <PauseCircle size={14} />}
+                        </button>
+                        {!portal.isCore && (
+                          <button
+                            type="button"
+                            className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
+                            onClick={() => handleRemovePortal(portal)}
+                            title="Remover portal"
+                          >
+                            <Trash2 size={14} color="var(--status-danger)" />
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -520,7 +537,7 @@ export default function ConnectedPortalsView({ onNavigateToOpportunities, onRefr
       </div>
 
       {/* Conexão rápida por estado */}
-      {availableSuggestions.length > 0 && (
+      {canManagePortals && availableSuggestions.length > 0 && (
         <section className="v-panel" style={{ padding: '18px 20px' }}>
           <h3 style={{ fontSize: '0.92rem', margin: '0 0 4px 0' }}>Conexão rápida por estado</h3>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0 0 12px 0' }}>

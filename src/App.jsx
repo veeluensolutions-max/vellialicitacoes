@@ -7,7 +7,7 @@ import RadarConsolidatedView from './components/RadarConsolidatedView';
 import ConnectedPortalsView from './components/ConnectedPortalsView';
 import AccessManagementView from './components/AccessManagementView';
 import LoginView from './components/LoginView';
-import { authAccessService } from './services/authAccessService';
+import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { OpportunityService } from './services/opportunityService';
 import { opportunityRepository } from './services/opportunityRepository';
 import { MultiSourceSyncManager } from './services/multisource/multiSourceSyncManager';
@@ -45,6 +45,8 @@ export default function App() {
     return localStorage.getItem('vellia_selected_company_scope') || 'ALL';
   });
   const [currentUser, setCurrentUser] = useState(() => authAccessService.getCurrentSession());
+  const permissions = getUserPermissions(currentUser);
+  const effectiveCompanyScope = permissions.lockedCompanyScope || selectedCompanyScope;
 
   useEffect(() => {
     const unsubSession = EventBus.subscribe('vellia-auth-session-changed', (payload) => {
@@ -57,21 +59,47 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!currentUser) return;
+    if (permissions.lockedCompanyScope && selectedCompanyScope !== permissions.lockedCompanyScope) {
+      setSelectedCompanyScope(permissions.lockedCompanyScope);
+      localStorage.setItem('vellia_selected_company_scope', permissions.lockedCompanyScope);
+    }
+    if (activeTab === 'acessos' && !permissions.canManageAccess) {
+      setActiveTab('radar');
+    }
+  }, [currentUser, permissions.lockedCompanyScope, permissions.canManageAccess, selectedCompanyScope, activeTab]);
+
   const handleSelectCompanyScope = (scope) => {
-    setSelectedCompanyScope(scope);
-    localStorage.setItem('vellia_selected_company_scope', scope);
-    EventBus.emit('vellia-company-scope-changed', { scope });
+    const nextScope = permissions.lockedCompanyScope || scope;
+    setSelectedCompanyScope(nextScope);
+    localStorage.setItem('vellia_selected_company_scope', nextScope);
+    EventBus.emit('vellia-company-scope-changed', { scope: nextScope });
+  };
+
+  const handleSetActiveTab = (tab) => {
+    if (tab === 'acessos' && !permissions.canManageAccess) {
+      setActiveTab('radar');
+      return;
+    }
+    setActiveTab(tab);
   };
 
   const handleLogout = () => {
     authAccessService.logout();
     setCurrentUser(null);
+    setActiveTab('radar');
   };
 
   const handleLoginSuccess = (loggedUser) => {
     setCurrentUser(loggedUser);
-    if (loggedUser?.companyScope && loggedUser.companyScope !== 'ALL') {
-      handleSelectCompanyScope(loggedUser.companyScope);
+    const nextPerms = getUserPermissions(loggedUser);
+    if (nextPerms.lockedCompanyScope) {
+      setSelectedCompanyScope(nextPerms.lockedCompanyScope);
+      localStorage.setItem('vellia_selected_company_scope', nextPerms.lockedCompanyScope);
+    }
+    if (!nextPerms.canManageAccess && activeTab === 'acessos') {
+      setActiveTab('radar');
     }
   };
 
@@ -105,19 +133,19 @@ export default function App() {
           tab === 'oportunidades'
             ? 'oportunidades'
             : tab === 'vencidas'
-            ? 'vencidas'
-            : tab === 'portais'
-            ? 'portais'
-            : tab === 'acessos'
-            ? 'acessos'
-            : 'radar'
+              ? 'vencidas'
+              : tab === 'portais'
+                ? 'portais'
+                : tab === 'acessos'
+                  ? 'acessos'
+                  : 'radar'
         );
       }
       if (company || nextSearch !== undefined || decisionFilter) {
         setTimeout(() => {
           EventBus.emit('vellia-filter-opportunities', { company, searchQuery: nextSearch, decisionFilter });
-          window.dispatchEvent(new CustomEvent('vellia-filter-opportunities', { 
-            detail: { company, searchQuery: nextSearch, decisionFilter } 
+          window.dispatchEvent(new CustomEvent('vellia-filter-opportunities', {
+            detail: { company, searchQuery: nextSearch, decisionFilter }
           }));
         }, 50);
       }
@@ -187,12 +215,13 @@ export default function App() {
       {/* Menu Lateral Corporativo */}
       <Sidebar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleSetActiveTab}
         mobileOpen={mobileOpen}
         setMobileOpen={setMobileOpen}
-        selectedCompanyScope={selectedCompanyScope}
+        selectedCompanyScope={effectiveCompanyScope}
         onSelectCompanyScope={handleSelectCompanyScope}
         currentUser={currentUser}
+        permissions={permissions}
         onLogout={handleLogout}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -208,27 +237,31 @@ export default function App() {
           lastUpdatedText={lastSyncText}
           onRefresh={handleRefresh}
           isSyncing={isSyncing}
-          selectedCompanyScope={selectedCompanyScope}
+          selectedCompanyScope={effectiveCompanyScope}
           onSelectCompanyScope={handleSelectCompanyScope}
-          onSearchSubmit={() => setActiveTab('oportunidades')}
+          onSearchSubmit={() => handleSetActiveTab('oportunidades')}
+          permissions={permissions}
         />
 
         <main className="content-area">
           {activeTab === 'oportunidades' ? (
             <OpportunitiesView
-              selectedCompanyScope={selectedCompanyScope}
+              selectedCompanyScope={effectiveCompanyScope}
               externalSearchQuery={searchQuery}
               onSelectCompanyScope={handleSelectCompanyScope}
+              permissions={permissions}
             />
           ) : activeTab === 'vencidas' ? (
             <ExpiredOpportunitiesView
-              selectedCompanyScope={selectedCompanyScope}
+              selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
+              permissions={permissions}
             />
           ) : activeTab === 'portais' ? (
             <ConnectedPortalsView
               onRefreshAll={handleRefresh}
               isGlobalSyncing={isSyncing}
+              permissions={permissions}
               onNavigateToOpportunities={(filters) => {
                 if (filters?.companyScope) {
                   handleSelectCompanyScope(filters.companyScope);
@@ -236,7 +269,7 @@ export default function App() {
                 if (filters?.searchQuery !== undefined) {
                   setSearchQuery(filters.searchQuery);
                 }
-                setActiveTab('oportunidades');
+                handleSetActiveTab('oportunidades');
                 if (filters?.company || filters?.searchQuery !== undefined) {
                   setTimeout(() => {
                     EventBus.emit('vellia-filter-opportunities', {
@@ -250,18 +283,19 @@ export default function App() {
                 }
               }}
             />
-          ) : activeTab === 'acessos' ? (
+          ) : activeTab === 'acessos' && permissions.canManageAccess ? (
             <AccessManagementView
               currentUser={currentUser}
               onLogout={handleLogout}
             />
           ) : (
             <RadarConsolidatedView
-              selectedCompanyScope={selectedCompanyScope}
+              selectedCompanyScope={effectiveCompanyScope}
               searchQuery={searchQuery}
               setSearchQuery={setSearchQuery}
               onRefresh={handleRefresh}
               isSyncing={isSyncing}
+              permissions={permissions}
               onNavigateToOpportunities={(filters) => {
                 if (filters?.companyScope) {
                   handleSelectCompanyScope(filters.companyScope);
@@ -269,7 +303,7 @@ export default function App() {
                 if (filters?.searchQuery !== undefined) {
                   setSearchQuery(filters.searchQuery);
                 }
-                setActiveTab('oportunidades');
+                handleSetActiveTab('oportunidades');
                 if (filters?.company || filters?.searchQuery !== undefined) {
                   setTimeout(() => {
                     EventBus.emit('vellia-filter-opportunities', {

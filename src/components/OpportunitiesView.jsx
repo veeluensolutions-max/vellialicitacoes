@@ -10,6 +10,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { matchesCompanyScope } from '../services/authAccessService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import NewOpportunityModal from './NewOpportunityModal';
 import PncpIntegrationModal from './PncpIntegrationModal';
@@ -19,18 +20,24 @@ import './OpportunitiesView.css';
 export default function OpportunitiesView({
   selectedCompanyScope = 'ALL',
   externalSearchQuery = '',
-  onSelectCompanyScope
+  onSelectCompanyScope,
+  permissions = null
 }) {
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
 
+  const lockedScope = permissions?.lockedCompanyScope || null;
+  const canDecide = permissions ? permissions.canDecideOpportunities !== false : true;
+  const canCreate = permissions ? permissions.canCreateOpportunity !== false : true;
+
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
   const [filterPortal, setFilterPortal] = useState('ALL');
   const [filterCompany, setFilterCompany] = useState(() => {
-    if (selectedCompanyScope === 'veeluen-solutions') return 'Veeluen Solutions';
-    if (selectedCompanyScope === 'excelencia-ambiental') return 'Excelência Ambiental';
+    const eff = lockedScope || selectedCompanyScope;
+    if (eff === 'veeluen-solutions') return 'Veeluen Solutions';
+    if (eff === 'excelencia-ambiental') return 'Excelência Ambiental';
     return 'ALL';
   });
   const [decisionFilter, setDecisionFilter] = useState('ALL');
@@ -42,14 +49,15 @@ export default function OpportunitiesView({
   }, [externalSearchQuery]);
 
   useEffect(() => {
-    if (!selectedCompanyScope || selectedCompanyScope === 'ALL') {
+    const eff = lockedScope || selectedCompanyScope;
+    if (!eff || eff === 'ALL') {
       setFilterCompany('ALL');
-    } else if (selectedCompanyScope === 'veeluen-solutions') {
+    } else if (eff === 'veeluen-solutions') {
       setFilterCompany('Veeluen Solutions');
-    } else if (selectedCompanyScope === 'excelencia-ambiental') {
+    } else if (eff === 'excelencia-ambiental') {
       setFilterCompany('Excelência Ambiental');
     }
-  }, [selectedCompanyScope]);
+  }, [selectedCompanyScope, lockedScope]);
 
   useEffect(() => {
     const handleFilterFromRadar = (data) => {
@@ -94,6 +102,7 @@ export default function OpportunitiesView({
 
   const handleQuickDecision = (e, opp, decisionType) => {
     e.stopPropagation();
+    if (!canDecide) return;
     OpportunityService.recordDecision(opp.id, decisionType);
     reloadData();
   };
@@ -101,12 +110,22 @@ export default function OpportunitiesView({
   const handleResetFilters = () => {
     setSearchQuery('');
     setFilterPortal('ALL');
-    setFilterCompany('ALL');
     setDecisionFilter('ALL');
-    if (onSelectCompanyScope) onSelectCompanyScope('ALL');
+    if (lockedScope) {
+      setFilterCompany(
+        lockedScope === 'excelencia-ambiental' ? 'Excelência Ambiental' : 'Veeluen Solutions'
+      );
+    } else {
+      setFilterCompany('ALL');
+      if (onSelectCompanyScope) onSelectCompanyScope('ALL');
+    }
   };
 
-  const filteredList = opportunities.filter((item) => {
+  const scopedOpportunities = lockedScope
+    ? opportunities.filter((item) => matchesCompanyScope(item, lockedScope))
+    : opportunities;
+
+  const filteredList = scopedOpportunities.filter((item) => {
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -153,11 +172,11 @@ export default function OpportunitiesView({
     return true;
   });
 
-  const totalCount = opportunities.length;
-  const veeluenCount = opportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany).length;
-  const excelenciaCount = opportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
-  const participatingCount = opportunities.filter(isParticipating).length;
-  const hasActiveFilters = filterPortal !== 'ALL' || filterCompany !== 'ALL' || decisionFilter !== 'ALL' || Boolean(searchQuery.trim());
+  const totalCount = scopedOpportunities.length;
+  const veeluenCount = scopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany).length;
+  const excelenciaCount = scopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
+  const participatingCount = scopedOpportunities.filter(isParticipating).length;
+  const hasActiveFilters = filterPortal !== 'ALL' || (!lockedScope && filterCompany !== 'ALL') || decisionFilter !== 'ALL' || Boolean(searchQuery.trim());
 
   return (
     <div className="v-page">
@@ -165,35 +184,41 @@ export default function OpportunitiesView({
         <div>
           <h1 className="v-page-title">Editais Abertos</h1>
           <p className="v-page-subtitle">
-            Licitações com recebimento de propostas ativo. Clique em qualquer linha para abrir a ficha lateral.
+            {lockedScope
+              ? `Licitações ativas de ${permissions?.allowedCompanyName}. Clique em qualquer linha para abrir a ficha lateral.`
+              : 'Licitações com recebimento de propostas ativo. Clique em qualquer linha para abrir a ficha lateral.'}
           </p>
         </div>
 
         <div className="v-actions">
-          <button
-            type="button"
-            className="v-btn v-btn-secondary"
-            onClick={() => setIsPncpModalOpen(true)}
-          >
-            <Globe2 size={15} strokeWidth={1.75} />
-            <span>Buscar no PNCP</span>
-          </button>
+          {canCreate && (
+            <>
+              <button
+                type="button"
+                className="v-btn v-btn-secondary"
+                onClick={() => setIsPncpModalOpen(true)}
+              >
+                <Globe2 size={15} strokeWidth={1.75} />
+                <span>Buscar no PNCP</span>
+              </button>
 
-          <button
-            type="button"
-            className="v-btn v-btn-primary"
-            onClick={() => setIsNewModalOpen(true)}
-          >
-            <Plus size={15} strokeWidth={1.9} />
-            <span>Cadastrar edital</span>
-          </button>
+              <button
+                type="button"
+                className="v-btn v-btn-primary"
+                onClick={() => setIsNewModalOpen(true)}
+              >
+                <Plus size={15} strokeWidth={1.9} />
+                <span>Cadastrar edital</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {/* KPIs clicáveis */}
       <div className="v-kpi-grid">
         <div
-          className={`v-kpi-card clickable ${filterCompany === 'ALL' && decisionFilter === 'ALL' ? 'active' : ''}`}
+          className={`v-kpi-card clickable ${(lockedScope || filterCompany === 'ALL') && decisionFilter === 'ALL' ? 'active' : ''}`}
           onClick={handleResetFilters}
         >
           <span className="v-kpi-label">Total abertos</span>
@@ -201,37 +226,41 @@ export default function OpportunitiesView({
           <span className="v-kpi-sub">Capturados nos portais oficiais</span>
         </div>
 
-        <div
-          className={`v-kpi-card clickable ${filterCompany === 'Veeluen Solutions' ? 'active' : ''}`}
-          onClick={() => {
-            setFilterCompany('Veeluen Solutions');
-            setDecisionFilter('ALL');
-            if (onSelectCompanyScope) onSelectCompanyScope('veeluen-solutions');
-          }}
-        >
-          <span className="v-kpi-label">
-            <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
-            Veeluen Solutions
-          </span>
-          <span className="v-kpi-value">{veeluenCount}</span>
-          <span className="v-kpi-sub">ETE/ETA, efluentes, NR-13</span>
-        </div>
+        {(!lockedScope || lockedScope === 'veeluen-solutions') && (
+          <div
+            className={`v-kpi-card clickable ${filterCompany === 'Veeluen Solutions' ? 'active' : ''}`}
+            onClick={() => {
+              setFilterCompany('Veeluen Solutions');
+              setDecisionFilter('ALL');
+              if (onSelectCompanyScope) onSelectCompanyScope('veeluen-solutions');
+            }}
+          >
+            <span className="v-kpi-label">
+              <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
+              Veeluen Solutions
+            </span>
+            <span className="v-kpi-value">{veeluenCount}</span>
+            <span className="v-kpi-sub">ETE/ETA, efluentes, NR-13</span>
+          </div>
+        )}
 
-        <div
-          className={`v-kpi-card clickable ${filterCompany === 'Excelência Ambiental' ? 'active' : ''}`}
-          onClick={() => {
-            setFilterCompany('Excelência Ambiental');
-            setDecisionFilter('ALL');
-            if (onSelectCompanyScope) onSelectCompanyScope('excelencia-ambiental');
-          }}
-        >
-          <span className="v-kpi-label">
-            <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
-            Excelência Ambiental
-          </span>
-          <span className="v-kpi-value">{excelenciaCount}</span>
-          <span className="v-kpi-sub">Emissões, qualidade do ar, ruído</span>
-        </div>
+        {(!lockedScope || lockedScope === 'excelencia-ambiental') && (
+          <div
+            className={`v-kpi-card clickable ${filterCompany === 'Excelência Ambiental' ? 'active' : ''}`}
+            onClick={() => {
+              setFilterCompany('Excelência Ambiental');
+              setDecisionFilter('ALL');
+              if (onSelectCompanyScope) onSelectCompanyScope('excelencia-ambiental');
+            }}
+          >
+            <span className="v-kpi-label">
+              <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
+              Excelência Ambiental
+            </span>
+            <span className="v-kpi-value">{excelenciaCount}</span>
+            <span className="v-kpi-sub">Emissões, qualidade do ar, ruído</span>
+          </div>
+        )}
 
         <div
           className={`v-kpi-card clickable ${decisionFilter === 'CONCORRER' ? 'active' : ''}`}
@@ -384,26 +413,34 @@ export default function OpportunitiesView({
                       </td>
 
                       <td onClick={(e) => e.stopPropagation()}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          <button
-                            type="button"
-                            onClick={(e) => handleQuickDecision(e, opp, participating ? 'EM_ANALISE' : 'GO')}
-                            className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
-                            title="Marcar edital para concorrer"
-                          >
-                            <CheckCircle2 size={12} strokeWidth={1.9} />
-                            <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
-                          </button>
+                        {canDecide ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <button
+                              type="button"
+                              onClick={(e) => handleQuickDecision(e, opp, participating ? 'EM_ANALISE' : 'GO')}
+                              className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
+                              title="Marcar edital para concorrer"
+                            >
+                              <CheckCircle2 size={12} strokeWidth={1.9} />
+                              <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={(e) => handleQuickDecision(e, opp, discarded ? 'EM_ANALISE' : 'NO-GO')}
-                            className={`v-btn v-btn-sm v-btn-icon ${discarded ? 'v-btn-danger-soft' : 'v-btn-ghost'}`}
-                            title={discarded ? 'Remover descarte' : 'Descartar edital'}
+                            <button
+                              type="button"
+                              onClick={(e) => handleQuickDecision(e, opp, discarded ? 'EM_ANALISE' : 'NO-GO')}
+                              className={`v-btn v-btn-sm v-btn-icon ${discarded ? 'v-btn-danger-soft' : 'v-btn-ghost'}`}
+                              title={discarded ? 'Remover descarte' : 'Descartar edital'}
+                            >
+                              <XCircle size={14} strokeWidth={1.75} />
+                            </button>
+                          </div>
+                        ) : (
+                          <span
+                            className={`v-tag ${participating ? 'v-tag-success' : discarded ? 'v-tag-warning' : ''}`}
                           >
-                            <XCircle size={14} strokeWidth={1.75} />
-                          </button>
-                        </div>
+                            {participating ? 'Concorrendo' : discarded ? 'Descartado' : 'Em análise'}
+                          </span>
+                        )}
                       </td>
 
                       <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
@@ -437,23 +474,28 @@ export default function OpportunitiesView({
         </div>
       </div>
 
-      <NewOpportunityModal
-        isOpen={isNewModalOpen}
-        onClose={() => setIsNewModalOpen(false)}
-        onSuccess={() => reloadData()}
-      />
+      {canCreate && (
+        <>
+          <NewOpportunityModal
+            isOpen={isNewModalOpen}
+            onClose={() => setIsNewModalOpen(false)}
+            onSuccess={() => reloadData()}
+          />
 
-      <PncpIntegrationModal
-        isOpen={isPncpModalOpen}
-        onClose={() => setIsPncpModalOpen(false)}
-        onSuccess={() => reloadData()}
-      />
+          <PncpIntegrationModal
+            isOpen={isPncpModalOpen}
+            onClose={() => setIsPncpModalOpen(false)}
+            onSuccess={() => reloadData()}
+          />
+        </>
+      )}
 
       <OpportunityDetailModal
         opportunityId={selectedDetailId}
         isOpen={Boolean(selectedDetailId)}
         onClose={() => setSelectedDetailId(null)}
         onUpdated={() => reloadData()}
+        permissions={permissions}
       />
     </div>
   );

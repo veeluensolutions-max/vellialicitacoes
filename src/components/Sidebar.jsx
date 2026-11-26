@@ -16,7 +16,7 @@ import {
 import { OpportunityService } from '../services/opportunityService';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
 import { sourceRepository } from '../services/sourceRepository';
-import { authAccessService } from '../services/authAccessService';
+import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import './Sidebar.css';
 
@@ -29,13 +29,14 @@ export default function Sidebar({
   setIsCollapsed,
   onSelectCompanyScope,
   currentUser,
+  permissions = null,
   onLogout,
   theme = 'light',
   onToggleTheme
 }) {
   const [localCollapsed, setLocalCollapsed] = useState(false);
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
-  const [expiredCount, setExpiredCount] = useState(() => ExpiredOpportunitiesService.listAll().length);
+  const [expiredList, setExpiredList] = useState(() => ExpiredOpportunitiesService.listAll());
   const [activePortalsCount, setActivePortalsCount] = useState(() => sourceRepository.getActive().length);
   const [loginsCount, setLoginsCount] = useState(() => authAccessService.getUsers().length);
 
@@ -44,7 +45,7 @@ export default function Sidebar({
       setOpportunities(OpportunityService.listAll());
     });
     const unsubExpired = EventBus.subscribe('vellia-expired-updated', () => {
-      setExpiredCount(ExpiredOpportunitiesService.listAll().length);
+      setExpiredList(ExpiredOpportunitiesService.listAll());
     });
     const unsubSources = EventBus.subscribe('vellia-sources-updated', () => {
       setActivePortalsCount(sourceRepository.getActive().length);
@@ -69,8 +70,16 @@ export default function Sidebar({
     }
   };
 
-  const totalEditais = opportunities.length;
-  const goCount = opportunities.filter(
+  const lockedScope = permissions?.lockedCompanyScope || null;
+  const visibleOpportunities = lockedScope
+    ? opportunities.filter((o) => matchesCompanyScope(o, lockedScope))
+    : opportunities;
+  const expiredCount = lockedScope
+    ? expiredList.filter((o) => matchesCompanyScope(o, lockedScope)).length
+    : expiredList.length;
+
+  const totalEditais = visibleOpportunities.length;
+  const goCount = visibleOpportunities.filter(
     (o) => o.decision === 'GO' || o.status === 'Participando' || o.status === 'Interessante' || o.status === 'Go'
   ).length;
 
@@ -80,9 +89,12 @@ export default function Sidebar({
     { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) }
   ];
 
+  const canManageAccess = permissions ? permissions.canManageAccess === true : true;
   const managementNav = [
     { id: 'portais', label: 'Portais Conectados', icon: Globe, badge: String(activePortalsCount) },
-    { id: 'acessos', label: 'Acessos & Logins', icon: KeyRound, badge: String(loginsCount) }
+    ...(canManageAccess
+      ? [{ id: 'acessos', label: 'Acessos & Logins', icon: KeyRound, badge: String(loginsCount) }]
+      : [])
   ];
 
   const handleSelect = (id) => {
@@ -157,7 +169,7 @@ export default function Sidebar({
                   <button
                     type="button"
                     onClick={() => {
-                      if (onSelectCompanyScope) onSelectCompanyScope('ALL');
+                      if (onSelectCompanyScope) onSelectCompanyScope(lockedScope || 'ALL');
                       handleSelect('oportunidades');
                       setTimeout(() => {
                         window.dispatchEvent(new CustomEvent('vellia-filter-opportunities', {

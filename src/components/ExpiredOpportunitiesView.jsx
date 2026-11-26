@@ -9,13 +9,20 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
+import { matchesCompanyScope } from '../services/authAccessService';
 import { EventBus } from '../services/eventBus';
 import OpportunityDetailModal from './OpportunityDetailModal';
 
-export default function ExpiredOpportunitiesView({ selectedCompanyScope = 'ALL', onSelectCompanyScope }) {
+export default function ExpiredOpportunitiesView({
+  selectedCompanyScope = 'ALL',
+  onSelectCompanyScope,
+  permissions = null
+}) {
   const [expiredList, setExpiredList] = useState(() => ExpiredOpportunitiesService.listAll());
+  const lockedScope = permissions?.lockedCompanyScope || null;
+  const canSync = permissions ? permissions.canSyncPortals !== false : true;
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCompanyFilter, setSelectedCompanyFilter] = useState(selectedCompanyScope || 'ALL');
+  const [selectedCompanyFilter, setSelectedCompanyFilter] = useState(lockedScope || selectedCompanyScope || 'ALL');
   const [selectedPortalFilter, setSelectedPortalFilter] = useState('ALL');
   const [isSyncing, setIsSyncing] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
@@ -33,10 +40,11 @@ export default function ExpiredOpportunitiesView({ selectedCompanyScope = 'ALL',
   }, []);
 
   useEffect(() => {
-    if (selectedCompanyScope) {
-      setSelectedCompanyFilter(selectedCompanyScope);
+    const eff = lockedScope || selectedCompanyScope;
+    if (eff) {
+      setSelectedCompanyFilter(eff);
     }
-  }, [selectedCompanyScope]);
+  }, [selectedCompanyScope, lockedScope]);
 
   const handleSyncExpired = async () => {
     if (isSyncing) return;
@@ -69,8 +77,14 @@ export default function ExpiredOpportunitiesView({ selectedCompanyScope = 'ALL',
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const scopedExpired = useMemo(() => {
+    return lockedScope
+      ? expiredList.filter((item) => matchesCompanyScope(item, lockedScope))
+      : expiredList;
+  }, [expiredList, lockedScope]);
+
   const filteredList = useMemo(() => {
-    return expiredList.filter(item => {
+    return scopedExpired.filter(item => {
       if (selectedCompanyFilter === 'veeluen-solutions') {
         const isVeeluen = (item.recommendedCompany || '').toUpperCase().includes('VEELUEN') ||
                           item.companyScope === 'veeluen-solutions';
@@ -99,13 +113,13 @@ export default function ExpiredOpportunitiesView({ selectedCompanyScope = 'ALL',
 
       return true;
     });
-  }, [expiredList, selectedCompanyFilter, selectedPortalFilter, searchQuery]);
+  }, [scopedExpired, selectedCompanyFilter, selectedPortalFilter, searchQuery]);
 
-  const veeluenCount = expiredList.filter(i =>
+  const veeluenCount = scopedExpired.filter(i =>
     (i.recommendedCompany || '').toUpperCase().includes('VEELUEN') || i.companyScope === 'veeluen-solutions'
   ).length;
 
-  const excelenciaCount = expiredList.filter(i =>
+  const excelenciaCount = scopedExpired.filter(i =>
     (i.recommendedCompany || '').toUpperCase().includes('EXCELÊNCIA') ||
     (i.recommendedCompany || '').toUpperCase().includes('EXCELENCIA') ||
     i.companyScope === 'excelencia-ambiental'
@@ -128,65 +142,73 @@ export default function ExpiredOpportunitiesView({ selectedCompanyScope = 'ALL',
           </p>
         </div>
 
-        <div className="v-actions">
-          <button
-            type="button"
-            className="v-btn v-btn-secondary"
-            onClick={handleSyncExpired}
-            disabled={isSyncing}
-          >
-            <RefreshCw size={14} strokeWidth={1.8} className={isSyncing ? 'spinning' : ''} />
-            <span>{isSyncing ? 'Consultando PNCP...' : 'Atualizar histórico'}</span>
-          </button>
-        </div>
+        {canSync && (
+          <div className="v-actions">
+            <button
+              type="button"
+              className="v-btn v-btn-secondary"
+              onClick={handleSyncExpired}
+              disabled={isSyncing}
+            >
+              <RefreshCw size={14} strokeWidth={1.8} className={isSyncing ? 'spinning' : ''} />
+              <span>{isSyncing ? 'Consultando PNCP...' : 'Atualizar histórico'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="v-kpi-grid">
         <div className="v-kpi-card">
           <span className="v-kpi-label">Editais encerrados</span>
-          <span className="v-kpi-value">{expiredList.length}</span>
+          <span className="v-kpi-value">{scopedExpired.length}</span>
           <span className="v-kpi-sub">Catalogados para referência</span>
         </div>
 
-        <div className="v-kpi-card">
-          <span className="v-kpi-label">
-            <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
-            Veeluen Solutions
-          </span>
-          <span className="v-kpi-value">{veeluenCount}</span>
-          <span className="v-kpi-sub">Efluentes, ETE/ETA, NR-13</span>
-        </div>
+        {(!lockedScope || lockedScope === 'veeluen-solutions') && (
+          <div className="v-kpi-card">
+            <span className="v-kpi-label">
+              <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
+              Veeluen Solutions
+            </span>
+            <span className="v-kpi-value">{veeluenCount}</span>
+            <span className="v-kpi-sub">Efluentes, ETE/ETA, NR-13</span>
+          </div>
+        )}
 
-        <div className="v-kpi-card">
-          <span className="v-kpi-label">
-            <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
-            Excelência Ambiental
-          </span>
-          <span className="v-kpi-value">{excelenciaCount}</span>
-          <span className="v-kpi-sub">Monitoramento, emissões, ar</span>
-        </div>
+        {(!lockedScope || lockedScope === 'excelencia-ambiental') && (
+          <div className="v-kpi-card">
+            <span className="v-kpi-label">
+              <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
+              Excelência Ambiental
+            </span>
+            <span className="v-kpi-value">{excelenciaCount}</span>
+            <span className="v-kpi-sub">Monitoramento, emissões, ar</span>
+          </div>
+        )}
       </div>
 
       <div className="v-toolbar">
-        <div className="v-segmented">
-          {[
-            { id: 'ALL', label: 'Todas' },
-            { id: 'veeluen-solutions', label: 'Veeluen' },
-            { id: 'excelencia-ambiental', label: 'Excelência' }
-          ].map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`v-segmented-btn ${selectedCompanyFilter === tab.id ? 'active' : ''}`}
-              onClick={() => {
-                setSelectedCompanyFilter(tab.id);
-                if (onSelectCompanyScope) onSelectCompanyScope(tab.id);
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {!lockedScope && (
+          <div className="v-segmented">
+            {[
+              { id: 'ALL', label: 'Todas' },
+              { id: 'veeluen-solutions', label: 'Veeluen' },
+              { id: 'excelencia-ambiental', label: 'Excelência' }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`v-segmented-btn ${selectedCompanyFilter === tab.id ? 'active' : ''}`}
+                onClick={() => {
+                  setSelectedCompanyFilter(tab.id);
+                  if (onSelectCompanyScope) onSelectCompanyScope(tab.id);
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <select
           className="v-select v-select-inline"

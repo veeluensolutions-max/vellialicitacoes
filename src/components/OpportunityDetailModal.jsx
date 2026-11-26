@@ -30,7 +30,8 @@ export default function OpportunityDetailModal({
   isOpen,
   onClose,
   onUpdated,
-  readOnly = false
+  readOnly = false,
+  permissions = null
 }) {
   const [opp, setOpp] = useState(null);
   const [notes, setNotes] = useState('');
@@ -127,6 +128,8 @@ export default function OpportunityDetailModal({
   if (!isOpen || !opp) return null;
 
   const isExpired = Boolean(readOnly || opp.isExpired || opp.canonicalStatus === 'Vencida');
+  const canDecide = !isExpired && (permissions ? permissions.canDecideOpportunities !== false : true);
+  const canEditNotes = !isExpired && (permissions ? permissions.canEditNotes !== false : true);
   const isParticipating = opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
   const isDiscarded = opp.decision === 'NO-GO' || opp.status === 'Descartada' || opp.status === 'No-Go';
   const isExcel = (opp.recommendedCompany || '').toLowerCase().includes('excel');
@@ -206,6 +209,10 @@ export default function OpportunityDetailModal({
               <span className="v-tag v-tag-warning">
                 <Clock size={12} strokeWidth={1.9} />
                 Edital encerrado ({opp.daysAgo ? `há ${opp.daysAgo}d` : opp.endDate})
+              </span>
+            ) : !canDecide ? (
+              <span className={`v-tag ${isParticipating ? 'v-tag-success' : isDiscarded ? 'v-tag-warning' : ''}`}>
+                {isParticipating ? 'Selecionado para concorrer' : isDiscarded ? 'Descartado' : 'Em análise (somente leitura)'}
               </span>
             ) : (
               <div className="drawer-decision-group">
@@ -511,38 +518,49 @@ export default function OpportunityDetailModal({
           {!isExpired && (
             <div className="drawer-section-card">
               <h3 className="drawer-section-title">Acompanhamento interno</h3>
-              <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div>
-                  <label className="v-label">Responsável pelo edital</label>
-                  <input
-                    type="text"
-                    value={responsible}
-                    onChange={(e) => setResponsible(e.target.value)}
-                    placeholder="Nome do responsável técnico ou comercial"
-                    className="v-input"
-                  />
+              {canEditNotes ? (
+                <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div>
+                    <label className="v-label">Responsável pelo edital</label>
+                    <input
+                      type="text"
+                      value={responsible}
+                      onChange={(e) => setResponsible(e.target.value)}
+                      placeholder="Nome do responsável técnico ou comercial"
+                      className="v-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="v-label">Observações para proposta / habilitação</label>
+                    <textarea
+                      rows={3}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Documentação, visita técnica, atestados ou precificação..."
+                      className="v-textarea"
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
+                    {savedFeedback && (
+                      <span style={{ fontSize: '0.78rem', color: 'var(--status-success)', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                        <Check size={14} /> Anotações salvas
+                      </span>
+                    )}
+                    <button type="submit" className="v-btn v-btn-primary v-btn-sm">
+                      Salvar anotações
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  <div>
+                    <strong>Responsável:</strong> {responsible || 'Não atribuído'}
+                  </div>
+                  <div>
+                    <strong>Observações:</strong> {notes || 'Nenhuma observação registrada.'}
+                  </div>
                 </div>
-                <div>
-                  <label className="v-label">Observações para proposta / habilitação</label>
-                  <textarea
-                    rows={3}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Documentação, visita técnica, atestados ou precificação..."
-                    className="v-textarea"
-                  />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
-                  {savedFeedback && (
-                    <span style={{ fontSize: '0.78rem', color: 'var(--status-success)', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-                      <Check size={14} /> Anotações salvas
-                    </span>
-                  )}
-                  <button type="submit" className="v-btn v-btn-primary v-btn-sm">
-                    Salvar anotações
-                  </button>
-                </div>
-              </form>
+              )}
             </div>
           )}
         </div>

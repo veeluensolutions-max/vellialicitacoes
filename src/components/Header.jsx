@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Search, Menu, RefreshCw, X } from 'lucide-react';
+import { Search, Menu, RefreshCw, X, Lock, Eye } from 'lucide-react';
 import './Header.css';
 
 const TAB_TITLES = {
@@ -20,9 +20,12 @@ export default function Header({
   isSyncing = false,
   selectedCompanyScope = 'ALL',
   onSelectCompanyScope,
-  onSearchSubmit
+  onSearchSubmit,
+  permissions = null
 }) {
   const inputRef = useRef(null);
+  const lockedScope = permissions?.lockedCompanyScope || null;
+  const canSync = permissions ? permissions.canSyncPortals !== false : true;
 
   useEffect(() => {
     const handleShortcut = (e) => {
@@ -36,7 +39,7 @@ export default function Header({
   }, []);
 
   const handleManualRefresh = () => {
-    if (onRefresh && !isSyncing) onRefresh();
+    if (canSync && onRefresh && !isSyncing) onRefresh();
   };
 
   const handleKeyDown = (e) => {
@@ -60,31 +63,53 @@ export default function Header({
       </div>
 
       <div className="header-center">
-        <div className="company-scope-selector" role="group" aria-label="Filtrar por empresa">
-          <button
-            type="button"
-            className={`scope-btn ${selectedCompanyScope === 'ALL' ? 'active' : ''}`}
-            onClick={() => onSelectCompanyScope && onSelectCompanyScope('ALL')}
+        {lockedScope ? (
+          <div
+            className="company-scope-selector"
+            role="status"
+            title={`Acesso restrito a ${permissions?.allowedCompanyName}`}
           >
-            Todas
-          </button>
-          <button
-            type="button"
-            className={`scope-btn ${selectedCompanyScope === 'veeluen-solutions' ? 'active' : ''}`}
-            onClick={() => onSelectCompanyScope && onSelectCompanyScope('veeluen-solutions')}
-          >
-            <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
-            <span>Veeluen Solutions</span>
-          </button>
-          <button
-            type="button"
-            className={`scope-btn ${selectedCompanyScope === 'excelencia-ambiental' ? 'active' : ''}`}
-            onClick={() => onSelectCompanyScope && onSelectCompanyScope('excelencia-ambiental')}
-          >
-            <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
-            <span>Excelência Ambiental</span>
-          </button>
-        </div>
+            <span className="scope-btn active" style={{ cursor: 'default' }}>
+              <Lock size={12} strokeWidth={1.9} />
+              <span
+                className="v-dot"
+                style={{
+                  background:
+                    lockedScope === 'excelencia-ambiental'
+                      ? 'var(--company-excelencia)'
+                      : 'var(--company-veeluen)'
+                }}
+              />
+              <span>{permissions?.allowedCompanyName}</span>
+            </span>
+          </div>
+        ) : (
+          <div className="company-scope-selector" role="group" aria-label="Filtrar por empresa">
+            <button
+              type="button"
+              className={`scope-btn ${selectedCompanyScope === 'ALL' ? 'active' : ''}`}
+              onClick={() => onSelectCompanyScope && onSelectCompanyScope('ALL')}
+            >
+              Todas
+            </button>
+            <button
+              type="button"
+              className={`scope-btn ${selectedCompanyScope === 'veeluen-solutions' ? 'active' : ''}`}
+              onClick={() => onSelectCompanyScope && onSelectCompanyScope('veeluen-solutions')}
+            >
+              <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
+              <span>Veeluen Solutions</span>
+            </button>
+            <button
+              type="button"
+              className={`scope-btn ${selectedCompanyScope === 'excelencia-ambiental' ? 'active' : ''}`}
+              onClick={() => onSelectCompanyScope && onSelectCompanyScope('excelencia-ambiental')}
+            >
+              <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
+              <span>Excelência Ambiental</span>
+            </button>
+          </div>
+        )}
 
         <div className="header-search-wrapper">
           <Search size={14} strokeWidth={1.75} className="search-icon" />
@@ -121,16 +146,23 @@ export default function Header({
           <span>{isSyncing ? 'Sincronizando...' : (lastUpdatedText || 'Tempo real')}</span>
         </span>
 
-        <button
-          type="button"
-          className="v-btn v-btn-primary v-btn-sm"
-          onClick={handleManualRefresh}
-          disabled={isSyncing}
-          title="Buscar novos editais nos portais oficiais"
-        >
-          <RefreshCw size={13} strokeWidth={1.9} className={isSyncing ? 'spinning' : ''} />
-          <span>{isSyncing ? 'Atualizando...' : 'Atualizar'}</span>
-        </button>
+        {canSync ? (
+          <button
+            type="button"
+            className="v-btn v-btn-primary v-btn-sm"
+            onClick={handleManualRefresh}
+            disabled={isSyncing}
+            title="Buscar novos editais nos portais oficiais"
+          >
+            <RefreshCw size={13} strokeWidth={1.9} className={isSyncing ? 'spinning' : ''} />
+            <span>{isSyncing ? 'Atualizando...' : 'Atualizar'}</span>
+          </button>
+        ) : (
+          <span className="v-tag" title="Perfil em modo somente consulta">
+            <Eye size={12} strokeWidth={1.8} />
+            <span>Somente leitura</span>
+          </span>
+        )}
       </div>
     </header>
   );
