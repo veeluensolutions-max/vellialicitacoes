@@ -4,20 +4,25 @@ import { OpportunityService } from '../services/opportunityService';
 import './NewOpportunityModal.css';
 
 export default function NewOpportunityModal({ isOpen, onClose, onSuccess }) {
+  const getDefaultEndDate = () => {
+    const d = new Date(Date.now() + 15 * 86400000);
+    return d.toLocaleDateString('pt-BR');
+  };
+
   const [formData, setFormData] = useState({
-    portal: 'Petronect',
+    portal: 'PNCP',
     number: '',
-    client: 'Petrobras',
+    client: '',
     title: '',
     object: '',
     description: '',
     state: 'PE',
-    city: 'Ipojuca',
+    city: 'Recife',
     publishDate: new Date().toLocaleDateString('pt-BR'),
-    endDate: '25/10/2026',
-    estimatedValue: 'R$ 1.200.000,00',
-    modality: 'Licitação Eletrônica',
-    url: 'https://petronect.com/portal/oportunidades'
+    endDate: getDefaultEndDate(),
+    estimatedValue: '',
+    modality: 'Pregão Eletrônico',
+    url: 'https://pncp.gov.br/app/editais'
   });
 
   const [loading, setLoading] = useState(false);
@@ -81,10 +86,14 @@ export default function NewOpportunityModal({ isOpen, onClose, onSuccess }) {
             <div className="form-field">
               <label>Portal de Origem *</label>
               <select name="portal" value={formData.portal} onChange={handleChange} className="modal-input">
-                <option value="Petronect">Petronect</option>
                 <option value="PNCP">PNCP</option>
+                <option value="Petronect">Petronect</option>
                 <option value="Compras.gov.br">Compras.gov.br</option>
-                <option value="Portal Municipal">Portal Municipal</option>
+                <option value="Saneamento — Companhia Estadual">Companhia Estadual de Saneamento</option>
+                <option value="Portal de Compras Públicas">Portal de Compras Públicas</option>
+                <option value="BLL / Licitanet / BNC">BLL / Licitanet / BNC</option>
+                <option value="Licitações-e (BB)">Licitações-e (BB)</option>
+                <option value="Prefeitura / SAAE">Prefeitura / SAAE Municipal</option>
                 <option value="Privado">Outro Portal Privado</option>
               </select>
             </div>

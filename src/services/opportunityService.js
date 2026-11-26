@@ -179,28 +179,39 @@ export class OpportunityService {
 
     const priority = raw.priority || this.derivePriority(analysis.finalScore);
 
+    const defaultFutureDate = () => {
+      const d = new Date(Date.now() + 15 * 86400000);
+      return d.toLocaleDateString('pt-BR');
+    };
+
     const opportunity = {
       id: raw.id || `OPP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       number: String(raw.number || raw.numero || raw.id || Date.now()),
-      portal: raw.portal || 'Petronect',
-      client: raw.client || raw.contratante || 'Petrobras',
+      idPncp: raw.idPncp || null,
+      portal: raw.portal || 'PNCP',
+      client: raw.client || raw.contratante || 'Órgão Público',
+      clientCnpj: raw.clientCnpj || '',
       title: raw.title || raw.titulo || 'Oportunidade Comercial',
       object: raw.object || raw.objeto || '',
       description: raw.description || raw.descricao || raw.object || '',
       modality: raw.modality || raw.modalidade || 'Licitação Eletrônica',
       contractType: raw.contractType || 'Contratação de Serviços',
-      situation: raw.situation || 'Aberta / Em andamento',
+      situation: raw.situation || 'Recebendo Propostas',
       publishDate: raw.publishDate || raw.data_publicacao || new Date().toLocaleDateString('pt-BR'),
-      endDate: raw.endDate || raw.data_encerramento || '20/10/2026',
+      endDate: raw.endDate || raw.data_encerramento || defaultFutureDate(),
       daysLeft,
-      state: raw.state || raw.estado || 'PE',
-      city: raw.city || raw.cidade || 'Recife',
+      state: raw.state || raw.estado || 'BR',
+      city: raw.city || raw.cidade || 'Nacional',
       location,
       estimatedValue: raw.estimatedValue 
-        ? (typeof raw.estimatedValue === 'number' ? `R$ ${raw.estimatedValue.toLocaleString('pt-BR')},00` : raw.estimatedValue) 
-        : raw.valor_estimado ? `R$ ${Number(raw.valor_estimado).toLocaleString('pt-BR')},00` : 'Sob consulta',
+        ? (typeof raw.estimatedValue === 'number' ? `R$ ${raw.estimatedValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : raw.estimatedValue) 
+        : raw.valor_estimado ? `R$ ${Number(raw.valor_estimado).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ver no Edital Oficial',
       currency: 'BRL',
-      url: raw.url || raw.link || 'https://petronect.com/portal/oportunidades',
+      url: raw.url || raw.link || raw.pncpUrl || 'https://pncp.gov.br/app/editais',
+      pncpUrl: raw.pncpUrl || null,
+      esfera: raw.esfera || '',
+      isMunicipal: Boolean(raw.isMunicipal),
+      isSaneamento: Boolean(raw.isSaneamento),
       captureDate: raw.captureDate || nowIso,
       lastUpdated: nowIso,
       status: raw.status || OpportunityStatus.NOVA,

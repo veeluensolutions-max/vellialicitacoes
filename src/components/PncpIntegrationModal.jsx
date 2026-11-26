@@ -28,21 +28,34 @@ const PRESET_ORGAOS = [
   { name: 'Ministério do Meio Ambiente', cnpj: '03755490000140', ano: '2026', seq: '1' }
 ];
 
+const toIsoInputDate = (date) => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const getDefaultRange = (daysBack = 14) => {
+  const end = new Date();
+  const start = new Date(Date.now() - daysBack * 86400000);
+  return { start: toIsoInputDate(start), end: toIsoInputDate(end) };
+};
+
 export default function PncpIntegrationModal({ isOpen, onClose, onSuccess }) {
   // 'contratacoes' | 'orgaos' | 'atas' | 'contratos' | 'pca' | 'status'
   const [activeTab, setActiveTab] = useState('contratacoes');
 
   // 1. Contratações Abertas / Atualizações
   const [contratacoesTipo, setContratacoesTipo] = useState('proposta'); // 'proposta' | 'atualizacao'
-  const [dataIniContratacoes, setDataIniContratacoes] = useState('2026-10-01');
-  const [dataFimContratacoes, setDataFimContratacoes] = useState('2026-10-14');
+  const [dataIniContratacoes, setDataIniContratacoes] = useState(() => getDefaultRange(14).start);
+  const [dataFimContratacoes, setDataFimContratacoes] = useState(() => getDefaultRange(14).end);
   const [loadingContratacoes, setLoadingContratacoes] = useState(false);
   const [contratacoesResult, setContratacoesResult] = useState(null);
   const [contratacoesError, setContratacoesError] = useState(null);
 
   // 2. Compras por Órgão
   const [cnpj, setCnpj] = useState('33000167000101');
-  const [ano, setAno] = useState('2026');
+  const [ano, setAno] = useState(() => String(new Date().getFullYear()));
   const [sequencial, setSequencial] = useState('1');
   const [loadingCompra, setLoadingCompra] = useState(false);
   const [compraResult, setCompraResult] = useState(null);
@@ -50,23 +63,23 @@ export default function PncpIntegrationModal({ isOpen, onClose, onSuccess }) {
 
   // 3. Atas
   const [tipoAtas, setTipoAtas] = useState('vigentes'); // 'vigentes' | 'atualizacao'
-  const [dataInicialAtas, setDataInicialAtas] = useState('2026-10-01');
-  const [dataFinalAtas, setDataFinalAtas] = useState('2026-10-14');
+  const [dataInicialAtas, setDataInicialAtas] = useState(() => getDefaultRange(14).start);
+  const [dataFinalAtas, setDataFinalAtas] = useState(() => getDefaultRange(14).end);
   const [loadingAtas, setLoadingAtas] = useState(false);
   const [atasResult, setAtasResult] = useState(null);
   const [atasError, setAtasError] = useState(null);
 
   // 4. Contratos
   const [tipoContratos, setTipoContratos] = useState('vigentes'); // 'vigentes' | 'atualizacao'
-  const [dataIniContratos, setDataIniContratos] = useState('2026-10-01');
-  const [dataFimContratos, setDataFimContratos] = useState('2026-10-14');
+  const [dataIniContratos, setDataIniContratos] = useState(() => getDefaultRange(14).start);
+  const [dataFimContratos, setDataFimContratos] = useState(() => getDefaultRange(14).end);
   const [loadingContratos, setLoadingContratos] = useState(false);
   const [contratosResult, setContratosResult] = useState(null);
   const [contratosError, setContratosError] = useState(null);
 
   // 5. PCA (Radar Antecipado)
   const [tipoPca, setTipoPca] = useState('geral'); // 'geral' | 'atualizacao' | 'usuario'
-  const [anoPca, setAnoPca] = useState('2026');
+  const [anoPca, setAnoPca] = useState(() => String(new Date().getFullYear()));
   const [loadingPca, setLoadingPca] = useState(false);
   const [pcaResult, setPcaResult] = useState(null);
   const [pcaError, setPcaError] = useState(null);
@@ -240,9 +253,10 @@ export default function PncpIntegrationModal({ isOpen, onClose, onSuccess }) {
     try {
       let data;
       if (tipoPca === 'atualizacao') {
+        const range = getDefaultRange(14);
         data = await PncpService.getPcaAtualizacao({
-          dataInicial: '20261001',
-          dataFinal: '20261014',
+          dataInicial: range.start.replace(/-/g, ''),
+          dataFinal: range.end.replace(/-/g, ''),
           pagina: 1,
           tamanhoPagina: 10
         });
@@ -286,17 +300,16 @@ export default function PncpIntegrationModal({ isOpen, onClose, onSuccess }) {
     setPingResult(null);
     const start = performance.now();
     try {
-      await PncpService.getAtas({
-        dataInicial: '20261001',
-        dataFinal: '20261014',
+      const items = await PncpService.searchRealOpenEditaisByQuery('ambiental', {
         pagina: 1,
-        tamanhoPagina: 1
+        tamPagina: 1,
+        status: 'recebendo_proposta'
       });
       const duration = Math.round(performance.now() - start);
       setPingResult({
         status: 'ONLINE',
         durationMs: duration,
-        message: 'Conexão ativa e respondendo via proxy local /api-pncp'
+        message: `API Oficial do PNCP respondendo em tempo real (${items.length} item de teste validado).`
       });
     } catch (err) {
       const duration = Math.round(performance.now() - start);

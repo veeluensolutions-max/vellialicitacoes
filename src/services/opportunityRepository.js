@@ -9,6 +9,7 @@ import { cloudSyncService } from './cloud/cloudSyncService.js';
 import { supabaseClient } from './cloud/supabaseClient.js';
 
 const OPPORTUNITIES_STORAGE_KEY = 'vellia_opportunities_db_v3_real';
+const EXPIRED_STORAGE_KEY = 'vellia_expired_opportunities_db_v1';
 const LEGACY_STORAGE_KEYS = ['vellia_opportunities_db_v1', 'vellia_opportunities_db_v2'];
 
 export class OpportunityRepository {
@@ -89,9 +90,59 @@ export class OpportunityRepository {
   }
 
   /**
-   * Identifica se um item provém de sementes estáticas de demonstração/mock, duplicata legada ou edital já vencido
+   * Identifica se o prazo de um edital já expirou em relação à data real de hoje
    */
-  static isDemoItem(item) {
+  static isExpiredItem(item) {
+    if (!item) return false;
+    const realDays = OpportunityRepository.computeRealDaysLeft(item.endDate || item.data_encerramento);
+    return realDays !== null && realDays < 0;
+  }
+
+  /**
+   * Arquiva automaticamente editais reais vencidos no histórico de Licitações Encerradas
+   */
+  static archiveExpiredItems(items) {
+    if (!Array.isArray(items) || items.length === 0) return 0;
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return 0;
+      const raw = window.localStorage.getItem(EXPIRED_STORAGE_KEY);
+      const currentExpired = raw ? JSON.parse(raw) : [];
+      const existingKeys = new Set(currentExpired.map(e => e.idPncp || e.id || e.number));
+      let added = 0;
+
+      for (const item of items) {
+        const key = item.idPncp || item.id || item.number;
+        if (!key || existingKeys.has(key)) continue;
+        const realDays = OpportunityRepository.computeRealDaysLeft(item.endDate || item.data_encerramento);
+        currentExpired.unshift({
+          ...OpportunityRepository.normalizeItem(item),
+          daysLeft: 0,
+          daysAgo: realDays !== null ? Math.abs(realDays) : 1,
+          isExpired: true,
+          situation: 'Encerrada / Prazo Vencido',
+          canonicalStatus: 'Vencida',
+          archivedAt: new Date().toISOString()
+        });
+        existingKeys.add(key);
+        added++;
+      }
+
+      if (added > 0) {
+        window.localStorage.setItem(EXPIRED_STORAGE_KEY, JSON.stringify(currentExpired.slice(0, 300)));
+        EventBus.emit('vellia-expired-updated', { count: currentExpired.length, added });
+      }
+      return added;
+    } catch (e) {
+      console.warn('[OpportunityRepository] Aviso ao arquivar vencidas:', e);
+      return 0;
+    }
+  }
+
+  /**
+   * Identifica se um item provém de sementes estáticas de demonstração/mock, duplicata legada ou edital já vencido
+   * (Quando includeExpired = false, verifica apenas se é mock/demo ou baixa aderência)
+   */
+  static isDemoItem(item, { includeExpired = true } = {}) {
     if (!item) return true;
     const demoNumbers = [
       '7004321234', '7004319802', '7004318765', '7004315420', '7004312109', '7004309871',
@@ -110,19 +161,18 @@ export class OpportunityRepository {
 
     if (demoNumbers.some(d => id.includes(d) || num === d || num.includes(d))) return true;
     if (/^7004[34]\d{5}$/.test(id) || /^7004[34]\d{5}$/.test(num)) return true;
-    if (id.startsWith('CGOV-')) return true; // Evita duplicatas legadas do ComprasGov (já normalizadas como REAL-*)
+    if (id.startsWith('CGOV-')) return true; // Evita duplicatas legadas do ComprasGov (novas usam REAL-CGOV-*)
     if (url.includes('petronect.com.br/portalpublico/70044')) return true;
     if (url.includes('petronect.com/portal')) return true;
     if (title.toLowerCase().includes('petrobras búzios') && title.toLowerCase().includes('margem')) return true;
     if (item.isDemo === true) return true;
 
-    // Expurga editais cujo prazo de encerramento já passou em relação à data real de hoje
-    const realDays = OpportunityRepository.computeRealDaysLeft(item.endDate || item.data_encerramento);
-    if (realDays !== null && realDays < 0) return true;
-
     // Remove itens sem aderência mínima aos serviços das 2 empresas
     const score = Number(item.score || item.adherenceScore || 0);
     if (score > 0 && score < 38) return true;
+
+    // Quando includeExpired = true, sinaliza editais cujo prazo de encerramento já passou
+    if (includeExpired && OpportunityRepository.isExpiredItem(item)) return true;
 
     return false;
   }
@@ -141,6 +191,13 @@ export class OpportunityRepository {
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
+            const expiredToArchive = parsed.filter(
+              item => !OpportunityRepository.isDemoItem(item, { includeExpired: false }) && OpportunityRepository.isExpiredItem(item)
+            );
+            if (expiredToArchive.length > 0) {
+              OpportunityRepository.archiveExpiredItems(expiredToArchive);
+            }
+
             const realOnly = parsed
               .filter(item => !OpportunityRepository.isDemoItem(item))
               .map(item => OpportunityRepository.normalizeItem(item));
@@ -162,7 +219,7 @@ export class OpportunityRepository {
   }
 
   /**
-   * Expurga quaisquer itens remanescentes de simulação/mock ou vencidos e recalcula prazos reais
+   * Expurga quaisquer itens remanescentes de simulação/mock, arquiva editais vencidos e recalcula prazos reais
    */
   purgeDemoData() {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -173,6 +230,13 @@ export class OpportunityRepository {
       }
     }
     const before = this.opportunities.length;
+    const expiredReal = this.opportunities.filter(
+      item => !OpportunityRepository.isDemoItem(item, { includeExpired: false }) && OpportunityRepository.isExpiredItem(item)
+    );
+    if (expiredReal.length > 0) {
+      OpportunityRepository.archiveExpiredItems(expiredReal);
+    }
+
     this.opportunities = this.opportunities
       .filter(item => !OpportunityRepository.isDemoItem(item))
       .map(item => OpportunityRepository.normalizeItem(item));
@@ -186,7 +250,15 @@ export class OpportunityRepository {
 
   save(data) {
     try {
-      const normalized = (Array.isArray(data) ? data : [])
+      const list = Array.isArray(data) ? data : [];
+      const expiredReal = list.filter(
+        item => !OpportunityRepository.isDemoItem(item, { includeExpired: false }) && OpportunityRepository.isExpiredItem(item)
+      );
+      if (expiredReal.length > 0) {
+        OpportunityRepository.archiveExpiredItems(expiredReal);
+      }
+
+      const normalized = list
         .filter(item => !OpportunityRepository.isDemoItem(item))
         .map(item => OpportunityRepository.normalizeItem(item));
 
@@ -228,7 +300,11 @@ export class OpportunityRepository {
   }
 
   add(opportunity, skipCloudPush = false) {
-    if (OpportunityRepository.isDemoItem(opportunity)) return null;
+    if (OpportunityRepository.isDemoItem(opportunity, { includeExpired: false })) return null;
+    if (OpportunityRepository.isExpiredItem(opportunity)) {
+      OpportunityRepository.archiveExpiredItems([opportunity]);
+      return null;
+    }
     const normalized = OpportunityRepository.normalizeItem(opportunity);
     this.opportunities.unshift(normalized);
     this.save(this.opportunities);
@@ -264,10 +340,12 @@ export class OpportunityRepository {
     return merged;
   }
 
-  remove(id) {
+  remove(id, skipCloudDelete = false) {
     this.opportunities = this.opportunities.filter(o => o.id !== id && o.number !== id);
     this.save(this.opportunities);
-    supabaseClient.deleteOpportunity(id).catch(() => {});
+    if (!skipCloudDelete) {
+      supabaseClient.deleteOpportunity(id).catch(() => {});
+    }
     return true;
   }
 }

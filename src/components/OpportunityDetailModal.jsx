@@ -15,22 +15,24 @@ import {
 import { OpportunityService } from '../services/opportunityService';
 import './OpportunityDetailModal.css';
 
-export default function OpportunityDetailModal({ opportunityId, isOpen, onClose, onUpdated }) {
+export default function OpportunityDetailModal({ opportunityId, opportunity = null, isOpen, onClose, onUpdated, readOnly = false }) {
   const [opp, setOpp] = useState(null);
   const [notes, setNotes] = useState('');
   const [responsible, setResponsible] = useState('');
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   useEffect(() => {
-    if (isOpen && opportunityId) {
-      const found = OpportunityService.getById(opportunityId);
+    if (isOpen) {
+      const found = opportunity || (opportunityId ? OpportunityService.getById(opportunityId) : null);
       setOpp(found || null);
       setNotes(found?.internalNotes || '');
       setResponsible(found?.responsiblePerson || '');
     }
-  }, [isOpen, opportunityId]);
+  }, [isOpen, opportunityId, opportunity]);
 
-  if (!isOpen || !opportunityId || !opp) return null;
+  if (!isOpen || !opp) return null;
+
+  const isExpired = Boolean(readOnly || opp.isExpired || opp.canonicalStatus === 'Vencida');
 
   const isParticipating = opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
   const isDiscarded = opp.decision === 'NO-GO' || opp.status === 'Descartada' || opp.status === 'No-Go';
@@ -93,7 +95,7 @@ export default function OpportunityDetailModal({ opportunityId, isOpen, onClose,
             {opp.client} • {opp.location}
           </p>
 
-          {/* BARRA DE DECISÃO RÁPIDA (CONCORRER | EM ANÁLISE | DESCARTAR) */}
+          {/* BARRA DE DECISÃO RÁPIDA (CONCORRER | EM ANÁLISE | DESCARTAR) OU BANNER ENCERRADO */}
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -104,6 +106,23 @@ export default function OpportunityDetailModal({ opportunityId, isOpen, onClose,
             paddingTop: '14px',
             borderTop: '1px solid rgba(148, 163, 184, 0.15)'
           }}>
+            {isExpired ? (
+              <div style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '6px 12px',
+                borderRadius: '8px',
+                background: 'rgba(245, 158, 11, 0.14)',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                color: '#f59e0b',
+                fontSize: '12px',
+                fontWeight: 700
+              }}>
+                <Clock size={14} />
+                <span>Edital Encerrado / Histórico ({opp.daysAgo ? `venceu há ${opp.daysAgo}d` : `encerrado em ${opp.endDate}`})</span>
+              </div>
+            ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '12px', color: '#94A3B8', fontWeight: 600 }}>
                 Participação no Edital:
@@ -168,6 +187,7 @@ export default function OpportunityDetailModal({ opportunityId, isOpen, onClose,
                 <span>Descartar</span>
               </button>
             </div>
+            )}
 
             {opp.url && (
               <a
@@ -220,8 +240,10 @@ export default function OpportunityDetailModal({ opportunityId, isOpen, onClose,
               <div style={{ fontSize: '11px', color: '#94A3B8', marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <Clock size={12} /> Prazo / Encerramento
               </div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: opp.daysLeft <= 3 ? '#F87171' : '#F8FAFC' }}>
-                {opp.endDate} ({opp.daysLeft} dias restantes)
+              <div style={{ fontSize: '13px', fontWeight: 700, color: isExpired || opp.daysLeft <= 3 ? '#F87171' : '#F8FAFC' }}>
+                {isExpired
+                  ? `${opp.endDate} (Encerrado${opp.daysAgo ? ` há ${opp.daysAgo}d` : ''})`
+                  : `${opp.endDate} (${opp.daysLeft === 0 ? 'Encerra hoje' : `${opp.daysLeft} dias restantes`})`}
               </div>
             </div>
 
@@ -275,7 +297,8 @@ export default function OpportunityDetailModal({ opportunityId, isOpen, onClose,
             )}
           </div>
 
-          {/* Anotações Rápidas para Concorrer */}
+          {/* Anotações Rápidas para Concorrer (somente para editais ativos) */}
+          {!isExpired && (
           <div className="detail-card">
             <h4 className="card-subheading">Anotações Internas (Responsável / Observações para Concorrer)</h4>
             <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -305,6 +328,7 @@ export default function OpportunityDetailModal({ opportunityId, isOpen, onClose,
               </div>
             </form>
           </div>
+          )}
         </div>
       </div>
     </div>

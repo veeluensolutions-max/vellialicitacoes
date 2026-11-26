@@ -109,8 +109,33 @@ export default function Header({
         )}
       </div>
 
-      {/* Direita: Botão Objetivo de Atualizar / Buscar Editais */}
+      {/* Direita: Indicador Tempo Real + Botão Objetivo de Atualizar / Buscar Editais */}
       <div className="header-right">
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '4px 10px',
+            borderRadius: '999px',
+            background: 'rgba(16, 185, 129, 0.12)',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            color: '#34D399',
+            fontSize: '11px',
+            fontWeight: 700,
+            whiteSpace: 'nowrap'
+          }}
+          title="Integrado em tempo real à API oficial do PNCP, Compras.gov.br, Prefeituras e Companhias de Saneamento"
+        >
+          <span style={{
+            width: '7px',
+            height: '7px',
+            borderRadius: '50%',
+            background: isSyncing ? '#38BDF8' : '#10B981',
+            boxShadow: isSyncing ? '0 0 8px #38BDF8' : '0 0 8px #10B981'
+          }} />
+          <span>{isSyncing ? 'Sincronizando Ao Vivo' : 'Tempo Real • Dados Oficiais'}</span>
+        </span>
         {lastUpdatedText && (
           <span style={{ fontSize: '11px', color: '#94A3B8', whiteSpace: 'nowrap' }}>
             Atualizado: {lastUpdatedText}

@@ -82,18 +82,35 @@ export class PNCPAdapter {
   static toEntity(dto) {
     if (!dto) return null;
 
-    // Calcula dias restantes
-    let daysLeft = 15;
+    // Calcula dias restantes com suporte a datas DD/MM/YYYY e ISO YYYY-MM-DD
+    let daysLeft = 0;
     if (dto.closingDate) {
-      const diff = new Date(dto.closingDate).getTime() - Date.now();
-      daysLeft = Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+      const s = String(dto.closingDate).trim();
+      const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      let target = null;
+      if (br) target = new Date(Number(br[3]), Number(br[2]) - 1, Number(br[1]));
+      else if (iso) target = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+      else target = new Date(s);
+
+      if (target && !isNaN(target.getTime())) {
+        target.setHours(0, 0, 0, 0);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        daysLeft = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      }
     }
 
+    const raw = dto.rawPayload || {};
+    const portalLabel = raw.portal || 'PNCP';
+    const cleanId = `REAL-${String(dto.externalId || '').replace(/[^a-zA-Z0-9-_]/g, '-')}`;
+
     return {
-      id: `PNCP-${dto.externalId}`,
-      number: dto.externalId,
+      id: cleanId,
+      idPncp: dto.externalId,
+      number: raw.numeroContratacao || dto.processNumber || dto.externalId,
       processNumber: dto.processNumber,
-      portal: 'PNCP',
+      portal: portalLabel,
       client: dto.contractor,
       clientCnpj: dto.contractorCnpj,
       contractorUnit: dto.contractorUnit,
@@ -104,21 +121,25 @@ export class PNCPAdapter {
       disputeMode: dto.disputeMode,
       judgmentCriteria: dto.judgmentCriteria,
       legalFramework: dto.legalFramework,
-      situation: 'Propostas Abertas',
+      situation: raw.situacaoCompraNome || 'Recebendo Propostas',
       publishDate: dto.publicationDate,
       proposalStart: dto.proposalStart,
       endDate: dto.closingDate,
-      daysLeft,
-      estimatedValue: dto.estimatedValue,
+      daysLeft: Math.max(0, daysLeft),
+      estimatedValue: dto.estimatedValue || 'Ver no Edital Oficial',
       location: dto.location,
       state: dto.state,
       city: dto.city,
       url: dto.officialUrl,
-      officialPortalUrl: dto.officialUrl, // Link explícito para "Abrir no PNCP"
+      pncpUrl: raw.pncpUrl || dto.officialUrl,
+      officialPortalUrl: dto.officialUrl,
+      esfera: raw.orgaoEntidade?.esferaId || (raw.isMunicipal ? 'M' : ''),
+      isMunicipal: Boolean(raw.isMunicipal),
+      isSaneamento: Boolean(raw.isSaneamento),
       srp: dto.srp,
       items: dto.items,
-      primarySource: 'PNCP',
-      sources: ['PNCP'],
+      primarySource: portalLabel,
+      sources: [portalLabel],
       sourceConfidence: dto.confidence,
       hasDiscrepancy: false,
       discrepancyDetails: null

@@ -180,6 +180,10 @@ export class PncpService {
       orgaoUpper.includes('CASAL') ||
       orgaoUpper.includes('CESAMA') ||
       orgaoUpper.includes('SAAE') ||
+      orgaoUpper.includes('SERVICO AUTONOMO DE AGUA') ||
+      orgaoUpper.includes('SERVIÇO AUTÔNOMO DE ÁGUA') ||
+      orgaoUpper.includes('AGUA E ESGOTO') ||
+      orgaoUpper.includes('ÁGUA E ESGOTO') ||
       orgaoUpper.includes('SANEP') ||
       orgaoUpper.includes('SANEAR') ||
       orgaoUpper.includes('DMAE');
@@ -232,7 +236,7 @@ export class PncpService {
       else if (orgaoUpper.includes('CAGEPA')) sigla = 'CAGEPA (PB)';
       else if (orgaoUpper.includes('CASAL')) sigla = 'CASAL (AL)';
       else if (orgaoUpper.includes('CESAMA')) sigla = 'CESAMA (MG)';
-      else if (orgaoUpper.includes('SAAE')) sigla = 'SAAE';
+      else if (orgaoUpper.includes('SAAE') || orgaoUpper.includes('SERVICO AUTONOMO DE AGUA') || orgaoUpper.includes('SERVIÇO AUTÔNOMO DE ÁGUA') || orgaoUpper.includes('AGUA E ESGOTO') || orgaoUpper.includes('ÁGUA E ESGOTO')) sigla = `SAAE (${item.municipio_nome || item.uf || 'Municipal'})`;
       portal = `Saneamento — ${sigla}`;
     } else if (isMunicipal) {
       portal = `Prefeitura — ${item.municipio_nome || orgaoNome}`;
@@ -240,22 +244,29 @@ export class PncpService {
 
     const formatBrDate = (iso) => {
       if (!iso) return '';
+      const str = String(iso).trim();
+      const isoDateMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (isoDateMatch) {
+        return `${isoDateMatch[3]}/${isoDateMatch[2]}/${isoDateMatch[1]}`;
+      }
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) return str;
       try {
-        const d = new Date(iso);
+        const d = new Date(str);
         if (!isNaN(d.getTime())) return d.toLocaleDateString('pt-BR');
       } catch { }
-      return String(iso).slice(0, 10);
+      return str.slice(0, 10);
     };
 
     const pubDate = formatBrDate(item.data_publicacao_pncp || item.createdAt) || new Date().toLocaleDateString('pt-BR');
-    const endDate = formatBrDate(item.data_fim_vigencia || item.data_inicio_vigencia) || pubDate;
+    const rawEndIso = item.data_fim_recebimento_propostas || item.data_fim_vigencia || item.data_inicio_vigencia || '';
+    const endDate = formatBrDate(rawEndIso) || pubDate;
 
     const cidade = item.municipio_nome || 'Nacional';
     const uf = item.uf || 'BR';
     const valorNum = Number(item.valor_global || item.valor_total_estimado || 0);
     const estimatedValue = valorNum > 0
       ? `R$ ${valorNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : 'Ver no Edital Oficial';
+      : (item.indicador_orcamento_sigiloso ? 'Orçamento Sigiloso' : 'Ver no Edital Oficial');
 
     // Link oficial garantido no PNCP (onde constam todos os anexos e link do sistema de disputa)
     const pncpEditalUrl = cnpj && ano && seq
@@ -270,10 +281,15 @@ export class PncpService {
       idPncp: numeroControle,
       portal,
       client: orgaoNome,
+      clientCnpj: cnpj,
       title: `${item.title || `Edital ${numeroCurto}`} — ${orgaoNome}`,
       object: objeto,
       description: item.informacao_complementar ? `${objeto}\n\n${item.informacao_complementar}` : objeto,
       modality: item.modalidade_licitacao_nome || 'Pregão Eletrônico',
+      disputeMode: item.modo_disputa_nome || 'Aberto',
+      judgmentCriteria: item.criterio_julgamento_nome || 'Menor Preço',
+      legalFramework: item.amparo_legal_nome || 'Lei 14.133/2021',
+      srp: Boolean(item.srp),
       contractType: 'Licitação Pública Oficial',
       situation: item.situacao_nome || 'Recebendo Propostas',
       publishDate: pubDate,
@@ -282,10 +298,12 @@ export class PncpService {
       state: uf,
       location: `${cidade} - ${uf}`,
       estimatedValue,
+      estimatedValueNumber: valorNum > 0 ? valorNum : null,
       url: finalUrl,
       pncpUrl: pncpEditalUrl,
       esfera: item.esfera_id || (isMunicipal ? 'M' : ''),
       isMunicipal,
+      isSaneamento,
       sourceOrigin: `${portal} (API Oficial em Tempo Real)`
     };
   }
@@ -417,8 +435,8 @@ export class PncpService {
           }
         }
 
-        // Pausa curta de 180ms entre buscas para respeitar rate-limit da API pública
-        await new Promise(r => setTimeout(r, 180));
+        // Pausa de 450ms entre buscas para evitar reset de conexão (ECONNRESET) do balanceador do PNCP
+        await new Promise(r => setTimeout(r, 450));
       } catch (err) {
         console.warn(`[PncpService] Aviso ao buscar termo "${q}":`, err.message);
       }

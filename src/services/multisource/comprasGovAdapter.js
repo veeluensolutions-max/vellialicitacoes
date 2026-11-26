@@ -72,15 +72,30 @@ export class ComprasGovAdapter {
   static toEntity(dto) {
     if (!dto) return null;
 
-    let daysLeft = 14;
+    let daysLeft = 0;
     if (dto.closingDate) {
-      const diff = new Date(dto.closingDate).getTime() - Date.now();
-      daysLeft = Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+      const s = String(dto.closingDate).trim();
+      const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      let target = null;
+      if (br) target = new Date(Number(br[3]), Number(br[2]) - 1, Number(br[1]));
+      else if (iso) target = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+      else target = new Date(s);
+
+      if (target && !isNaN(target.getTime())) {
+        target.setHours(0, 0, 0, 0);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        daysLeft = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      }
     }
 
+    const cleanId = `REAL-CGOV-${String(dto.processNumber || dto.externalId).replace(/[^a-zA-Z0-9-_]/g, '-')}`;
+
     return {
-      id: `CGOV-${dto.externalId}`,
-      number: dto.externalId,
+      id: cleanId,
+      idPncp: dto.processNumber || dto.externalId,
+      number: dto.rawPayload?.numeroAviso || dto.externalId,
       processNumber: dto.processNumber,
       portal: 'Compras.gov.br',
       client: dto.contractor,
@@ -92,12 +107,12 @@ export class ComprasGovAdapter {
       disputeMode: dto.disputeMode,
       judgmentCriteria: dto.judgmentCriteria,
       legalFramework: dto.legalFramework,
-      situation: 'Propostas Abertas',
+      situation: dto.rawPayload?.situacaoAviso || 'Recebendo Propostas',
       publishDate: dto.publicationDate,
       proposalStart: dto.proposalStart,
       endDate: dto.closingDate,
-      daysLeft,
-      estimatedValue: dto.estimatedValue,
+      daysLeft: Math.max(0, daysLeft),
+      estimatedValue: dto.estimatedValue || 'Ver no Edital Oficial',
       location: dto.location,
       state: dto.state,
       city: dto.city,

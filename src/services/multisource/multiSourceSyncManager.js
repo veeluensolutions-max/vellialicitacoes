@@ -30,49 +30,49 @@ const sourceLocks = {
   PETRONECT_SYNC: false
 };
 
-// Métricas padrão iniciais por fonte (Itens 22, 23, 62, 63)
+// Métricas iniciais zeradas (100% preenchidas apenas com varreduras reais em tempo real)
 const DEFAULT_SOURCE_METRICS = {
   PNCP: {
     name: 'PNCP — Portal Nacional de Contratações Públicas',
     shortName: 'PNCP',
     status: 'ONLINE',
-    lastSync: '2026-10-08T10:30:00Z',
-    executionTimeMs: 1240,
-    totalIngested: 428,
-    newCount: 428,
-    updatedCount: 14,
-    relevantCount: 23,
+    lastSync: null,
+    executionTimeMs: 0,
+    totalIngested: 0,
+    newCount: 0,
+    updatedCount: 0,
+    relevantCount: 0,
     errorCount: 0,
-    sourceValuePct: 2.8,
+    sourceValuePct: 0,
     confidence: 'Alta (API Oficial)'
   },
   COMPRAS_GOV: {
     name: 'Compras.gov.br (Antigo Comprasnet)',
     shortName: 'COMPRAS.GOV.BR',
     status: 'ONLINE',
-    lastSync: '2026-10-08T09:15:00Z',
-    executionTimeMs: 980,
-    totalIngested: 103,
-    newCount: 103,
-    updatedCount: 6,
-    relevantCount: 12,
+    lastSync: null,
+    executionTimeMs: 0,
+    totalIngested: 0,
+    newCount: 0,
+    updatedCount: 0,
+    relevantCount: 0,
     errorCount: 0,
-    sourceValuePct: 3.1,
+    sourceValuePct: 0,
     confidence: 'Alta (Dados Abertos)'
   },
   PETRONECT: {
     name: 'Portal Petronect (Petrobras)',
     shortName: 'PETRONECT',
     status: 'ONLINE',
-    lastSync: '2026-10-08T08:45:00Z',
-    executionTimeMs: 1450,
-    totalIngested: 17,
-    newCount: 17,
-    updatedCount: 3,
-    relevantCount: 9,
+    lastSync: null,
+    executionTimeMs: 0,
+    totalIngested: 0,
+    newCount: 0,
+    updatedCount: 0,
+    relevantCount: 0,
     errorCount: 0,
-    sourceValuePct: 4.2,
-    confidence: 'Alta (PetronectConnector)'
+    sourceValuePct: 0,
+    confidence: 'Alta (Petronect Ao Vivo)'
   }
 };
 
@@ -113,7 +113,7 @@ export class MultiSourceSyncManager {
 
       // 1. Busca dados da API
       const startDate = new Date(Date.now() - periodDays * 86400000).toISOString();
-      const rawResponse = await PNCPConnector.fetchOpportunities({ startDate, uf });
+      const rawResponse = await PNCPConnector.fetchOpportunities({ startDate, uf, page: 1, pageSize: 100 });
 
       // 2. Normaliza via Adapter
       const dtos = (rawResponse.data || []).map(r => PNCPAdapter.toDTO(r)).filter(Boolean);
@@ -128,6 +128,8 @@ export class MultiSourceSyncManager {
       for (const candidate of entities) {
         // Verifica se já existe correspondência no banco
         const match = currentList.find(e => {
+          if (candidate.idPncp && e.idPncp && candidate.idPncp === e.idPncp) return true;
+          if (candidate.id && e.id && candidate.id === e.id) return true;
           const res = CrossSourceDeduplicationService.matchOpportunities(candidate, e);
           return res.isMatch;
         });
@@ -138,11 +140,14 @@ export class MultiSourceSyncManager {
           opportunityRepository.update(merged.id, merged);
           updatedCount++;
         } else {
-          // Nova oportunidade: enriquece com Motor de Aderência
-          const enriched = OpportunityService.enrichOpportunity(candidate, 'PNCP (API Oficial)');
-          opportunityRepository.add(enriched);
-          newCount++;
-          if (enriched.adherenceScore >= 70) relevantCount++;
+          // Nova oportunidade: enriquece com Motor de Aderência preservando portal real
+          const enriched = OpportunityService.enrichOpportunity(candidate, `${candidate.portal || 'PNCP'} (API Oficial)`);
+          const added = opportunityRepository.add(enriched);
+          if (added) {
+            currentList.unshift(added);
+            newCount++;
+            if ((enriched.score || 0) >= 70) relevantCount++;
+          }
         }
       }
 
@@ -150,6 +155,7 @@ export class MultiSourceSyncManager {
       inMemoryMetrics.PNCP.status = 'ONLINE';
       inMemoryMetrics.PNCP.lastSync = new Date().toISOString();
       inMemoryMetrics.PNCP.executionTimeMs = duration;
+      inMemoryMetrics.PNCP.totalIngested = entities.length;
       inMemoryMetrics.PNCP.newCount = newCount;
       inMemoryMetrics.PNCP.updatedCount = updatedCount;
       inMemoryMetrics.PNCP.relevantCount = relevantCount;
@@ -194,7 +200,7 @@ export class MultiSourceSyncManager {
       inMemoryMetrics.COMPRAS_GOV.status = 'SYNCING';
 
       const startDate = new Date(Date.now() - periodDays * 86400000).toISOString();
-      const rawResponse = await ComprasGovConnector.fetchOpportunities({ startDate, uf });
+      const rawResponse = await ComprasGovConnector.fetchOpportunities({ startDate, uf, page: 1, pageSize: 100 });
 
       const dtos = (rawResponse.data || []).map(r => ComprasGovAdapter.toDTO(r)).filter(Boolean);
       const entities = dtos.map(dto => ComprasGovAdapter.toEntity(dto)).filter(Boolean);
@@ -206,6 +212,8 @@ export class MultiSourceSyncManager {
 
       for (const candidate of entities) {
         const match = currentList.find(e => {
+          if (candidate.idPncp && e.idPncp && candidate.idPncp === e.idPncp) return true;
+          if (candidate.id && e.id && candidate.id === e.id) return true;
           const res = CrossSourceDeduplicationService.matchOpportunities(candidate, e);
           return res.isMatch;
         });
@@ -216,9 +224,12 @@ export class MultiSourceSyncManager {
           updatedCount++;
         } else {
           const enriched = OpportunityService.enrichOpportunity(candidate, 'Compras.gov.br (Dados Abertos)');
-          opportunityRepository.add(enriched);
-          newCount++;
-          if (enriched.adherenceScore >= 70) relevantCount++;
+          const added = opportunityRepository.add(enriched);
+          if (added) {
+            currentList.unshift(added);
+            newCount++;
+            if ((enriched.score || 0) >= 70) relevantCount++;
+          }
         }
       }
 
@@ -226,6 +237,7 @@ export class MultiSourceSyncManager {
       inMemoryMetrics.COMPRAS_GOV.status = 'ONLINE';
       inMemoryMetrics.COMPRAS_GOV.lastSync = new Date().toISOString();
       inMemoryMetrics.COMPRAS_GOV.executionTimeMs = duration;
+      inMemoryMetrics.COMPRAS_GOV.totalIngested = entities.length;
       inMemoryMetrics.COMPRAS_GOV.newCount = newCount;
       inMemoryMetrics.COMPRAS_GOV.updatedCount = updatedCount;
       inMemoryMetrics.COMPRAS_GOV.relevantCount = relevantCount;
@@ -333,6 +345,7 @@ export class MultiSourceSyncManager {
       summary.hasPartialData = true;
     }
 
+    summary.totalOpportunities = opportunityRepository.getAll().length;
     summary.completedAt = new Date().toISOString();
     inMemoryHistory.unshift(summary);
 

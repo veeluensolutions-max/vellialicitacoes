@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import OpportunitiesView from './components/OpportunitiesView';
+import ExpiredOpportunitiesView from './components/ExpiredOpportunitiesView';
 import RadarConsolidatedView from './components/RadarConsolidatedView';
 import ConnectedPortalsView from './components/ConnectedPortalsView';
 import AccessManagementView from './components/AccessManagementView';
@@ -79,6 +80,8 @@ export default function App() {
         setActiveTab(
           tab === 'oportunidades'
             ? 'oportunidades'
+            : tab === 'vencidas'
+            ? 'vencidas'
             : tab === 'portais'
             ? 'portais'
             : tab === 'acessos'
@@ -198,6 +201,11 @@ export default function App() {
             <OpportunitiesView
               selectedCompanyScope={selectedCompanyScope}
               externalSearchQuery={searchQuery}
+              onSelectCompanyScope={handleSelectCompanyScope}
+            />
+          ) : activeTab === 'vencidas' ? (
+            <ExpiredOpportunitiesView
+              selectedCompanyScope={selectedCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
             />
           ) : activeTab === 'portais' ? (

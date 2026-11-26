@@ -4,6 +4,7 @@ import {
   FileText,
   Globe,
   KeyRound,
+  Archive,
   LogOut,
   X,
   PanelLeftClose,
@@ -12,6 +13,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
 import { sourceRepository } from '../services/sourceRepository';
 import { authAccessService } from '../services/authAccessService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
@@ -31,12 +33,16 @@ export default function Sidebar({
 }) {
   const [localCollapsed, setLocalCollapsed] = useState(false);
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
+  const [expiredCount, setExpiredCount] = useState(() => ExpiredOpportunitiesService.listAll().length);
   const [activePortalsCount, setActivePortalsCount] = useState(() => sourceRepository.getActive().length);
   const [loginsCount, setLoginsCount] = useState(() => authAccessService.getUsers().length);
 
   useEffect(() => {
     const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, () => {
       setOpportunities(OpportunityService.listAll());
+    });
+    const unsubExpired = EventBus.subscribe('vellia-expired-updated', () => {
+      setExpiredCount(ExpiredOpportunitiesService.listAll().length);
     });
     const unsubSources = EventBus.subscribe('vellia-sources-updated', () => {
       setActivePortalsCount(sourceRepository.getActive().length);
@@ -46,6 +52,7 @@ export default function Sidebar({
     });
     return () => {
       if (typeof unsubOpps === 'function') unsubOpps();
+      if (typeof unsubExpired === 'function') unsubExpired();
       if (typeof unsubSources === 'function') unsubSources();
       if (typeof unsubUsers === 'function') unsubUsers();
     };
@@ -79,6 +86,12 @@ export default function Sidebar({
       badge: String(totalEditais)
     },
     {
+      id: 'vencidas',
+      label: 'Licitações Vencidas',
+      icon: Archive,
+      badge: String(expiredCount)
+    },
+    {
       id: 'portais',
       label: 'Portais Conectados',
       icon: Globe,
@@ -95,6 +108,8 @@ export default function Sidebar({
   const currentTab =
     activeTab === 'oportunidades'
       ? 'oportunidades'
+      : activeTab === 'vencidas'
+      ? 'vencidas'
       : activeTab === 'portais'
       ? 'portais'
       : activeTab === 'acessos'

@@ -5,7 +5,7 @@
  */
 
 import { supabaseClient } from './supabaseClient.js';
-import { opportunityRepository } from '../opportunityRepository.js';
+import { opportunityRepository, OpportunityRepository } from '../opportunityRepository.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { logService, LogType } from '../logService.js';
 
@@ -212,22 +212,35 @@ class SupabaseRealtimeService {
 
     if (eventType === 'INSERT' && record) {
       const mapped = supabaseClient.mapFromDb(record);
+      if (OpportunityRepository.isDemoItem(mapped, { includeExpired: false })) return;
+      if (OpportunityRepository.isExpiredItem(mapped)) {
+        OpportunityRepository.archiveExpiredItems([mapped]);
+        return;
+      }
       const exists = opportunityRepository.getById(mapped.id) || opportunityRepository.getById(mapped.number);
       if (!exists) {
-        opportunityRepository.add(mapped);
+        opportunityRepository.add(mapped, true);
         logService.addLog(LogType.SYNC, `Realtime: Novo certame sincronizado na nuvem (${mapped.number}).`);
         EventBus.emit('vellia-realtime-opportunity-inserted', mapped);
       }
     } else if (eventType === 'UPDATE' && record) {
       const mapped = supabaseClient.mapFromDb(record);
+      if (OpportunityRepository.isDemoItem(mapped, { includeExpired: false })) return;
+      if (OpportunityRepository.isExpiredItem(mapped)) {
+        OpportunityRepository.archiveExpiredItems([mapped]);
+        opportunityRepository.remove(mapped.id, true);
+        return;
+      }
       const existing = opportunityRepository.getById(mapped.id);
       if (existing) {
-        opportunityRepository.update(existing.id, mapped);
+        opportunityRepository.update(existing.id, mapped, true);
         logService.addLog(LogType.SYNC, `Realtime: Atualização recebida para o certame (${mapped.number}).`);
         EventBus.emit('vellia-realtime-opportunity-updated', mapped);
+      } else {
+        opportunityRepository.add(mapped, true);
       }
     } else if (eventType === 'DELETE' && old_record) {
-      opportunityRepository.delete(old_record.id);
+      opportunityRepository.remove(old_record.id, true);
       EventBus.emit('vellia-realtime-opportunity-deleted', old_record.id);
     }
 

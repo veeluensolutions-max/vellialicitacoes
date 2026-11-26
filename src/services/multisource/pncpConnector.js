@@ -50,24 +50,28 @@ export class PNCPConnector {
   static async fetchOpportunities({
     uf = null,
     page = 1,
-    pageSize = 20
+    pageSize = 100
   } = {}) {
     if (!PNCP_BREAKER.canRequest()) {
       throw new Error('PNCPConnector: Requisição em pausa temporária.');
     }
 
     try {
-      const realItems = await PncpService.sweepCompanyServicesRealTime({ maxPerQuery: 5 });
+      const realItems = await PncpService.sweepCompanyServicesRealTime({ maxPerQuery: 6 });
 
       let records = realItems.map(item => ({
         idPncp: item.idPncp || item.id,
         numeroContratacao: item.number,
         anoContratacao: new Date().getFullYear(),
         numeroProcesso: item.number,
+        portal: item.portal || 'PNCP',
+        isMunicipal: Boolean(item.isMunicipal),
+        isSaneamento: Boolean(item.isSaneamento),
+        pncpUrl: item.pncpUrl || item.url,
         orgaoEntidade: {
           razaoSocial: item.client,
-          cnpj: '',
-          esferaId: 'E',
+          cnpj: item.clientCnpj || '',
+          esferaId: item.esfera || (item.isMunicipal ? 'M' : 'E'),
           poderId: 'E'
         },
         unidadeOrgao: {
@@ -77,12 +81,13 @@ export class PNCPConnector {
         objetoContratacao: item.object,
         informacaoComplementar: item.description,
         modalidadeNome: item.modality,
-        modoDisputaNome: 'Aberto',
-        criterioJulgamentoNome: 'Menor Preço',
+        modoDisputaNome: item.disputeMode || 'Aberto',
+        criterioJulgamentoNome: item.judgmentCriteria || 'Menor Preço',
+        amparoLegal: { nome: item.legalFramework || 'Lei 14.133/2021' },
         situacaoCompraNome: item.situation,
-        dataPublicacaoPncp: new Date().toISOString(),
+        dataPublicacaoPncp: item.publishDate || new Date().toLocaleDateString('pt-BR'),
         dataFimRecebimentoPropostas: item.endDate,
-        valorTotalEstimado: null,
+        valorTotalEstimado: item.estimatedValueNumber ?? item.estimatedValue ?? null,
         unidadeFederativa: {
           sigla: item.state || 'BR',
           nome: item.state || 'Brasil'
@@ -90,7 +95,7 @@ export class PNCPConnector {
         municipio: {
           nome: item.city || 'Nacional'
         },
-        srp: false,
+        srp: Boolean(item.srp),
         linkSistemaOrigem: item.url,
         itens: []
       }));

@@ -73,28 +73,29 @@ export class CrossSourceDeduplicationService {
     // 20. Detecção de Divergências (Ex: Prazos ou valores diferentes entre portais)
     const discrepancies = [];
 
-    // Checagem de prazo divergente
-    if (existing.endDate && incoming.endDate) {
-      const d1 = new Date(existing.endDate).toISOString().slice(0, 10);
-      const d2 = new Date(incoming.endDate).toISOString().slice(0, 10);
-      if (d1 !== d2) {
-        discrepancies.push({
-          field: 'Data de Encerramento',
-          sourceA: `${existing.primarySource || existing.portal}: ${new Date(existing.endDate).toLocaleDateString('pt-BR')}`,
-          sourceB: `${incomingSource}: ${new Date(incoming.endDate).toLocaleDateString('pt-BR')}`,
-          note: 'Divergência detectada: portais oficiais informam datas distintas para encerramento.'
-        });
-      }
+    // Checagem de prazo divergente (com parsing seguro de datas BR DD/MM/YYYY e ISO)
+    const d1Iso = this._toIsoDate(existing.endDate);
+    const d2Iso = this._toIsoDate(incoming.endDate);
+    if (d1Iso && d2Iso && d1Iso !== d2Iso) {
+      discrepancies.push({
+        field: 'Data de Encerramento',
+        sourceA: `${existing.primarySource || existing.portal}: ${this._toBrDate(d1Iso)}`,
+        sourceB: `${incomingSource}: ${this._toBrDate(d2Iso)}`,
+        note: 'Divergência detectada: portais oficiais informam datas distintas para encerramento.'
+      });
     }
 
-    // Checagem de valor divergente
-    if (existing.estimatedValue && incoming.estimatedValue && existing.estimatedValue !== incoming.estimatedValue) {
+    // Checagem de valor divergente (ignora placeholders genéricos como "Ver no Edital Oficial" / "Sob consulta")
+    const isConcreteValue = (v) => v && /^R\$\s*\d/.test(String(v).trim());
+    if (isConcreteValue(existing.estimatedValue) && isConcreteValue(incoming.estimatedValue) && existing.estimatedValue !== incoming.estimatedValue) {
       discrepancies.push({
         field: 'Valor Estimado',
         sourceA: `${existing.primarySource || existing.portal}: ${existing.estimatedValue}`,
         sourceB: `${incomingSource}: ${incoming.estimatedValue}`,
         note: 'Divergência de valores estimados entre portais oficiais.'
       });
+    } else if (!isConcreteValue(existing.estimatedValue) && isConcreteValue(incoming.estimatedValue)) {
+      merged.estimatedValue = incoming.estimatedValue;
     }
 
     if (discrepancies.length > 0) {
@@ -108,7 +109,12 @@ export class CrossSourceDeduplicationService {
     // 18. Preservação de dados complementares (se a nova fonte tiver campos que a existente não tem)
     if (!merged.contractorUnit && incoming.contractorUnit) merged.contractorUnit = incoming.contractorUnit;
     if (!merged.clientCnpj && incoming.clientCnpj) merged.clientCnpj = incoming.clientCnpj;
+    if (!merged.idPncp && incoming.idPncp) merged.idPncp = incoming.idPncp;
+    if (!merged.pncpUrl && incoming.pncpUrl) merged.pncpUrl = incoming.pncpUrl;
     if (!merged.legalFramework && incoming.legalFramework) merged.legalFramework = incoming.legalFramework;
+    if (incoming.isMunicipal) merged.isMunicipal = true;
+    if (incoming.isSaneamento) merged.isSaneamento = true;
+    if (incoming.portal && incoming.portal !== 'PNCP' && merged.portal === 'PNCP') merged.portal = incoming.portal;
     if ((!merged.items || merged.items.length === 0) && incoming.items?.length > 0) merged.items = incoming.items;
 
     // Armazena links oficiais de ambos os portais
@@ -119,27 +125,43 @@ export class CrossSourceDeduplicationService {
     };
 
     // 10, 11. Detecção de Prazo Alterado pelo órgão na mesma fonte ou atualização
-    if (incoming.portal === existing.portal && existing.endDate && incoming.endDate) {
-      const dOld = new Date(existing.endDate).toISOString().slice(0, 10);
-      const dNew = new Date(incoming.endDate).toISOString().slice(0, 10);
-      if (dOld !== dNew) {
-        merged.deadlineChanged = true;
-        merged.previousEndDate = existing.endDate;
-        merged.endDate = incoming.endDate;
-        merged.deadlineChangeNotice = `Prazo alterado pelo órgão de ${new Date(existing.endDate).toLocaleDateString('pt-BR')} para ${new Date(incoming.endDate).toLocaleDateString('pt-BR')}.`;
-        
-        merged.history = [
-          ...(existing.history || []),
-          {
-            timestamp: new Date().toISOString(),
-            event: 'PRAZO_ALTERADO',
-            description: merged.deadlineChangeNotice
-          }
-        ];
-      }
+    if (incoming.portal === existing.portal && d1Iso && d2Iso && d1Iso !== d2Iso) {
+      merged.deadlineChanged = true;
+      merged.previousEndDate = existing.endDate;
+      merged.endDate = incoming.endDate;
+      merged.deadlineChangeNotice = `Prazo alterado pelo órgão de ${this._toBrDate(d1Iso)} para ${this._toBrDate(d2Iso)}.`;
+
+      merged.history = [
+        ...(existing.history || []),
+        {
+          timestamp: new Date().toISOString(),
+          event: 'PRAZO_ALTERADO',
+          description: merged.deadlineChangeNotice
+        }
+      ];
     }
 
     return merged;
+  }
+
+  static _toIsoDate(dateStr) {
+    if (!dateStr) return null;
+    const s = String(dateStr).trim();
+    const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    try {
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    } catch {}
+    return null;
+  }
+
+  static _toBrDate(isoDate) {
+    if (!isoDate) return '';
+    const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(isoDate);
   }
 
   static _normalizeProcess(num) {

@@ -135,7 +135,25 @@ export default function OpportunitiesView({
       if (!match) return false;
     }
 
-    if (filterPortal !== 'ALL' && item.portal !== filterPortal) return false;
+    if (filterPortal !== 'ALL') {
+      const p = (item.portal || '').toUpperCase();
+      const c = (item.client || '').toUpperCase();
+      if (filterPortal === 'SANEAMENTO') {
+        if (!item.isSaneamento && !p.includes('SANEAMENTO') && !c.includes('SANEAMENTO') && !c.includes('SAAE')) return false;
+      } else if (filterPortal === 'PREFEITURA') {
+        if (!item.isMunicipal && !p.includes('PREFEITURA') && !c.includes('MUNICIPIO') && !c.includes('PREFEITURA')) return false;
+      } else if (filterPortal === 'PLATAFORMAS_MUNICIPAIS') {
+        if (!p.includes('COMPRAS PÚBLICAS') && !p.includes('BLL') && !p.includes('LICITANET') && !p.includes('LICITAÇÕES-E')) return false;
+      } else if (filterPortal === 'Petronect') {
+        if (!p.includes('PETRONECT') && !c.includes('PETROBRAS') && !c.includes('TRANSPETRO')) return false;
+      } else if (filterPortal === 'Compras.gov.br') {
+        if (!p.includes('COMPRAS.GOV')) return false;
+      } else if (filterPortal === 'PNCP') {
+        if (p !== 'PNCP') return false;
+      } else if (item.portal !== filterPortal) {
+        return false;
+      }
+    }
 
     if (filterCompany !== 'ALL') {
       const comp = (item.recommendedCompany || '').toLowerCase();
@@ -350,9 +368,12 @@ export default function OpportunitiesView({
           }}
         >
           <option value="ALL">Todos os Portais</option>
-          <option value="Petronect">Petronect</option>
-          <option value="PNCP">PNCP</option>
+          <option value="SANEAMENTO">Companhias de Saneamento</option>
+          <option value="PREFEITURA">Prefeituras & SAAEs</option>
+          <option value="PLATAFORMAS_MUNICIPAIS">Portal Compras Públicas / BLL / BB</option>
           <option value="Compras.gov.br">Compras.gov.br</option>
+          <option value="Petronect">Petronect (Petrobras)</option>
+          <option value="PNCP">PNCP Direto</option>
         </select>
 
         {/* Filtro de Situação */}

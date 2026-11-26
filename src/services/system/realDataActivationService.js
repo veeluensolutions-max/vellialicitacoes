@@ -49,6 +49,7 @@ export class RealDataActivationService {
     try {
       opportunityRepository.clear();
       if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('vellia_opportunities_db_v1');
         localStorage.removeItem('vellia_opportunities_db_v2');
         localStorage.removeItem('vellia_source_metrics_v15');
         localStorage.removeItem('vellia_source_sync_history_v15');
@@ -154,8 +155,8 @@ export class RealDataActivationService {
 
     // 5. SINCRONIZAÇÃO EM NUVEM SUPABASE
     try {
-      if (typeof cloudSyncService.syncToCloud === 'function') {
-        await cloudSyncService.syncToCloud();
+      if (typeof cloudSyncService.fullSyncUpload === 'function') {
+        await cloudSyncService.fullSyncUpload();
       }
       resultSummary.cloudSynced = true;
     } catch (err) {

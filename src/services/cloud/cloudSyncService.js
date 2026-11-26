@@ -198,7 +198,11 @@ class CloudSyncService {
         const currentLocals = opportunityRepository.getAll();
 
         for (const remote of remoteOpps) {
-          if (OpportunityRepository.isDemoItem(remote)) continue;
+          if (OpportunityRepository.isDemoItem(remote, { includeExpired: false })) continue;
+          if (OpportunityRepository.isExpiredItem(remote)) {
+            OpportunityRepository.archiveExpiredItems([remote]);
+            continue;
+          }
           const matchIndex = currentLocals.findIndex(l => l.id === remote.id || l.number === remote.number);
 
           if (matchIndex === -1) {
