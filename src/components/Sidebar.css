@@ -8,7 +8,10 @@
   flex-direction: column;
   position: sticky;
   top: 0;
+  align-self: flex-start;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   z-index: 50;
   flex-shrink: 0;
   transition: width var(--transition-normal), transform var(--transition-normal);
@@ -252,20 +255,20 @@
 .sidebar-user-card {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 4px 2px 0;
+  gap: 8px;
+  padding: 4px 0 0;
 }
 
 .user-avatar-circle {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 7px;
   background: #1B3558;
   border: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: #FFFFFF;
   flex-shrink: 0;
@@ -279,7 +282,7 @@
 }
 
 .user-name {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   color: #F1F5F9;
   white-space: nowrap;
@@ -288,7 +291,7 @@
 }
 
 .user-role {
-  font-size: 0.67rem;
+  font-size: 0.66rem;
   color: var(--text-sidebar-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -297,11 +300,12 @@
 
 .sidebar-icon-btn {
   color: var(--text-sidebar-muted);
-  padding: 6px;
+  padding: 5px;
   border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
