@@ -70,6 +70,19 @@ export const NoGoReasons = [
   'Outro motivo estratégico'
 ];
 
+export const DEFAULT_BID_CHECKLIST = [
+  { id: 'edital-lido', label: 'Edital e Termo de Referência analisados', done: false },
+  { id: 'certidoes', label: 'Certidões negativas e habilitação jurídica válidas', done: false },
+  { id: 'atestado', label: 'Atestado de capacidade técnica compatível', done: false },
+  { id: 'visita', label: 'Visita técnica / pedido de esclarecimento verificado', done: false },
+  { id: 'planilha', label: 'Planilha de custos e precificação aprovada', done: false },
+  { id: 'proposta', label: 'Proposta cadastrada e anexada no portal oficial', done: false }
+];
+
+export function cloneDefaultChecklist() {
+  return DEFAULT_BID_CHECKLIST.map((item) => ({ ...item }));
+}
+
 export class OpportunityService {
   /**
    * Converte qualquer status em string legada para o CanonicalStatus correspondente
@@ -496,10 +509,16 @@ export class OpportunityService {
       newStatus = OpportunityStatus.EM_ANALISE;
     }
 
+    const nextChecklist =
+      decision === 'GO' && (!Array.isArray(opp.checklist) || opp.checklist.length === 0)
+        ? cloneDefaultChecklist()
+        : opp.checklist;
+
     const updated = opportunityRepository.update(opp.id, {
       decision,
       decisionReason: decision === 'NO-GO' ? reason : null,
       status: newStatus,
+      ...(nextChecklist ? { checklist: nextChecklist } : {}),
       historyEntry: {
         id: `hist-dec-${Date.now()}`,
         date: new Date().toISOString(),
@@ -520,27 +539,45 @@ export class OpportunityService {
   }
 
   /**
-   * Atribui ou altera o responsável interno
+   * Atribui ou altera o responsável interno, prazo interno, checklist e observações
    */
-  static assignResponsible(id, { responsiblePerson, internalNotes, internalDeadline }) {
+  static assignResponsible(id, { responsiblePerson, internalNotes, internalDeadline, checklist }) {
     const opp = opportunityRepository.getById(id);
     if (!opp) return null;
 
-    const updated = opportunityRepository.update(opp.id, {
-      responsiblePerson,
+    const updates = {
+      responsiblePerson: responsiblePerson !== undefined ? responsiblePerson : opp.responsiblePerson,
       assignedDate: new Date().toISOString(),
-      internalNotes: internalNotes || opp.internalNotes,
-      internalDeadline: internalDeadline || opp.internalDeadline,
+      internalNotes: internalNotes !== undefined ? internalNotes : opp.internalNotes,
+      internalDeadline: internalDeadline !== undefined ? internalDeadline : opp.internalDeadline,
       historyEntry: {
         id: `hist-resp-${Date.now()}`,
         date: new Date().toISOString(),
-        action: 'Atribuição de Responsável',
-        details: `Responsável atribuído: ${responsiblePerson}. Prazo interno: ${internalDeadline || 'Não definido'}.`
+        action: 'Atualização de Acompanhamento',
+        details: `Responsável: ${responsiblePerson || opp.responsiblePerson || 'Não definido'}. Prazo interno: ${internalDeadline || opp.internalDeadline || 'Não definido'}.`
       }
-    });
+    };
 
-    logService.addLog(LogType.UPDATE, `Responsável ${responsiblePerson} atribuído à oportunidade ${opp.number}.`);
+    if (Array.isArray(checklist)) {
+      updates.checklist = checklist;
+    }
+
+    const updated = opportunityRepository.update(opp.id, updates);
+
+    logService.addLog(LogType.UPDATE, `Acompanhamento atualizado para oportunidade ${opp.number}.`);
     return updated;
+  }
+
+  /**
+   * Atualiza diretamente o checklist de habilitação de um edital
+   */
+  static updateChecklist(id, checklist) {
+    const opp = opportunityRepository.getById(id);
+    if (!opp) return null;
+    const normalized = Array.isArray(checklist) ? checklist : cloneDefaultChecklist();
+    return opportunityRepository.update(opp.id, {
+      checklist: normalized
+    });
   }
 
   /**

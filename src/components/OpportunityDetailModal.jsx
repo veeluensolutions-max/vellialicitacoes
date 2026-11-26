@@ -19,12 +19,31 @@ import {
   ChevronUp,
   Scale,
   AlertCircle,
-  Printer
+  Printer,
+  ListChecks,
+  AlertTriangle
 } from 'lucide-react';
-import { OpportunityService } from '../services/opportunityService';
+import { OpportunityService, cloneDefaultChecklist } from '../services/opportunityService';
 import { PncpService } from '../services/pncp/pncpService';
 import { ExportReportService } from '../services/exportReportService';
 import './OpportunityDetailModal.css';
+
+function toInputDate(str) {
+  if (!str) return '';
+  const s = String(str).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  return '';
+}
+
+function formatBrDate(isoOrBr) {
+  if (!isoOrBr) return '';
+  const s = String(isoOrBr).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  return s;
+}
 
 export default function OpportunityDetailModal({
   opportunityId,
@@ -38,6 +57,8 @@ export default function OpportunityDetailModal({
   const [opp, setOpp] = useState(null);
   const [notes, setNotes] = useState('');
   const [responsible, setResponsible] = useState('');
+  const [internalDeadline, setInternalDeadline] = useState('');
+  const [checklist, setChecklist] = useState([]);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   // Estado dos anexos oficiais (PDF/TR) e itens do PNCP
@@ -52,6 +73,12 @@ export default function OpportunityDetailModal({
       setOpp(found || null);
       setNotes(found?.internalNotes || '');
       setResponsible(found?.responsiblePerson || '');
+      setInternalDeadline(toInputDate(found?.internalDeadline || ''));
+      setChecklist(
+        Array.isArray(found?.checklist) && found.checklist.length > 0
+          ? found.checklist
+          : cloneDefaultChecklist()
+      );
       setShowAllItems(false);
     }
   }, [isOpen, opportunityId, opportunity]);
@@ -155,7 +182,23 @@ export default function OpportunityDetailModal({
   const handleDecision = (decisionType) => {
     const updated = OpportunityService.recordDecision(opp.id, decisionType);
     setOpp(updated);
+    if (Array.isArray(updated?.checklist) && updated.checklist.length > 0) {
+      setChecklist(updated.checklist);
+    }
     if (onUpdated) onUpdated(updated);
+  };
+
+  const handleToggleChecklistItem = (itemId) => {
+    if (!canEditNotes) return;
+    const nextList = checklist.map((item) =>
+      item.id === itemId ? { ...item, done: !item.done } : item
+    );
+    setChecklist(nextList);
+    const updated = OpportunityService.updateChecklist(opp.id, nextList);
+    if (updated) {
+      setOpp(updated);
+      if (onUpdated) onUpdated(updated);
+    }
   };
 
   const handleSaveNotes = (e) => {
@@ -163,13 +206,18 @@ export default function OpportunityDetailModal({
     const updated = OpportunityService.assignResponsible(opp.id, {
       responsiblePerson: responsible,
       internalNotes: notes,
-      internalDeadline: opp.internalDeadline || opp.endDate
+      internalDeadline: internalDeadline ? formatBrDate(internalDeadline) : '',
+      checklist
     });
     setOpp(updated);
     setSavedFeedback(true);
     setTimeout(() => setSavedFeedback(false), 2000);
     if (onUpdated) onUpdated(updated);
   };
+
+  const checklistDoneCount = checklist.filter((c) => c.done).length;
+  const checklistPct = checklist.length > 0 ? Math.round((checklistDoneCount / checklist.length) * 100) : 0;
+  const isUrgent72h = !isExpired && typeof opp.daysLeft === 'number' && opp.daysLeft <= 3;
 
   return (
     <div className="v-drawer-backdrop" onClick={onClose}>
@@ -286,6 +334,23 @@ export default function OpportunityDetailModal({
         </div>
 
         <div className="v-drawer-body">
+          {isUrgent72h && (
+            <div className="drawer-urgency-alert" role="alert">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={15} strokeWidth={2} />
+                <span>
+                  Atenção de prazo: encerramento em{' '}
+                  {opp.daysLeft === 0 ? 'HOJE' : `${opp.daysLeft} ${opp.daysLeft === 1 ? 'dia' : 'dias'}`} ({opp.endDate}).
+                </span>
+              </span>
+              {isParticipating && (
+                <span className="v-tag v-tag-success tabular">
+                  Checklist {checklistDoneCount}/{checklist.length}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="drawer-info-grid">
             <div className="drawer-info-item">
               <span className="drawer-info-label">
@@ -528,52 +593,104 @@ export default function OpportunityDetailModal({
           )}
 
           {!isExpired && (
-            <div className="drawer-section-card">
-              <h3 className="drawer-section-title">Acompanhamento interno</h3>
-              {canEditNotes ? (
-                <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div>
-                    <label className="v-label">Responsável pelo edital</label>
-                    <input
-                      type="text"
-                      value={responsible}
-                      onChange={(e) => setResponsible(e.target.value)}
-                      placeholder="Nome do responsável técnico ou comercial"
-                      className="v-input"
-                    />
+            <>
+              <div className="drawer-section-card">
+                <div className="drawer-section-header">
+                  <div className="drawer-section-title-group">
+                    <ListChecks size={15} strokeWidth={1.85} color="var(--status-success)" />
+                    <h3 className="drawer-section-title">Checklist de habilitação e proposta</h3>
                   </div>
-                  <div>
-                    <label className="v-label">Observações para proposta / habilitação</label>
-                    <textarea
-                      rows={3}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Documentação, visita técnica, atestados ou precificação..."
-                      className="v-textarea"
-                    />
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
-                    {savedFeedback && (
-                      <span style={{ fontSize: '0.78rem', color: 'var(--status-success)', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-                        <Check size={14} /> Anotações salvas
-                      </span>
-                    )}
-                    <button type="submit" className="v-btn v-btn-primary v-btn-sm">
-                      Salvar anotações
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                  <div>
-                    <strong>Responsável:</strong> {responsible || 'Não atribuído'}
-                  </div>
-                  <div>
-                    <strong>Observações:</strong> {notes || 'Nenhuma observação registrada.'}
+                  <span className="drawer-count-pill tabular">
+                    {checklistDoneCount}/{checklist.length} concluídos ({checklistPct}%)
+                  </span>
+                </div>
+
+                <div className="drawer-checklist-progress">
+                  <div className="drawer-progress-track">
+                    <div className="drawer-progress-fill" style={{ width: `${checklistPct}%` }} />
                   </div>
                 </div>
-              )}
-            </div>
+
+                <div className="drawer-checklist-items">
+                  {checklist.map((item) => (
+                    <label
+                      key={item.id}
+                      className={`drawer-checklist-row ${item.done ? 'is-done' : ''}`}
+                      style={!canEditNotes ? { cursor: 'default' } : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.done)}
+                        disabled={!canEditNotes}
+                        onChange={() => handleToggleChecklistItem(item.id)}
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="drawer-section-card">
+                <h3 className="drawer-section-title">Acompanhamento interno & prazos</h3>
+                {canEditNotes ? (
+                  <form onSubmit={handleSaveNotes} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div className="drawer-form-grid">
+                      <div>
+                        <label className="v-label">Responsável pelo edital</label>
+                        <input
+                          type="text"
+                          value={responsible}
+                          onChange={(e) => setResponsible(e.target.value)}
+                          placeholder="Nome do responsável técnico ou comercial"
+                          className="v-input"
+                        />
+                      </div>
+                      <div>
+                        <label className="v-label">Prazo interno da equipe</label>
+                        <input
+                          type="date"
+                          value={internalDeadline}
+                          onChange={(e) => setInternalDeadline(e.target.value)}
+                          className="v-input tabular"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="v-label">Observações para proposta / habilitação</label>
+                      <textarea
+                        rows={3}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Documentação, visita técnica, atestados ou precificação..."
+                        className="v-textarea"
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px' }}>
+                      {savedFeedback && (
+                        <span style={{ fontSize: '0.78rem', color: 'var(--status-success)', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                          <Check size={14} /> Acompanhamento salvo no Supabase
+                        </span>
+                      )}
+                      <button type="submit" className="v-btn v-btn-primary v-btn-sm">
+                        Salvar acompanhamento
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                    <div>
+                      <strong>Responsável:</strong> {responsible || 'Não atribuído'}
+                    </div>
+                    <div>
+                      <strong>Prazo interno:</strong> {internalDeadline ? formatBrDate(internalDeadline) : 'Não definido'}
+                    </div>
+                    <div>
+                      <strong>Observações:</strong> {notes || 'Nenhuma observação registrada.'}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
       </aside>

@@ -124,7 +124,25 @@ export class SupabaseClient {
       tags: opp.tags || [],
       internal_notes: opp.internalNotes || '',
       responsible_person: opp.responsiblePerson || null,
-      history: opp.history || [],
+      history: (() => {
+        const cleanHistory = Array.isArray(opp.history)
+          ? opp.history.filter((h) => h && h.id !== '__workflow_state__')
+          : [];
+        const hasWorkflow =
+          (Array.isArray(opp.checklist) && opp.checklist.length > 0) ||
+          Boolean(opp.internalDeadline);
+        if (!hasWorkflow) return cleanHistory;
+        return [
+          {
+            id: '__workflow_state__',
+            type: 'WORKFLOW_STATE',
+            internalDeadline: opp.internalDeadline || '',
+            checklist: Array.isArray(opp.checklist) ? opp.checklist : [],
+            updatedAt: nowIso
+          },
+          ...cleanHistory
+        ];
+      })(),
       why_matches: opp.whyMatches || [],
       risks: opp.risks || [],
       score_breakdown: Array.isArray(opp.scoreBreakdown) ? opp.scoreBreakdown : [],
@@ -181,7 +199,15 @@ export class SupabaseClient {
       tags: Array.isArray(row.tags) ? row.tags : [],
       internalNotes: row.internal_notes,
       responsiblePerson: row.responsible_person,
-      history: Array.isArray(row.history) ? row.history : [],
+      ...(() => {
+        const rawHist = Array.isArray(row.history) ? row.history : [];
+        const wfEntry = rawHist.find((h) => h && h.id === '__workflow_state__');
+        return {
+          history: rawHist.filter((h) => h && h.id !== '__workflow_state__'),
+          internalDeadline: wfEntry?.internalDeadline || '',
+          checklist: Array.isArray(wfEntry?.checklist) ? wfEntry.checklist : []
+        };
+      })(),
       whyMatches: Array.isArray(row.why_matches) ? row.why_matches : [],
       risks: Array.isArray(row.risks) ? row.risks : [],
       scoreBreakdown: Array.isArray(row.score_breakdown) 

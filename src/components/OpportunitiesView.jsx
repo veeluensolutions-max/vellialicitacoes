@@ -171,6 +171,7 @@ export default function OpportunitiesView({
     if (decisionFilter === 'CONCORRER' && !isParticipating(item)) return false;
     if (decisionFilter === 'DESCARTADOS' && !isDiscarded(item)) return false;
     if (decisionFilter === 'ANALISE' && (isParticipating(item) || isDiscarded(item))) return false;
+    if (decisionFilter === 'URGENTES' && (typeof item.daysLeft !== 'number' || item.daysLeft > 3)) return false;
 
     return true;
   });
@@ -179,6 +180,7 @@ export default function OpportunitiesView({
   const veeluenCount = scopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany).length;
   const excelenciaCount = scopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
   const participatingCount = scopedOpportunities.filter(isParticipating).length;
+  const urgent72hCount = scopedOpportunities.filter(o => typeof o.daysLeft === 'number' && o.daysLeft <= 3).length;
   const hasActiveFilters = filterPortal !== 'ALL' || (!lockedScope && filterCompany !== 'ALL') || decisionFilter !== 'ALL' || Boolean(searchQuery.trim());
 
   const handleExportCsv = () => {
@@ -367,6 +369,7 @@ export default function OpportunitiesView({
         >
           <option value="ALL">Todas as situações</option>
           <option value="CONCORRER">Para concorrer ({participatingCount})</option>
+          <option value="URGENTES">Urgentes ≤ 72h ({urgent72hCount})</option>
           <option value="ANALISE">Em análise</option>
           <option value="DESCARTADOS">Descartados</option>
         </select>
@@ -456,6 +459,20 @@ export default function OpportunitiesView({
                             {opp.endDate} ({opp.daysLeft === 0 ? 'hoje' : `${opp.daysLeft}d`})
                           </span>
                           <span className="opp-value-text tabular">{opp.estimatedValue || 'Ver no edital'}</span>
+                          {(opp.internalDeadline || (Array.isArray(opp.checklist) && opp.checklist.length > 0)) && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', marginTop: '2px' }}>
+                              {Array.isArray(opp.checklist) && opp.checklist.length > 0 && (
+                                <span className="v-tag v-tag-success tabular" style={{ fontSize: '0.67rem' }}>
+                                  Checklist {opp.checklist.filter((c) => c.done).length}/{opp.checklist.length}
+                                </span>
+                              )}
+                              {opp.internalDeadline && (
+                                <span className="v-tag tabular" style={{ fontSize: '0.67rem' }}>
+                                  Interno: {opp.internalDeadline}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </td>
 
