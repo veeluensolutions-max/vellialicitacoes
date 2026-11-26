@@ -10,7 +10,10 @@ import { logService, LogType } from '../logService.js';
 
 const PNCP_PROXY_BASE = '/api-pncp/v1';
 const PNCP_DIRECT_BASE = 'https://pncp.gov.br/api/consulta/v1';
+const PNCP_PUBLIC_API_BASE = 'https://pncp.gov.br/api/pncp/v1';
 const PNCP_SEARCH_API = 'https://pncp.gov.br/api/search/';
+const OFFICIAL_DETAILS_CACHE = new Map();
+const OFFICIAL_DETAILS_TTL_MS = 10 * 60 * 1000;
 
 // Termos reais dos serviços das 2 empresas para varredura em tempo real de editais abertos (Nacionais + Prefeituras/SAAEs + Companhias Estaduais de Saneamento)
 export const REALTIME_SERVICE_SEARCH_QUERIES = [
@@ -723,6 +726,221 @@ export class PncpService {
       status: 'PLANEJADA',
       alertaTipo: 'Oportunidade potencial futura'
     };
+  }
+
+  /**
+   * Extrai (cnpj, ano, sequencial) de um edital para consultar anexos e itens na API oficial do PNCP
+   */
+  static parsePncpCoordinates(opportunity) {
+    if (!opportunity) return null;
+
+    const candidates = [opportunity.pncpUrl, opportunity.url].filter(Boolean);
+    for (const link of candidates) {
+      const urlMatch = String(link).match(/\/app\/editais\/(\d{14})\/(\d{4})\/(\d+)/i);
+      if (urlMatch) {
+        return {
+          cnpj: urlMatch[1],
+          ano: urlMatch[2],
+          sequencial: String(Number(urlMatch[3]))
+        };
+      }
+    }
+
+    if (opportunity.idPncp) {
+      const idMatch = String(opportunity.idPncp).match(/(\d{14})-\d+-0*(\d+)\/(\d{4})/);
+      if (idMatch) {
+        return {
+          cnpj: idMatch[1],
+          ano: idMatch[3],
+          sequencial: String(Number(idMatch[2]))
+        };
+      }
+    }
+
+    if (opportunity.id) {
+      const realMatch = String(opportunity.id).match(/REAL-(\d{14})-\d+-0*(\d+)-(\d{4})/i);
+      if (realMatch) {
+        return {
+          cnpj: realMatch[1],
+          ano: realMatch[3],
+          sequencial: String(Number(realMatch[2]))
+        };
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Busca ao vivo na API pública do PNCP (CORS liberado) os arquivos oficiais (Edital PDF, TR, anexos),
+   * os itens/lotes da licitação e os metadados jurídicos da compra.
+   */
+  static async fetchOpportunityOfficialDetails(opportunity, { forceRefresh = false } = {}) {
+    const coords = this.parsePncpCoordinates(opportunity);
+    if (!coords) {
+      return {
+        available: false,
+        coords: null,
+        attachments: [],
+        items: [],
+        officialMeta: null,
+        fetchedAt: new Date().toISOString()
+      };
+    }
+
+    const cacheKey = `${coords.cnpj}/${coords.ano}/${coords.sequencial}`;
+    const cached = OFFICIAL_DETAILS_CACHE.get(cacheKey);
+    if (!forceRefresh && cached && (Date.now() - cached.ts) < OFFICIAL_DETAILS_TTL_MS) {
+      return cached.data;
+    }
+
+    const fetchJsonWithTimeout = async (url, timeoutMs = 12000) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await fetch(url, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { Accept: 'application/json' }
+        });
+        clearTimeout(timer);
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        return await resp.json();
+      } catch (err) {
+        clearTimeout(timer);
+        throw err;
+      }
+    };
+
+    const basePath = `/orgaos/${coords.cnpj}/compras/${coords.ano}/${coords.sequencial}`;
+    const arquivosUrl = `${PNCP_PUBLIC_API_BASE}${basePath}/arquivos`;
+    const itensUrl = `${PNCP_PUBLIC_API_BASE}${basePath}/itens?pagina=1&tamanhoPagina=50`;
+    const consultaUrl = `${PNCP_DIRECT_BASE}${basePath}`;
+
+    const [arquivosRes, itensRes, consultaRes] = await Promise.allSettled([
+      fetchJsonWithTimeout(arquivosUrl),
+      fetchJsonWithTimeout(itensUrl),
+      fetchJsonWithTimeout(consultaUrl)
+    ]);
+
+    const docPriority = (typeName = '', title = '') => {
+      const t = `${typeName} ${title}`.toLowerCase();
+      if (t.includes('edital')) return 1;
+      if (t.includes('termo de refer') || t.includes('projeto b')) return 2;
+      if (t.includes('estudo t') || t.includes('etp')) return 3;
+      if (t.includes('planilha') || t.includes('orçament') || t.includes('orcament')) return 4;
+      return 5;
+    };
+
+    const formatBrDateTime = (iso) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      return d.toLocaleDateString('pt-BR');
+    };
+
+    const formatCurrency = (val) => {
+      const num = Number(val);
+      if (!Number.isFinite(num) || num <= 0) return null;
+      return `R$ ${num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    };
+
+    const rawAttachments = arquivosRes.status === 'fulfilled' && Array.isArray(arquivosRes.value)
+      ? arquivosRes.value
+      : [];
+
+    const attachments = rawAttachments
+      .filter((doc) => doc && doc.statusAtivo !== false)
+      .map((doc) => {
+        const seqDoc = doc.sequencialDocumento || doc.id || 1;
+        const downloadUrl =
+          doc.url ||
+          doc.uri ||
+          `${PNCP_PUBLIC_API_BASE}${basePath}/arquivos/${seqDoc}`;
+        const typeName = doc.tipoDocumentoNome || doc.tipoDocumentoDescricao || 'Documento Oficial';
+        return {
+          id: `${cacheKey}-doc-${seqDoc}`,
+          sequencialDocumento: seqDoc,
+          title: (doc.titulo || `${typeName} #${seqDoc}`).trim(),
+          typeName,
+          publishedAt: formatBrDateTime(doc.dataPublicacaoPncp),
+          downloadUrl
+        };
+      })
+      .sort((a, b) => docPriority(a.typeName, a.title) - docPriority(b.typeName, b.title));
+
+    const rawItems = itensRes.status === 'fulfilled' && Array.isArray(itensRes.value)
+      ? itensRes.value
+      : [];
+
+    const items = rawItems
+      .filter(Boolean)
+      .map((item) => {
+        const sigiloso = Boolean(item.orcamentoSigiloso);
+        const unitVal = Number(item.valorUnitarioEstimado);
+        const totalVal = Number(item.valorTotal);
+        return {
+          numeroItem: item.numeroItem ?? '-',
+          descricao: (item.descricao || 'Item sem descrição').trim(),
+          materialOuServico: item.materialOuServicoNome || (item.materialOuServico === 'S' ? 'Serviço' : 'Material'),
+          quantidade: Number.isFinite(Number(item.quantidade)) ? Number(item.quantidade) : null,
+          unidadeMedida: item.unidadeMedida || 'UN',
+          valorUnitario: !sigiloso && Number.isFinite(unitVal) && unitVal > 0 ? unitVal : null,
+          valorTotal: !sigiloso && Number.isFinite(totalVal) && totalVal > 0 ? totalVal : null,
+          valorUnitarioFormatted: !sigiloso ? formatCurrency(unitVal) : null,
+          valorTotalFormatted: !sigiloso ? formatCurrency(totalVal) : null,
+          sigiloso
+        };
+      })
+      .sort((a, b) => Number(a.numeroItem) - Number(b.numeroItem));
+
+    const sumItemsValue = items.reduce((acc, it) => acc + (it.valorTotal || 0), 0);
+    const hasSecretBudget = items.some((it) => it.sigiloso);
+
+    const rawMeta = consultaRes.status === 'fulfilled' && consultaRes.value && typeof consultaRes.value === 'object'
+      ? consultaRes.value
+      : null;
+
+    const officialTotalNumber =
+      (rawMeta && Number(rawMeta.valorTotalEstimado) > 0 ? Number(rawMeta.valorTotalEstimado) : null) ||
+      (sumItemsValue > 0 ? sumItemsValue : null);
+
+    const officialMeta = {
+      amparoLegal: rawMeta?.amparoLegal?.nome
+        ? `${rawMeta.amparoLegal.nome}${rawMeta.amparoLegal.descricao ? ` — ${rawMeta.amparoLegal.descricao}` : ''}`
+        : null,
+      informacaoComplementar: (rawMeta?.informacaoComplementar || '').trim() || null,
+      dataAbertura: formatBrDateTime(rawMeta?.dataAberturaProposta),
+      dataEncerramento: formatBrDateTime(rawMeta?.dataEncerramentoProposta),
+      valorTotalEstimado: officialTotalNumber,
+      valorTotalEstimadoFormatted: formatCurrency(officialTotalNumber),
+      hasSecretBudget,
+      pncpPageUrl: `https://pncp.gov.br/app/editais/${coords.cnpj}/${coords.ano}/${coords.sequencial}`,
+      linkSistemaOrigem: rawMeta?.linkSistemaOrigem || rawMeta?.linkProcessoEletronico || null
+    };
+
+    const allFailed =
+      arquivosRes.status === 'rejected' &&
+      itensRes.status === 'rejected' &&
+      consultaRes.status === 'rejected';
+
+    const result = {
+      available: true,
+      allFailed,
+      coords,
+      attachments,
+      items,
+      officialMeta,
+      fetchedAt: new Date().toISOString()
+    };
+
+    if (!allFailed) {
+      OFFICIAL_DETAILS_CACHE.set(cacheKey, { ts: Date.now(), data: result });
+    }
+
+    return result;
   }
 
   static importOpportunityToVellia(oppData) {

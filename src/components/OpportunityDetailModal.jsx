@@ -10,9 +10,18 @@ import {
   Clock,
   ShieldCheck,
   XCircle,
-  Check
+  Check,
+  FileText,
+  Download,
+  Package,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Scale,
+  AlertCircle
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { PncpService } from '../services/pncp/pncpService';
 import './OpportunityDetailModal.css';
 
 export default function OpportunityDetailModal({
@@ -28,14 +37,83 @@ export default function OpportunityDetailModal({
   const [responsible, setResponsible] = useState('');
   const [savedFeedback, setSavedFeedback] = useState(false);
 
+  // Estado dos anexos oficiais (PDF/TR) e itens do PNCP
+  const [officialDetails, setOfficialDetails] = useState(null);
+  const [loadingOfficial, setLoadingOfficial] = useState(false);
+  const [officialError, setOfficialError] = useState('');
+  const [showAllItems, setShowAllItems] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
       const found = opportunity || (opportunityId ? OpportunityService.getById(opportunityId) : null);
       setOpp(found || null);
       setNotes(found?.internalNotes || '');
       setResponsible(found?.responsiblePerson || '');
+      setShowAllItems(false);
     }
   }, [isOpen, opportunityId, opportunity]);
+
+  const loadOfficialData = async (targetOpp, forceRefresh = false) => {
+    if (!targetOpp) return;
+    const hasCoords = Boolean(PncpService.parsePncpCoordinates(targetOpp));
+    if (!hasCoords) {
+      setOfficialDetails({ available: false, attachments: [], items: [], officialMeta: null });
+      setLoadingOfficial(false);
+      setOfficialError('');
+      return;
+    }
+
+    setLoadingOfficial(true);
+    setOfficialError('');
+    try {
+      const data = await PncpService.fetchOpportunityOfficialDetails(targetOpp, { forceRefresh });
+      setOfficialDetails(data);
+      if (data.allFailed) {
+        setOfficialError('O servidor do PNCP demorou para responder. Tente atualizar novamente.');
+      }
+    } catch (err) {
+      setOfficialError(err.message || 'Não foi possível carregar os anexos do PNCP.');
+    } finally {
+      setLoadingOfficial(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOpen || !opp) return;
+
+    const hasCoords = Boolean(PncpService.parsePncpCoordinates(opp));
+    if (!hasCoords) {
+      setOfficialDetails({ available: false, attachments: [], items: [], officialMeta: null });
+      setLoadingOfficial(false);
+      setOfficialError('');
+      return;
+    }
+
+    setOfficialDetails(null);
+    setLoadingOfficial(true);
+    setOfficialError('');
+
+    PncpService.fetchOpportunityOfficialDetails(opp)
+      .then((data) => {
+        if (cancelled) return;
+        setOfficialDetails(data);
+        if (data.allFailed) {
+          setOfficialError('O servidor do PNCP demorou para responder. Tente atualizar novamente.');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setOfficialError(err.message || 'Não foi possível carregar os anexos do PNCP.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOfficial(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, opp?.id]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,6 +130,22 @@ export default function OpportunityDetailModal({
   const isParticipating = opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
   const isDiscarded = opp.decision === 'NO-GO' || opp.status === 'Descartada' || opp.status === 'No-Go';
   const isExcel = (opp.recommendedCompany || '').toLowerCase().includes('excel');
+
+  const needsValueEnrichment =
+    !opp.estimatedValue ||
+    String(opp.estimatedValue).toLowerCase().includes('ver no edital') ||
+    String(opp.estimatedValue).toLowerCase().includes('sigiloso');
+
+  const displayEstimatedValue =
+    (!needsValueEnrichment && opp.estimatedValue) ||
+    officialDetails?.officialMeta?.valorTotalEstimadoFormatted ||
+    (officialDetails?.officialMeta?.hasSecretBudget ? 'Orçamento sigiloso' : opp.estimatedValue || 'Ver no edital');
+
+  const pncpPageUrl = officialDetails?.officialMeta?.pncpPageUrl || opp.pncpUrl || null;
+  const showSeparatePncpLink = Boolean(pncpPageUrl && opp.url && pncpPageUrl !== opp.url);
+  const attachments = officialDetails?.attachments || [];
+  const items = officialDetails?.items || [];
+  const visibleItems = showAllItems ? items : items.slice(0, 6);
 
   const handleDecision = (decisionType) => {
     const updated = OpportunityService.recordDecision(opp.id, decisionType);
@@ -143,17 +237,32 @@ export default function OpportunityDetailModal({
               </div>
             )}
 
-            {opp.url && (
-              <a
-                href={opp.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="v-btn v-btn-primary v-btn-sm"
-              >
-                <span>Abrir portal oficial</span>
-                <ExternalLink size={12} strokeWidth={1.9} />
-              </a>
-            )}
+            <div className="drawer-link-group">
+              {showSeparatePncpLink && (
+                <a
+                  href={pncpPageUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="v-btn v-btn-secondary v-btn-sm"
+                  title="Ver publicação oficial no PNCP"
+                >
+                  <span>Ver no PNCP</span>
+                  <ExternalLink size={12} strokeWidth={1.9} />
+                </a>
+              )}
+
+              {opp.url && (
+                <a
+                  href={opp.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="v-btn v-btn-primary v-btn-sm"
+                >
+                  <span>Abrir portal oficial</span>
+                  <ExternalLink size={12} strokeWidth={1.9} />
+                </a>
+              )}
+            </div>
           </div>
         </div>
 
@@ -184,7 +293,7 @@ export default function OpportunityDetailModal({
               <span className="drawer-info-label">
                 <DollarSign size={12} strokeWidth={1.75} /> Valor estimado
               </span>
-              <span className="drawer-info-val tabular">{opp.estimatedValue || 'Ver no edital'}</span>
+              <span className="drawer-info-val tabular">{displayEstimatedValue}</span>
             </div>
 
             <div className="drawer-info-item">
@@ -217,7 +326,187 @@ export default function OpportunityDetailModal({
                 {opp.description}
               </p>
             )}
+            {officialDetails?.officialMeta?.informacaoComplementar && (
+              <p className="drawer-body-text" style={{ color: 'var(--text-muted)', paddingTop: '8px', borderTop: '1px solid var(--border-default)' }}>
+                <strong>Informações complementares (PNCP):</strong> {officialDetails.officialMeta.informacaoComplementar}
+              </p>
+            )}
+            {officialDetails?.officialMeta?.amparoLegal && (
+              <div className="drawer-legal-note">
+                <Scale size={14} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span><strong>Enquadramento legal:</strong> {officialDetails.officialMeta.amparoLegal}</span>
+              </div>
+            )}
           </div>
+
+          {/* Documentos Oficiais do Edital (PDF / Termo de Referência / Anexos PNCP) */}
+          <div className="drawer-section-card">
+            <div className="drawer-section-header">
+              <div className="drawer-section-title-group">
+                <FileText size={15} strokeWidth={1.85} color="var(--brand-accent)" />
+                <h3 className="drawer-section-title">Documentos oficiais do edital</h3>
+                {!loadingOfficial && officialDetails?.available && (
+                  <span className="drawer-count-pill tabular">
+                    {attachments.length} {attachments.length === 1 ? 'arquivo' : 'arquivos'}
+                  </span>
+                )}
+              </div>
+
+              {officialDetails?.available && (
+                <button
+                  type="button"
+                  className="v-btn v-btn-ghost v-btn-sm"
+                  onClick={() => loadOfficialData(opp, true)}
+                  disabled={loadingOfficial}
+                  title="Recarregar anexos do PNCP"
+                >
+                  <RefreshCw size={12} strokeWidth={1.8} className={loadingOfficial ? 'spinning' : ''} />
+                  <span>Atualizar</span>
+                </button>
+              )}
+            </div>
+
+            {loadingOfficial ? (
+              <div className="drawer-official-loading">
+                <RefreshCw size={14} strokeWidth={1.8} className="spinning" />
+                <span>Consultando anexos oficiais (Edital PDF, Termo de Referência) na API do PNCP...</span>
+              </div>
+            ) : officialError ? (
+              <div className="drawer-official-error">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <AlertCircle size={14} /> {officialError}
+                </span>
+                <button
+                  type="button"
+                  className="v-btn v-btn-secondary v-btn-sm"
+                  onClick={() => loadOfficialData(opp, true)}
+                >
+                  Tentar novamente
+                </button>
+              </div>
+            ) : !officialDetails?.available ? (
+              <p className="drawer-official-empty">
+                Este edital não possui identificador PNCP vinculado para download direto de anexos. Utilize o botão <strong>Abrir portal oficial</strong> acima para baixar o edital na plataforma de origem.
+              </p>
+            ) : attachments.length === 0 ? (
+              <p className="drawer-official-empty">
+                O órgão ainda não publicou anexos PDF neste registro do PNCP. Verifique diretamente pelo botão <strong>Abrir portal oficial</strong>.
+              </p>
+            ) : (
+              <div className="drawer-attachments-list">
+                {attachments.map((doc) => (
+                  <div key={doc.id} className="drawer-attachment-row">
+                    <div className="drawer-attachment-info">
+                      <div className="drawer-attachment-icon">
+                        <FileText size={15} strokeWidth={1.8} />
+                      </div>
+                      <div className="drawer-attachment-text">
+                        <span className="drawer-attachment-title">{doc.title}</span>
+                        <div className="drawer-attachment-meta">
+                          <span className="v-tag">{doc.typeName}</span>
+                          {doc.publishedAt && <span className="tabular">Publicado em {doc.publishedAt}</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <a
+                      href={doc.downloadUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="v-btn v-btn-secondary v-btn-sm"
+                      title={`Baixar ${doc.title}`}
+                    >
+                      <Download size={13} strokeWidth={1.85} />
+                      <span>Baixar</span>
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Itens / Lotes da Licitação */}
+          {officialDetails?.available && (loadingOfficial || items.length > 0) && (
+            <div className="drawer-section-card">
+              <div className="drawer-section-header">
+                <div className="drawer-section-title-group">
+                  <Package size={15} strokeWidth={1.85} color="var(--brand-accent)" />
+                  <h3 className="drawer-section-title">Itens e lotes da licitação</h3>
+                  {!loadingOfficial && (
+                    <span className="drawer-count-pill tabular">
+                      {items.length} {items.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  )}
+                </div>
+                {!loadingOfficial && officialDetails?.officialMeta?.valorTotalEstimadoFormatted && (
+                  <span className="v-tag mono" title="Soma estimada na publicação PNCP">
+                    Total: {officialDetails.officialMeta.valorTotalEstimadoFormatted}
+                  </span>
+                )}
+              </div>
+
+              {loadingOfficial ? (
+                <div className="drawer-official-loading">
+                  <RefreshCw size={14} strokeWidth={1.8} className="spinning" />
+                  <span>Carregando relação de itens e valores estimados...</span>
+                </div>
+              ) : (
+                <>
+                  <div className="drawer-items-list">
+                    {visibleItems.map((it) => (
+                      <div key={`item-${it.numeroItem}`} className="drawer-item-card">
+                        <div className="drawer-item-top">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span className="drawer-item-num mono">Item #{it.numeroItem}</span>
+                            <span className="v-tag">{it.materialOuServico}</span>
+                          </div>
+                          {it.sigiloso ? (
+                            <span className="v-tag v-tag-warning">Orçamento sigiloso</span>
+                          ) : it.valorTotalFormatted ? (
+                            <span className="drawer-item-price tabular">{it.valorTotalFormatted}</span>
+                          ) : (
+                            <span className="v-tag">Valor no edital</span>
+                          )}
+                        </div>
+                        <p className="drawer-item-desc">{it.descricao}</p>
+                        <div className="drawer-item-meta tabular">
+                          {it.quantidade !== null && (
+                            <span>
+                              Qtd: <strong>{it.quantidade.toLocaleString('pt-BR')}</strong> {it.unidadeMedida}
+                            </span>
+                          )}
+                          {!it.sigiloso && it.valorUnitarioFormatted && (
+                            <span>Unitário: <strong>{it.valorUnitarioFormatted}</strong></span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {items.length > 6 && (
+                    <button
+                      type="button"
+                      className="v-btn v-btn-ghost v-btn-sm"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={() => setShowAllItems((prev) => !prev)}
+                    >
+                      {showAllItems ? (
+                        <>
+                          <ChevronUp size={14} />
+                          <span>Recolher itens</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown size={14} />
+                          <span>Ver todos os {items.length} itens</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           {!isExpired && (
             <div className="drawer-section-card">
