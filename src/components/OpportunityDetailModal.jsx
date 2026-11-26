@@ -18,10 +18,12 @@ import {
   ChevronDown,
   ChevronUp,
   Scale,
-  AlertCircle
+  AlertCircle,
+  Printer
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { PncpService } from '../services/pncp/pncpService';
+import { ExportReportService } from '../services/exportReportService';
 import './OpportunityDetailModal.css';
 
 export default function OpportunityDetailModal({
@@ -245,6 +247,16 @@ export default function OpportunityDetailModal({
             )}
 
             <div className="drawer-link-group">
+              <button
+                type="button"
+                className="v-btn v-btn-secondary v-btn-sm"
+                onClick={() => ExportReportService.exportSingleOpportunityToPdf(opp, officialDetails)}
+                title="Gerar ficha técnica deste edital em PDF"
+              >
+                <Printer size={12} strokeWidth={1.9} />
+                <span>Ficha PDF</span>
+              </button>
+
               {showSeparatePncpLink && (
                 <a
                   href={pncpPageUrl}

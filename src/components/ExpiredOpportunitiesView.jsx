@@ -6,10 +6,13 @@ import {
   ExternalLink,
   Clock,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  FileSpreadsheet,
+  Printer
 } from 'lucide-react';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
 import { matchesCompanyScope } from '../services/authAccessService';
+import { ExportReportService } from '../services/exportReportService';
 import { EventBus } from '../services/eventBus';
 import OpportunityDetailModal from './OpportunityDetailModal';
 
@@ -142,8 +145,36 @@ export default function ExpiredOpportunitiesView({
           </p>
         </div>
 
-        {canSync && (
-          <div className="v-actions">
+        <div className="v-actions">
+          <button
+            type="button"
+            className="v-btn v-btn-secondary"
+            onClick={() => ExportReportService.exportOpportunitiesToCsv(filteredList, { filenamePrefix: 'vellia-licitacoes-vencidas' })}
+            disabled={filteredList.length === 0}
+            title="Exportar histórico para Excel (CSV)"
+          >
+            <FileSpreadsheet size={14} strokeWidth={1.8} />
+            <span>Excel</span>
+          </button>
+
+          <button
+            type="button"
+            className="v-btn v-btn-secondary"
+            onClick={() =>
+              ExportReportService.exportOpportunitiesToPdf(filteredList, {
+                title: 'Histórico de Licitações Encerradas',
+                subtitle: lockedScope ? permissions?.allowedCompanyName : 'Veeluen Solutions & Excelência Ambiental',
+                filterSummary: `${filteredList.length} editais encerrados para benchmark`
+              })
+            }
+            disabled={filteredList.length === 0}
+            title="Gerar PDF do histórico"
+          >
+            <Printer size={14} strokeWidth={1.8} />
+            <span>PDF</span>
+          </button>
+
+          {canSync && (
             <button
               type="button"
               className="v-btn v-btn-secondary"
@@ -153,8 +184,8 @@ export default function ExpiredOpportunitiesView({
               <RefreshCw size={14} strokeWidth={1.8} className={isSyncing ? 'spinning' : ''} />
               <span>{isSyncing ? 'Consultando PNCP...' : 'Atualizar histórico'}</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <div className="v-kpi-grid">

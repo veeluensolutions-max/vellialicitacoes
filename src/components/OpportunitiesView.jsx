@@ -7,10 +7,13 @@ import {
   CheckCircle2,
   ExternalLink,
   Globe2,
-  XCircle
+  XCircle,
+  FileSpreadsheet,
+  Printer
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { matchesCompanyScope } from '../services/authAccessService';
+import { ExportReportService } from '../services/exportReportService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import NewOpportunityModal from './NewOpportunityModal';
 import PncpIntegrationModal from './PncpIntegrationModal';
@@ -178,6 +181,28 @@ export default function OpportunitiesView({
   const participatingCount = scopedOpportunities.filter(isParticipating).length;
   const hasActiveFilters = filterPortal !== 'ALL' || (!lockedScope && filterCompany !== 'ALL') || decisionFilter !== 'ALL' || Boolean(searchQuery.trim());
 
+  const handleExportCsv = () => {
+    ExportReportService.exportOpportunitiesToCsv(filteredList, {
+      filenamePrefix: decisionFilter === 'CONCORRER' ? 'vellia-para-concorrer' : 'vellia-editais-abertos'
+    });
+  };
+
+  const handleExportPdf = () => {
+    const filterParts = [];
+    if (filterCompany !== 'ALL') filterParts.push(filterCompany);
+    if (filterPortal !== 'ALL') filterParts.push(`Portal: ${filterPortal}`);
+    if (decisionFilter === 'CONCORRER') filterParts.push('Para Concorrer');
+    else if (decisionFilter === 'ANALISE') filterParts.push('Em Análise');
+    else if (decisionFilter === 'DESCARTADOS') filterParts.push('Descartados');
+    if (searchQuery.trim()) filterParts.push(`Busca: "${searchQuery.trim()}"`);
+
+    ExportReportService.exportOpportunitiesToPdf(filteredList, {
+      title: decisionFilter === 'CONCORRER' ? 'Editais Selecionados para Concorrer' : 'Relatório de Editais Abertos',
+      subtitle: filterCompany !== 'ALL' ? filterCompany : 'Veeluen Solutions & Excelência Ambiental',
+      filterSummary: filterParts.length > 0 ? filterParts.join(' • ') : 'Todos os editais abertos'
+    });
+  };
+
   return (
     <div className="v-page">
       <div className="v-page-header">
@@ -191,6 +216,28 @@ export default function OpportunitiesView({
         </div>
 
         <div className="v-actions">
+          <button
+            type="button"
+            className="v-btn v-btn-secondary"
+            onClick={handleExportCsv}
+            disabled={filteredList.length === 0}
+            title={`Exportar ${filteredList.length} editais filtrados para Excel (CSV)`}
+          >
+            <FileSpreadsheet size={15} strokeWidth={1.75} />
+            <span>Excel</span>
+          </button>
+
+          <button
+            type="button"
+            className="v-btn v-btn-secondary"
+            onClick={handleExportPdf}
+            disabled={filteredList.length === 0}
+            title={`Gerar dossiê executivo em PDF (${filteredList.length} editais)`}
+          >
+            <Printer size={15} strokeWidth={1.75} />
+            <span>PDF</span>
+          </button>
+
           {canCreate && (
             <>
               <button
