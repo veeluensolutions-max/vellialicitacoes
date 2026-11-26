@@ -46,6 +46,17 @@ export default function App() {
   });
   const [currentUser, setCurrentUser] = useState(() => authAccessService.getCurrentSession());
 
+  useEffect(() => {
+    const unsubSession = EventBus.subscribe('vellia-auth-session-changed', (payload) => {
+      if (payload && 'user' in payload) {
+        setCurrentUser(payload.user);
+      }
+    });
+    return () => {
+      if (typeof unsubSession === 'function') unsubSession();
+    };
+  }, []);
+
   const handleSelectCompanyScope = (scope) => {
     setSelectedCompanyScope(scope);
     localStorage.setItem('vellia_selected_company_scope', scope);

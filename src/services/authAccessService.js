@@ -220,22 +220,61 @@ class AuthAccessService {
     if (idx === -1) return null;
 
     const current = this.users[idx];
+    const cleanName = fields.name !== undefined ? String(fields.name).trim() : current.name;
+    const cleanLogin = fields.login !== undefined ? String(fields.login).trim().toLowerCase() : current.login;
+    const cleanPassword = fields.password !== undefined ? String(fields.password).trim() : current.password;
+    const cleanDepartment = fields.department !== undefined ? String(fields.department).trim() : current.department;
+
+    if (!cleanName) throw new Error('Informe o nome completo do usuário.');
+    if (!cleanLogin) throw new Error('Informe o e-mail ou login de acesso.');
+    if (!cleanPassword || cleanPassword.length < 4) {
+      throw new Error('A senha deve ter pelo menos 4 caracteres.');
+    }
+
+    const duplicate = this.users.some(u => u.id !== id && u.login.toLowerCase() === cleanLogin);
+    if (duplicate) {
+      throw new Error(`O login "${cleanLogin}" já está sendo utilizado por outro usuário.`);
+    }
+
     const nextRole = fields.role || current.role;
+    if (current.isMaster && nextRole !== 'ADMIN' && this.users.filter(u => u.role === 'ADMIN' && u.status === 'ATIVO').length <= 1) {
+      throw new Error('É necessário manter pelo menos um Administrador Total ativo.');
+    }
+
     const nextScope = fields.companyScope || current.companyScope;
     const roleMeta = ACCESS_ROLES.find(r => r.id === nextRole) || ACCESS_ROLES[2];
     const scopeMeta = COMPANY_ACCESS_SCOPES.find(s => s.id === nextScope) || COMPANY_ACCESS_SCOPES[0];
 
-    this.users[idx] = {
+    const updatedUser = {
       ...current,
       ...fields,
+      name: cleanName,
+      login: cleanLogin,
+      password: cleanPassword,
+      department: cleanDepartment || 'Licitações & Comercial',
       role: roleMeta.id,
       roleLabel: roleMeta.label,
       companyScope: scopeMeta.id,
       companyScopeLabel: scopeMeta.label
     };
 
+    this.users[idx] = updatedUser;
     this.saveUsers(this.users);
-    return this.users[idx];
+
+    // Se o usuário editado for o da sessão atual, propaga a atualização para Sidebar e Header
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const rawSession = window.localStorage.getItem(SESSION_STORAGE_KEY);
+        if (rawSession) {
+          const parsedSession = JSON.parse(rawSession);
+          if (parsedSession?.userId === updatedUser.id) {
+            EventBus.emit('vellia-auth-session-changed', { user: updatedUser });
+          }
+        }
+      }
+    } catch {}
+
+    return updatedUser;
   }
 
   toggleStatus(id) {

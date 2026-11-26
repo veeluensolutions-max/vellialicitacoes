@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   UserPlus,
+  Pencil,
   Eye,
   EyeOff,
   Copy,
@@ -8,7 +9,6 @@ import {
   Ban,
   Trash2,
   LogOut,
-  Lock,
   X,
   AlertCircle
 } from 'lucide-react';
@@ -19,22 +19,23 @@ import {
 } from '../services/authAccessService';
 import { EventBus } from '../services/eventBus';
 
+const EMPTY_FORM = {
+  name: '',
+  login: '',
+  password: '',
+  role: 'ANALISTA',
+  companyScope: 'ALL',
+  department: ''
+};
+
 export default function AccessManagementView({ currentUser, onLogout }) {
   const [users, setUsers] = useState(() => authAccessService.getUsers());
   const [visiblePasswords, setVisiblePasswords] = useState({});
   const [feedback, setFeedback] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingPasswordUser, setEditingPasswordUser] = useState(null);
-  const [newPassValue, setNewPassValue] = useState('');
-
-  const [form, setForm] = useState({
-    name: '',
-    login: '',
-    password: '',
-    role: 'ANALISTA',
-    companyScope: 'ALL',
-    department: ''
-  });
+  const [editingUserId, setEditingUserId] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState('');
   const [showFormPass, setShowFormPass] = useState(true);
 
   const reloadUsers = () => {
@@ -66,23 +67,53 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     setForm(prev => ({ ...prev, password: pass }));
   };
 
-  const handleCreateLogin = (e) => {
+  const openCreateModal = () => {
+    setEditingUserId(null);
+    setForm(EMPTY_FORM);
+    setFormError('');
+    setShowFormPass(true);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (user) => {
+    setEditingUserId(user.id);
+    setForm({
+      name: user.name || '',
+      login: user.login || '',
+      password: user.password || '',
+      role: user.role || 'ANALISTA',
+      companyScope: user.companyScope || 'ALL',
+      department: user.department || ''
+    });
+    setFormError('');
+    setShowFormPass(false);
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setEditingUserId(null);
+    setFormError('');
+  };
+
+  const handleSubmitForm = (e) => {
     e.preventDefault();
+    setFormError('');
+
     try {
-      const created = authAccessService.createUser(form);
-      reloadUsers();
-      setForm({
-        name: '',
-        login: '',
-        password: '',
-        role: 'ANALISTA',
-        companyScope: 'ALL',
-        department: ''
-      });
-      setIsModalOpen(false);
-      notify('success', `Login criado para "${created.name}" (${created.login}).`);
+      if (editingUserId) {
+        const updated = authAccessService.updateUser(editingUserId, form);
+        reloadUsers();
+        closeModal();
+        notify('success', `Cadastro de "${updated.name}" (${updated.login}) atualizado com sucesso.`);
+      } else {
+        const created = authAccessService.createUser(form);
+        reloadUsers();
+        closeModal();
+        notify('success', `Login criado para "${created.name}" (${created.login}).`);
+      }
     } catch (err) {
-      notify('error', err.message || 'Erro ao criar login.');
+      setFormError(err.message || 'Erro ao salvar cadastro.');
     }
   };
 
@@ -117,19 +148,6 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     }
   };
 
-  const handleSaveNewPassword = (e) => {
-    e.preventDefault();
-    if (!editingPasswordUser || newPassValue.trim().length < 4) {
-      notify('error', 'A nova senha deve ter no mínimo 4 caracteres.');
-      return;
-    }
-    authAccessService.updateUser(editingPasswordUser.id, { password: newPassValue.trim() });
-    reloadUsers();
-    notify('success', `Senha de "${editingPasswordUser.name}" atualizada.`);
-    setEditingPasswordUser(null);
-    setNewPassValue('');
-  };
-
   const activeUsersCount = users.filter(u => u.status === 'ATIVO').length;
 
   return (
@@ -157,7 +175,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
             </button>
           )}
 
-          <button type="button" className="v-btn v-btn-primary" onClick={() => setIsModalOpen(true)}>
+          <button type="button" className="v-btn v-btn-primary" onClick={openCreateModal}>
             <UserPlus size={15} strokeWidth={1.85} />
             <span>Novo login de acesso</span>
           </button>
@@ -195,7 +213,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
         <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border-default)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <h2 style={{ fontSize: '0.94rem', margin: 0 }}>Logins cadastrados ({users.length})</h2>
           <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-            Use "Copiar acesso" para enviar usuário e senha ao colaborador.
+            Clique em "Editar" para atualizar nome, login, senha, setor ou permissões.
           </span>
         </div>
 
@@ -278,22 +296,21 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                         <button
                           type="button"
                           className="v-btn v-btn-secondary v-btn-sm"
-                          onClick={() => handleCopyCredentials(u)}
+                          onClick={() => openEditModal(u)}
+                          title="Editar cadastro completo"
                         >
-                          <Copy size={12} />
-                          <span>Copiar acesso</span>
+                          <Pencil size={12} strokeWidth={1.85} />
+                          <span>Editar</span>
                         </button>
 
                         <button
                           type="button"
                           className="v-btn v-btn-ghost v-btn-sm"
-                          onClick={() => {
-                            setEditingPasswordUser(u);
-                            setNewPassValue(u.password);
-                          }}
+                          onClick={() => handleCopyCredentials(u)}
+                          title="Copiar login e senha"
                         >
-                          <Lock size={12} />
-                          <span>Senha</span>
+                          <Copy size={12} />
+                          <span>Copiar</span>
                         </button>
 
                         <button
@@ -325,18 +342,27 @@ export default function AccessManagementView({ currentUser, onLogout }) {
         </div>
       </div>
 
-      {/* Modal Criar Login */}
+      {/* Modal Criar / Editar Cadastro de Login */}
       {isModalOpen && (
-        <div className="v-modal-backdrop" onClick={() => setIsModalOpen(false)}>
+        <div className="v-modal-backdrop" onClick={closeModal}>
           <div className="v-modal-card" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2 style={{ fontSize: '1.08rem', margin: 0 }}>Criar Novo Login de Acesso</h2>
-              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={() => setIsModalOpen(false)}>
+              <h2 style={{ fontSize: '1.08rem', margin: 0 }}>
+                {editingUserId ? 'Editar Cadastro de Acesso' : 'Criar Novo Login de Acesso'}
+              </h2>
+              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={closeModal}>
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateLogin} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {formError && (
+              <div className="v-banner v-banner-error" style={{ marginBottom: '14px' }}>
+                <AlertCircle size={15} />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitForm} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
                 <label className="v-label">Nome completo *</label>
                 <input
@@ -399,6 +425,7 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                     className="v-btn v-btn-secondary v-btn-icon"
                     style={{ height: '36px', width: '38px' }}
                     onClick={() => setShowFormPass(!showFormPass)}
+                    title={showFormPass ? 'Ocultar senha' : 'Mostrar senha'}
                   >
                     {showFormPass ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
@@ -430,48 +457,11 @@ export default function AccessManagementView({ currentUser, onLogout }) {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
-                <button type="button" className="v-btn v-btn-secondary" onClick={() => setIsModalOpen(false)}>
+                <button type="button" className="v-btn v-btn-secondary" onClick={closeModal}>
                   Cancelar
                 </button>
                 <button type="submit" className="v-btn v-btn-primary">
-                  Salvar login
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Alterar Senha */}
-      {editingPasswordUser && (
-        <div className="v-modal-backdrop" onClick={() => setEditingPasswordUser(null)}>
-          <div className="v-modal-card" style={{ maxWidth: '420px' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h2 style={{ fontSize: '1.02rem', margin: 0 }}>Alterar senha</h2>
-              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={() => setEditingPasswordUser(null)}>
-                <X size={18} />
-              </button>
-            </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
-              Definir nova senha para <strong>{editingPasswordUser.name}</strong> ({editingPasswordUser.login}).
-            </p>
-            <form onSubmit={handleSaveNewPassword} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label className="v-label">Nova senha</label>
-                <input
-                  type="text"
-                  required
-                  className="v-input"
-                  value={newPassValue}
-                  onChange={e => setNewPassValue(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button type="button" className="v-btn v-btn-secondary" onClick={() => setEditingPasswordUser(null)}>
-                  Cancelar
-                </button>
-                <button type="submit" className="v-btn v-btn-primary">
-                  Atualizar senha
+                  {editingUserId ? 'Salvar alterações' : 'Salvar login'}
                 </button>
               </div>
             </form>
