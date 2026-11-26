@@ -4,6 +4,7 @@
  */
 
 import { EventBus } from './eventBus.js';
+import { supabaseClient } from './cloud/supabaseClient.js';
 
 const SOURCES_STORAGE_KEY = 'vellia_sources_db_v4_saneamento';
 const OLD_SOURCES_KEYS = ['vellia_sources_db_v1', 'vellia_sources_db_v2', 'vellia_sources_db_v3_municipal'];
@@ -318,6 +319,33 @@ export class SourceRepository {
     return this.sources.find(s => s.id === id || s.name.toLowerCase() === String(id).toLowerCase()) || null;
   }
 
+  async syncWithCloud() {
+    if (!supabaseClient.isConfigured()) return { synced: false, count: this.sources.length };
+    try {
+      const remotePortals = await supabaseClient.fetchConnectedPortals();
+      if (Array.isArray(remotePortals) && remotePortals.length > 0) {
+        const mergedMap = new Map();
+        // Garante conectores core como base e sobrescreve/mescla com o estado oficial da nuvem
+        for (const core of DEFAULT_CONNECTED_PORTALS) {
+          mergedMap.set(core.id, core);
+        }
+        for (const remote of remotePortals) {
+          mergedMap.set(remote.id, remote);
+        }
+        const mergedList = Array.from(mergedMap.values());
+        this.save(mergedList);
+        return { synced: true, direction: 'pull', count: mergedList.length };
+      }
+
+      // Tabela ainda vazia na nuvem: envia a lista inicial de portais
+      await supabaseClient.bulkUpsertConnectedPortals(this.sources);
+      return { synced: true, direction: 'seed', count: this.sources.length };
+    } catch (err) {
+      console.warn('[SourceRepository] Falha suave ao sincronizar portais com Supabase:', err.message);
+      return { synced: false, error: err.message, count: this.sources.length };
+    }
+  }
+
   addSource(newPortal) {
     const id = newPortal.id || `source-custom-${Date.now()}`;
     const entry = {
@@ -342,6 +370,9 @@ export class SourceRepository {
 
     this.sources.push(entry);
     this.save(this.sources);
+    supabaseClient.upsertConnectedPortal(entry).catch((err) => {
+      console.warn('[SourceRepository] Falha ao gravar portal na nuvem:', err.message);
+    });
     return entry;
   }
 
@@ -350,6 +381,7 @@ export class SourceRepository {
     if (idx === -1) return null;
     this.sources[idx] = { ...this.sources[idx], ...updatedFields };
     this.save(this.sources);
+    supabaseClient.upsertConnectedPortal(this.sources[idx]).catch(() => {});
     return this.sources[idx];
   }
 
@@ -363,6 +395,7 @@ export class SourceRepository {
       status: nextActive ? 'Conectado' : 'Pausado'
     };
     this.save(this.sources);
+    supabaseClient.upsertConnectedPortal(this.sources[idx]).catch(() => {});
     return this.sources[idx];
   }
 
@@ -371,6 +404,7 @@ export class SourceRepository {
     if (!target || target.isCore) return false;
     this.sources = this.sources.filter(s => s.id !== id);
     this.save(this.sources);
+    supabaseClient.deleteConnectedPortal(id).catch(() => {});
     return true;
   }
 }

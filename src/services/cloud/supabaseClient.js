@@ -462,6 +462,220 @@ export class SupabaseClient {
   }
 
   // ==========================================================================
+  // PORTAIS CONECTADOS (CONNECTED_PORTALS — MULTI-USUÁRIO)
+  // ==========================================================================
+
+  mapPortalToDb(portal) {
+    if (!portal) return null;
+    return {
+      id: String(portal.id),
+      name: portal.name || 'Portal Conectado',
+      short_name: portal.shortName || portal.name || 'Portal',
+      category: portal.category || 'PREFEITURA',
+      type: portal.type || '',
+      status: portal.status || (portal.isActive === false ? 'Pausado' : 'Conectado'),
+      base_url: portal.baseUrl || '',
+      uf: (portal.uf || 'BR').slice(0, 2).toUpperCase(),
+      city: portal.city || '',
+      cnpj: portal.cnpj || '',
+      esfera: portal.esfera || 'M',
+      search_filter: portal.searchFilter || '',
+      description: portal.description || '',
+      is_active: portal.isActive !== false,
+      is_core: Boolean(portal.isCore),
+      last_sync: portal.lastSync || 'Sincronizado em tempo real',
+      last_success: portal.lastSuccess || new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  mapPortalFromDb(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      shortName: row.short_name || row.name,
+      category: row.category || 'PREFEITURA',
+      type: row.type || '',
+      status: row.status || (row.is_active === false ? 'Pausado' : 'Conectado'),
+      baseUrl: row.base_url || '',
+      uf: row.uf || 'BR',
+      city: row.city || '',
+      cnpj: row.cnpj || '',
+      esfera: row.esfera || 'M',
+      searchFilter: row.search_filter || '',
+      description: row.description || '',
+      isActive: row.is_active !== false,
+      isCore: Boolean(row.is_core),
+      lastSync: row.last_sync || 'Sincronizado em tempo real',
+      lastSuccess: row.last_success || row.updated_at || new Date().toISOString()
+    };
+  }
+
+  async fetchConnectedPortals() {
+    if (!this.isConfigured()) return [];
+    const endpoint = `${this.config.url}/rest/v1/connected_portals?order=is_core.desc,created_at.asc`;
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: this.getHeaders()
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao buscar portais no Supabase (${response.status}): ${errText}`);
+    }
+    const rows = await response.json();
+    return (rows || []).map(r => this.mapPortalFromDb(r));
+  }
+
+  async upsertConnectedPortal(portal) {
+    if (!this.isConfigured() || !portal) return null;
+    const row = this.mapPortalToDb(portal);
+    const endpoint = `${this.config.url}/rest/v1/connected_portals`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=representation' }),
+      body: JSON.stringify(row)
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao salvar portal no Supabase (${response.status}): ${errText}`);
+    }
+    const data = await response.json();
+    return Array.isArray(data) && data.length > 0 ? this.mapPortalFromDb(data[0]) : portal;
+  }
+
+  async bulkUpsertConnectedPortals(portals) {
+    if (!this.isConfigured() || !Array.isArray(portals) || portals.length === 0) {
+      return { count: 0 };
+    }
+    const rows = portals.map(p => this.mapPortalToDb(p)).filter(Boolean);
+    const endpoint = `${this.config.url}/rest/v1/connected_portals`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=minimal' }),
+      body: JSON.stringify(rows)
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao sincronizar portais no Supabase (${response.status}): ${errText}`);
+    }
+    return { count: rows.length, success: true };
+  }
+
+  async deleteConnectedPortal(id) {
+    if (!this.isConfigured() || !id) return false;
+    const endpoint = `${this.config.url}/rest/v1/connected_portals?id=eq.${encodeURIComponent(id)}`;
+    const response = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: this.getHeaders()
+    });
+    return response.ok;
+  }
+
+  // ==========================================================================
+  // ACESSOS & LOGINS (ACCESS_USERS — MULTI-USUÁRIO)
+  // ==========================================================================
+
+  mapUserToDb(user) {
+    if (!user) return null;
+    return {
+      id: String(user.id),
+      name: user.name || 'Usuário',
+      login: String(user.login || '').trim().toLowerCase(),
+      password_hash: String(user.password || ''),
+      role: user.role || 'ANALISTA',
+      role_label: user.roleLabel || 'Analista de Licitações',
+      company_scope: user.companyScope || 'ALL',
+      company_scope_label: user.companyScopeLabel || 'Ambas as Empresas (Veeluen & Excelência)',
+      department: user.department || 'Licitações & Comercial',
+      status: user.status || 'ATIVO',
+      is_master: Boolean(user.isMaster),
+      created_at: user.createdAt || new Date().toISOString(),
+      last_login: user.lastLogin || null,
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  mapUserFromDb(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      login: row.login,
+      password: row.password_hash || '',
+      role: row.role || 'ANALISTA',
+      roleLabel: row.role_label || 'Analista de Licitações',
+      companyScope: row.company_scope || 'ALL',
+      companyScopeLabel: row.company_scope_label || 'Ambas as Empresas (Veeluen & Excelência)',
+      department: row.department || 'Licitações & Comercial',
+      status: row.status || 'ATIVO',
+      isMaster: Boolean(row.is_master),
+      createdAt: row.created_at,
+      lastLogin: row.last_login
+    };
+  }
+
+  async fetchAccessUsers() {
+    if (!this.isConfigured()) return [];
+    const endpoint = `${this.config.url}/rest/v1/access_users?order=created_at.asc`;
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: this.getHeaders()
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao buscar usuários no Supabase (${response.status}): ${errText}`);
+    }
+    const rows = await response.json();
+    return (rows || []).map(r => this.mapUserFromDb(r));
+  }
+
+  async upsertAccessUser(user) {
+    if (!this.isConfigured() || !user) return null;
+    const row = this.mapUserToDb(user);
+    const endpoint = `${this.config.url}/rest/v1/access_users`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=representation' }),
+      body: JSON.stringify(row)
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao salvar usuário no Supabase (${response.status}): ${errText}`);
+    }
+    const data = await response.json();
+    return Array.isArray(data) && data.length > 0 ? this.mapUserFromDb(data[0]) : user;
+  }
+
+  async bulkUpsertAccessUsers(users) {
+    if (!this.isConfigured() || !Array.isArray(users) || users.length === 0) {
+      return { count: 0 };
+    }
+    const rows = users.map(u => this.mapUserToDb(u)).filter(Boolean);
+    const endpoint = `${this.config.url}/rest/v1/access_users`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=minimal' }),
+      body: JSON.stringify(rows)
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao sincronizar usuários no Supabase (${response.status}): ${errText}`);
+    }
+    return { count: rows.length, success: true };
+  }
+
+  async deleteAccessUser(id) {
+    if (!this.isConfigured() || !id) return false;
+    const endpoint = `${this.config.url}/rest/v1/access_users?id=eq.${encodeURIComponent(id)}`;
+    const response = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: this.getHeaders()
+    });
+    return response.ok;
+  }
+
+  // ==========================================================================
   // TRILHA DE AUDITORIA IMUTÁVEL (AUDIT LOGS)
   // ==========================================================================
 

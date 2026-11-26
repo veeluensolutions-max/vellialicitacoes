@@ -8,18 +8,25 @@ export default function LoginView({ onLoginSuccess }) {
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPass, setShowPass] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
-    const res = authAccessService.authenticate(login, password);
-    if (!res.success) {
-      setErrorMsg(res.message || 'Credenciais inválidas.');
-      return;
-    }
-    if (onLoginSuccess) {
-      onLoginSuccess(res.user);
+    setIsSubmitting(true);
+    try {
+      const res = await authAccessService.authenticateAsync(login, password, { rememberMe });
+      if (!res.success) {
+        setErrorMsg(res.message || 'Credenciais inválidas.');
+        return;
+      }
+      if (onLoginSuccess) {
+        onLoginSuccess(res.user);
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -157,8 +164,8 @@ export default function LoginView({ onLoginSuccess }) {
               </label>
             </div>
 
-            <button type="submit" className="login-submit-btn">
-              <span>Acessar painel</span>
+            <button type="submit" className="login-submit-btn" disabled={isSubmitting}>
+              <span>{isSubmitting ? 'Validando credenciais...' : 'Acessar painel'}</span>
               <ArrowRight size={16} strokeWidth={1.9} />
             </button>
           </form>

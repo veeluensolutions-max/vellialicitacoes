@@ -1,13 +1,13 @@
 /**
- * VELLIA LICITAÇÕES — SERVIÇO DE CRIAÇÃO E GESTÃO DE LOGINS DE ACESSO
- * Gerencia credenciais de acesso à ferramenta, perfis de permissão e escopo por empresa.
+ * VELLIA LICITAÇÕES — SERVIÇO DE CRIAÇÃO E GESTÃO DE LOGINS DE ACESSO (NUVEM + LOCAL)
+ * Sincroniza logins em tempo real com public.access_users no Supabase e exige login na abertura.
  */
 
 import { EventBus } from './eventBus.js';
+import { supabaseClient } from './cloud/supabaseClient.js';
 
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
-const LOGIN_REQUIRED_KEY = 'vellia_login_gate_enabled_v1';
 
 export const ACCESS_ROLES = [
   {
@@ -50,13 +50,14 @@ const INITIAL_ADMIN_USER = {
   department: 'Diretoria / Administração',
   status: 'ATIVO',
   isMaster: true,
-  createdAt: new Date().toISOString(),
-  lastLogin: new Date().toISOString()
+  createdAt: '2026-10-30T12:00:00.000Z',
+  lastLogin: null
 };
 
 class AuthAccessService {
   constructor() {
     this.users = this.loadUsers();
+    this.cloudSynced = false;
   }
 
   loadUsers() {
@@ -93,10 +94,16 @@ class AuthAccessService {
     return [...this.users];
   }
 
+  /**
+   * Lê a sessão ativa (exige login na abertura se não houver sessão salva)
+   */
   getCurrentSession() {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+      if (typeof window !== 'undefined') {
+        const raw =
+          (window.localStorage && window.localStorage.getItem(SESSION_STORAGE_KEY)) ||
+          (window.sessionStorage && window.sessionStorage.getItem(SESSION_STORAGE_KEY));
+
         if (raw) {
           const session = JSON.parse(raw);
           if (session && session.userId) {
@@ -104,27 +111,60 @@ class AuthAccessService {
             if (existing) return existing;
           }
         }
-        // Se o bloqueio de tela não foi acionado manualmente, inicia logado no Administrador principal
-        const gateLocked = window.localStorage.getItem(LOGIN_REQUIRED_KEY) === 'LOCKED';
-        if (!gateLocked) {
-          const fallbackAdmin = this.users.find(u => u.status === 'ATIVO') || INITIAL_ADMIN_USER;
-          window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
-            userId: fallbackAdmin.id,
-            loginAt: new Date().toISOString()
-          }));
-          return fallbackAdmin;
-        }
       }
     } catch {}
     return null;
   }
 
-  authenticate(loginInput, passwordInput) {
+  /**
+   * Sincroniza lista de logins com a tabela public.access_users do Supabase
+   */
+  async syncWithCloud() {
+    if (!supabaseClient.isConfigured()) return { synced: false, count: this.users.length };
+
+    try {
+      const remoteUsers = await supabaseClient.fetchAccessUsers();
+
+      if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
+        this.saveUsers(remoteUsers);
+        this.cloudSynced = true;
+
+        // Revalida sessão ativa contra dados atualizados da nuvem
+        const activeSession = this.getCurrentSession();
+        const rawLocalSession =
+          typeof window !== 'undefined' &&
+          ((window.localStorage && window.localStorage.getItem(SESSION_STORAGE_KEY)) ||
+            (window.sessionStorage && window.sessionStorage.getItem(SESSION_STORAGE_KEY)));
+
+        if (rawLocalSession && !activeSession) {
+          // Usuário da sessão atual foi bloqueado ou removido em outro dispositivo
+          this.logout();
+        } else if (activeSession) {
+          EventBus.emit('vellia-auth-session-changed', { user: activeSession });
+        }
+
+        return { synced: true, direction: 'pull', count: remoteUsers.length };
+      }
+
+      // Banco ainda vazio: envia os usuários locais (incluindo admin padrão) para a nuvem
+      await supabaseClient.bulkUpsertAccessUsers(this.users);
+      this.cloudSynced = true;
+      return { synced: true, direction: 'seed', count: this.users.length };
+    } catch (err) {
+      console.warn('[AuthAccessService] Falha suave ao sincronizar logins com Supabase:', err.message);
+      return { synced: false, error: err.message, count: this.users.length };
+    }
+  }
+
+  /**
+   * Autenticação síncrona local (mantida para compatibilidade)
+   */
+  authenticate(loginInput, passwordInput, { rememberMe = true } = {}) {
     const cleanLogin = String(loginInput || '').trim().toLowerCase();
     const cleanPass = String(passwordInput || '').trim();
 
     if (!cleanLogin || !cleanPass) {
-      return { success: false, message: 'Informe o login/e-mail e a senha de acesso.' };
+      return { success: false, message: 'Informe o e-mail/usuário e a senha de acesso.' };
     }
 
     const userIndex = this.users.findIndex(
@@ -152,13 +192,22 @@ class AuthAccessService {
     this.users[userIndex] = updatedUser;
     this.saveUsers(this.users);
 
+    // Atualiza last_login na nuvem em background
+    supabaseClient.upsertAccessUser(updatedUser).catch(() => {});
+
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(LOGIN_REQUIRED_KEY, 'UNLOCKED');
-        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+      if (typeof window !== 'undefined') {
+        const sessionPayload = JSON.stringify({
           userId: updatedUser.id,
-          loginAt: new Date().toISOString()
-        }));
+          loginAt: updatedUser.lastLogin
+        });
+        if (rememberMe && window.localStorage) {
+          window.localStorage.setItem(SESSION_STORAGE_KEY, sessionPayload);
+          if (window.sessionStorage) window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        } else if (window.sessionStorage) {
+          window.sessionStorage.setItem(SESSION_STORAGE_KEY, sessionPayload);
+          if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        }
       }
     } catch {}
 
@@ -166,11 +215,24 @@ class AuthAccessService {
     return { success: true, user: updatedUser };
   }
 
+  /**
+   * Autenticação assíncrona com sincronização prévia no Supabase (permite entrar em qualquer PC)
+   */
+  async authenticateAsync(loginInput, passwordInput, { rememberMe = true } = {}) {
+    try {
+      await Promise.race([
+        this.syncWithCloud(),
+        new Promise((resolve) => setTimeout(resolve, 3500))
+      ]);
+    } catch {}
+    return this.authenticate(loginInput, passwordInput, { rememberMe });
+  }
+
   logout() {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.removeItem(SESSION_STORAGE_KEY);
-        window.localStorage.setItem(LOGIN_REQUIRED_KEY, 'LOCKED');
+      if (typeof window !== 'undefined') {
+        if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        if (window.sessionStorage) window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
       }
     } catch {}
     EventBus.emit('vellia-auth-session-changed', { user: null });
@@ -212,6 +274,9 @@ class AuthAccessService {
 
     this.users.push(newUser);
     this.saveUsers(this.users);
+    supabaseClient.upsertAccessUser(newUser).catch((err) => {
+      console.warn('[AuthAccessService] Falha ao gravar novo usuário na nuvem:', err.message);
+    });
     return newUser;
   }
 
@@ -260,19 +325,15 @@ class AuthAccessService {
 
     this.users[idx] = updatedUser;
     this.saveUsers(this.users);
+    supabaseClient.upsertAccessUser(updatedUser).catch((err) => {
+      console.warn('[AuthAccessService] Falha ao atualizar usuário na nuvem:', err.message);
+    });
 
-    // Se o usuário editado for o da sessão atual, propaga a atualização para Sidebar e Header
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        const rawSession = window.localStorage.getItem(SESSION_STORAGE_KEY);
-        if (rawSession) {
-          const parsedSession = JSON.parse(rawSession);
-          if (parsedSession?.userId === updatedUser.id) {
-            EventBus.emit('vellia-auth-session-changed', { user: updatedUser });
-          }
-        }
-      }
-    } catch {}
+    // Propaga mudança para Sidebar/Header se o editado for o usuário atual
+    const active = this.getCurrentSession();
+    if (active && active.id === updatedUser.id) {
+      EventBus.emit('vellia-auth-session-changed', { user: updatedUser });
+    }
 
     return updatedUser;
   }
@@ -284,9 +345,11 @@ class AuthAccessService {
       throw new Error('Não é possível bloquear o único administrador ativo.');
     }
     const nextStatus = this.users[idx].status === 'ATIVO' ? 'BLOQUEADO' : 'ATIVO';
-    this.users[idx] = { ...this.users[idx], status: nextStatus };
+    const updated = { ...this.users[idx], status: nextStatus };
+    this.users[idx] = updated;
     this.saveUsers(this.users);
-    return this.users[idx];
+    supabaseClient.upsertAccessUser(updated).catch(() => {});
+    return updated;
   }
 
   deleteUser(id) {
@@ -297,10 +360,10 @@ class AuthAccessService {
     }
     this.users = this.users.filter(u => u.id !== id);
     this.saveUsers(this.users);
+    supabaseClient.deleteAccessUser(id).catch(() => {});
     return true;
   }
 }
 
 export const authAccessService = new AuthAccessService();
 export default authAccessService;
-
