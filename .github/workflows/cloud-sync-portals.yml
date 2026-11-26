@@ -1,0 +1,38 @@
+name: Vellia Licitações — Captura Automática 24/7
+
+on:
+  schedule:
+    # Executa todos os dias às 07:00, 12:00 e 17:00 (Horário de Brasília / UTC-3)
+    - cron: '0 10 * * *'
+    - cron: '0 15 * * *'
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vellia-cloud-sweep
+  cancel-in-progress: false
+
+jobs:
+  sync-portals-supabase:
+    name: Varredura PNCP, Saneamento & Prefeituras -> Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Executar varredura automática e sincronizar Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SWEEP_MAX_PER_QUERY: '8'
+        run: npm run sync:cloud
