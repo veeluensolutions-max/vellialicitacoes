@@ -4,7 +4,8 @@ import {
   ExternalLink,
   CheckCircle2,
   Clock,
-  Globe2
+  Globe2,
+  Send
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { matchesCompanyScope } from '../services/authAccessService';
@@ -12,6 +13,7 @@ import { SERVICE_CATALOG } from '../services/semanticEngine';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import PncpIntegrationModal from './PncpIntegrationModal';
 import OpportunityDetailModal from './OpportunityDetailModal';
+import MorningDigestModal from './MorningDigestModal';
 
 export default function RadarConsolidatedView({
   onNavigateToOpportunities,
@@ -21,6 +23,7 @@ export default function RadarConsolidatedView({
 }) {
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
+  const [isDigestModalOpen, setIsDigestModalOpen] = useState(false);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
 
   const lockedScope = permissions?.lockedCompanyScope || null;
@@ -152,6 +155,16 @@ export default function RadarConsolidatedView({
         </div>
 
         <div className="v-actions">
+          <button
+            type="button"
+            className="v-btn v-btn-secondary"
+            onClick={() => setIsDigestModalOpen(true)}
+            title="Visualizar, enviar ou configurar o Resumo Matinal (07h30) para Diretoria"
+          >
+            <Send size={14} strokeWidth={1.8} />
+            <span>Resumo matinal</span>
+          </button>
+
           {canCreate && (
             <button
               type="button"
@@ -433,6 +446,13 @@ export default function RadarConsolidatedView({
         onClose={() => setSelectedDetailId(null)}
         onUpdated={() => reloadData()}
         permissions={permissions}
+      />
+
+      <MorningDigestModal
+        isOpen={isDigestModalOpen}
+        onClose={() => setIsDigestModalOpen(false)}
+        opportunities={scopedOpportunities}
+        companyScope={effectiveScope}
       />
     </div>
   );

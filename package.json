@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "sync:cloud": "node scripts/cloud-sweep-sync.mjs"
+    "sync:cloud": "node scripts/cloud-sweep-sync.mjs",
+    "digest:send": "node scripts/morning-digest-dispatch.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.52.0",
