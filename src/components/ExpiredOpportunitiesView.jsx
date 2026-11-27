@@ -15,6 +15,7 @@ import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus } from '../services/eventBus';
 import OpportunityDetailModal from './OpportunityDetailModal';
+import './OpportunitiesView.css';
 
 export default function ExpiredOpportunitiesView({
   selectedCompanyScope = 'ALL',
@@ -189,14 +190,27 @@ export default function ExpiredOpportunitiesView({
       </div>
 
       <div className="v-kpi-grid">
-        <div className="v-kpi-card">
+        <div
+          className={`v-kpi-card clickable ${selectedCompanyFilter === 'ALL' ? 'active' : ''}`}
+          onClick={() => {
+            if (lockedScope) return;
+            setSelectedCompanyFilter('ALL');
+            if (onSelectCompanyScope) onSelectCompanyScope('ALL');
+          }}
+        >
           <span className="v-kpi-label">Editais encerrados</span>
           <span className="v-kpi-value">{scopedExpired.length}</span>
           <span className="v-kpi-sub">Catalogados para referência</span>
         </div>
 
         {(!lockedScope || lockedScope === 'veeluen-solutions') && (
-          <div className="v-kpi-card">
+          <div
+            className={`v-kpi-card clickable ${selectedCompanyFilter === 'veeluen-solutions' ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedCompanyFilter('veeluen-solutions');
+              if (onSelectCompanyScope) onSelectCompanyScope('veeluen-solutions');
+            }}
+          >
             <span className="v-kpi-label">
               <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
               Veeluen Solutions
@@ -207,7 +221,13 @@ export default function ExpiredOpportunitiesView({
         )}
 
         {(!lockedScope || lockedScope === 'excelencia-ambiental') && (
-          <div className="v-kpi-card">
+          <div
+            className={`v-kpi-card clickable ${selectedCompanyFilter === 'excelencia-ambiental' ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedCompanyFilter('excelencia-ambiental');
+              if (onSelectCompanyScope) onSelectCompanyScope('excelencia-ambiental');
+            }}
+          >
             <span className="v-kpi-label">
               <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
               Excelência Ambiental
@@ -219,41 +239,6 @@ export default function ExpiredOpportunitiesView({
       </div>
 
       <div className="v-toolbar">
-        {!lockedScope && (
-          <div className="v-segmented">
-            {[
-              { id: 'ALL', label: 'Todas' },
-              { id: 'veeluen-solutions', label: 'Veeluen' },
-              { id: 'excelencia-ambiental', label: 'Excelência' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                className={`v-segmented-btn ${selectedCompanyFilter === tab.id ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedCompanyFilter(tab.id);
-                  if (onSelectCompanyScope) onSelectCompanyScope(tab.id);
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <select
-          className="v-select v-select-inline"
-          value={selectedPortalFilter}
-          onChange={e => setSelectedPortalFilter(e.target.value)}
-        >
-          <option value="ALL">Todos os portais</option>
-          <option value="SANEAMENTO">Companhias de Saneamento</option>
-          <option value="PREFEITURA">Prefeituras / SAAE</option>
-          <option value="COMPRASGOV">Compras.gov.br</option>
-          <option value="PETRONECT">Petronect</option>
-          <option value="PNCP">PNCP</option>
-        </select>
-
         <div className="v-search-field">
           <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
           <input
@@ -263,6 +248,24 @@ export default function ExpiredOpportunitiesView({
             onChange={e => setSearchQuery(e.target.value)}
           />
         </div>
+
+        <select
+          className="v-select v-select-inline"
+          value={selectedPortalFilter}
+          onChange={e => setSelectedPortalFilter(e.target.value)}
+          aria-label="Filtrar por portal"
+        >
+          <option value="ALL">Todos os portais</option>
+          <option value="SANEAMENTO">Companhias de Saneamento</option>
+          <option value="PREFEITURA">Prefeituras / SAAE</option>
+          <option value="COMPRASGOV">Compras.gov.br</option>
+          <option value="PETRONECT">Petronect</option>
+          <option value="PNCP">PNCP</option>
+        </select>
+
+        <span className="v-toolbar-count tabular">
+          {filteredList.length} de {scopedExpired.length}
+        </span>
       </div>
 
       <div className="v-table-wrap">
@@ -274,7 +277,7 @@ export default function ExpiredOpportunitiesView({
                 <th>Órgão / Local</th>
                 <th>Objeto</th>
                 <th>Empresa</th>
-                <th>Encerramento & Valor</th>
+                <th>Encerramento &amp; Valor</th>
                 <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
             </thead>
@@ -305,66 +308,56 @@ export default function ExpiredOpportunitiesView({
                   return (
                     <tr key={opp.id} className="clickable" onClick={() => setSelectedOpp(opp)}>
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                          <span className="mono" style={{ fontWeight: 700, fontSize: '0.8rem' }}>
-                            #{opp.number}
-                          </span>
-                          <span className="v-tag" style={{ width: 'fit-content' }}>
+                        <div className="opp-cell-stack">
+                          <span className="opp-number-text">#{opp.number}</span>
+                          <span className="v-tag opp-portal-tag" title={opp.portal || 'PNCP'}>
                             {opp.portal || 'PNCP'}
                           </span>
                         </div>
                       </td>
 
-                      <td style={{ minWidth: '185px' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          <span style={{ fontWeight: 600, fontSize: '0.8125rem' }}>{opp.client}</span>
-                          <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                      <td>
+                        <div className="opp-cell-stack">
+                          <span className="opp-client-name" title={opp.client}>{opp.client}</span>
+                          <span className="opp-client-loc" title={opp.location || `${opp.city} - ${opp.state}`}>
                             {opp.location || `${opp.city} - ${opp.state}`}
                           </span>
                         </div>
                       </td>
 
-                      <td style={{ maxWidth: '380px' }}>
-                        <p
-                          style={{
-                            fontSize: '0.8rem',
-                            color: 'var(--text-secondary)',
-                            lineHeight: 1.42,
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden'
-                          }}
-                          title={opp.object}
-                        >
+                      <td>
+                        <p className="opp-object-text" title={opp.object || opp.description}>
                           {opp.object || opp.description}
                         </p>
                       </td>
 
                       <td>
-                        <span className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`}>
+                        <span
+                          className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`}
+                          title={opp.recommendedCompany || 'Veeluen Solutions'}
+                        >
                           <span
                             className="v-dot"
                             style={{ background: isExcel ? 'var(--company-excelencia)' : 'var(--company-veeluen)' }}
                           />
-                          {opp.recommendedCompany || 'Veeluen Solutions'}
+                          {isExcel ? 'Excelência' : 'Veeluen'}
                         </span>
                       </td>
 
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                          <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--status-warning)', display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
+                        <div className="opp-cell-stack">
+                          <span className="opp-deadline-text expired tabular">
                             <Clock size={12} strokeWidth={1.75} />
                             {opp.endDate} {opp.daysAgo ? `(há ${opp.daysAgo}d)` : ''}
                           </span>
-                          <span className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          <span className="opp-value-text tabular">
                             {opp.estimatedValue || 'Ver no edital'}
                           </span>
                         </div>
                       </td>
 
                       <td style={{ textAlign: 'right' }} onClick={e => e.stopPropagation()}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                           {opp.url && (
                             <a
                               href={opp.url}
@@ -381,7 +374,7 @@ export default function ExpiredOpportunitiesView({
                             className="v-btn v-btn-secondary v-btn-sm"
                             onClick={() => setSelectedOpp(opp)}
                           >
-                            Ver ficha
+                            Ficha
                           </button>
                         </div>
                       </td>

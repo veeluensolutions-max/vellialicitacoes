@@ -96,17 +96,19 @@ export default function Header({
               type="button"
               className={`scope-btn ${selectedCompanyScope === 'veeluen-solutions' ? 'active' : ''}`}
               onClick={() => onSelectCompanyScope && onSelectCompanyScope('veeluen-solutions')}
+              title="Veeluen Solutions"
             >
               <span className="v-dot" style={{ background: 'var(--company-veeluen)' }} />
-              <span>Veeluen Solutions</span>
+              <span>Veeluen<span className="scope-suffix"> Solutions</span></span>
             </button>
             <button
               type="button"
               className={`scope-btn ${selectedCompanyScope === 'excelencia-ambiental' ? 'active' : ''}`}
               onClick={() => onSelectCompanyScope && onSelectCompanyScope('excelencia-ambiental')}
+              title="Excelência Ambiental"
             >
               <span className="v-dot" style={{ background: 'var(--company-excelencia)' }} />
-              <span>Excelência Ambiental</span>
+              <span>Excelência<span className="scope-suffix"> Ambiental</span></span>
             </button>
           </div>
         )}
@@ -117,7 +119,7 @@ export default function Header({
             ref={inputRef}
             type="text"
             className="header-search-input"
-            placeholder="Buscar edital, órgão, serviço ou cidade..."
+            placeholder="Buscar edital, órgão ou cidade..."
             value={searchQuery}
             onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
             onKeyDown={handleKeyDown}

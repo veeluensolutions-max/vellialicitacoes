@@ -380,6 +380,10 @@ export default function OpportunitiesView({
             <span>Limpar</span>
           </button>
         )}
+
+        <span className="v-toolbar-count tabular">
+          {filteredList.length} de {totalCount}
+        </span>
       </div>
 
       {/* Tabela Principal */}
@@ -391,8 +395,8 @@ export default function OpportunitiesView({
                 <th>Edital / Origem</th>
                 <th>Órgão / Local</th>
                 <th>Objeto da Licitação</th>
-                <th>Empresa & Serviço</th>
-                <th>Prazo & Valor</th>
+                <th>Empresa &amp; Serviço</th>
+                <th>Prazo &amp; Valor</th>
                 <th>Participação</th>
                 <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
@@ -404,7 +408,7 @@ export default function OpportunitiesView({
                     <div className="v-empty">
                       <p style={{ fontSize: '0.86rem' }}>Nenhum edital encontrado com os filtros aplicados.</p>
                       <button type="button" className="v-btn v-btn-secondary v-btn-sm" onClick={handleResetFilters}>
-                        Mostrar todos os editais ({opportunities.length})
+                        Mostrar todos os editais ({totalCount})
                       </button>
                     </div>
                   </td>
@@ -423,15 +427,17 @@ export default function OpportunitiesView({
                     >
                       <td>
                         <div className="opp-cell-stack">
-                          <span className="mono" style={{ fontWeight: 700, fontSize: '0.8rem' }}>#{opp.number}</span>
-                          <span className="v-tag" style={{ width: 'fit-content' }}>{opp.portal}</span>
+                          <span className="opp-number-text">#{opp.number}</span>
+                          <span className="v-tag opp-portal-tag" title={opp.portal}>
+                            {opp.portal}
+                          </span>
                         </div>
                       </td>
 
-                      <td style={{ minWidth: '185px' }}>
+                      <td>
                         <div className="opp-cell-stack">
                           <span className="opp-client-name" title={opp.client}>{opp.client}</span>
-                          <span className="opp-client-loc">{opp.location}</span>
+                          <span className="opp-client-loc" title={opp.location}>{opp.location}</span>
                         </div>
                       </td>
 
@@ -439,16 +445,20 @@ export default function OpportunitiesView({
                         <p className="opp-object-text" title={opp.object}>{opp.object}</p>
                       </td>
 
-                      <td style={{ minWidth: '175px' }}>
+                      <td>
                         <div className="opp-cell-stack">
-                          <span className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`} style={{ width: 'fit-content' }}>
+                          <span
+                            className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`}
+                            style={{ width: 'fit-content' }}
+                            title={opp.recommendedCompany || 'Veeluen Solutions'}
+                          >
                             <span
                               className="v-dot"
                               style={{ background: isExcel ? 'var(--company-excelencia)' : 'var(--company-veeluen)' }}
                             />
-                            {opp.recommendedCompany || 'Veeluen Solutions'}
+                            {isExcel ? 'Excelência' : 'Veeluen'}
                           </span>
-                          <span className="opp-service-sub">{opp.primaryService}</span>
+                          <span className="opp-service-sub" title={opp.primaryService}>{opp.primaryService}</span>
                         </div>
                       </td>
 

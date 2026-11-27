@@ -303,7 +303,7 @@ export default function RadarConsolidatedView({
                         title={srv.technicalDescription}
                       >
                         <span>{srv.name}</span>
-                        <span className="mono" style={{ opacity: count > 0 ? 1 : 0.65, fontWeight: 700 }}>
+                        <span className="tabular" style={{ opacity: count > 0 ? 1 : 0.6, fontWeight: 700 }}>
                           {count}
                         </span>
                       </button>

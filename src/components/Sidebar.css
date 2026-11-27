@@ -1,7 +1,7 @@
-/* VELLIA LICITAÇÕES — SIDEBAR AZUL-MARINHO CORPORATIVA */
+/* VELLIA LICITAÇÕES — SIDEBAR AZUL-MARINHO INSTITUCIONAL REFINADA */
 
 .sidebar-container {
-  width: var(--sidebar-width-expanded, 248px);
+  width: var(--sidebar-width-expanded, 244px);
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-sidebar);
   display: flex;
@@ -23,7 +23,7 @@
 
 /* Marca */
 .sidebar-header {
-  height: var(--header-height, 58px);
+  height: var(--header-height, 60px);
   padding: 0 16px;
   display: flex;
   align-items: center;
@@ -42,13 +42,14 @@
 .brand-logo-box {
   width: 32px;
   height: 32px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: #FFFFFF;
   padding: 2px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 .brand-logo-box img {
@@ -62,6 +63,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  gap: 1px;
 }
 
 .brand-title-row {
@@ -74,19 +76,20 @@
   font-family: var(--font-heading);
   font-size: 0.96rem;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: #FFFFFF;
 }
 
 .brand-tag {
-  font-size: 0.65rem;
+  font-family: var(--font-heading);
+  font-size: 0.63rem;
   font-weight: 700;
-  color: #7DD3FC;
-  letter-spacing: 0.06em;
+  color: #5EEAD4;
+  letter-spacing: 0.07em;
 }
 
 .brand-subtitle {
-  font-size: 0.68rem;
+  font-size: 0.69rem;
   color: var(--text-sidebar-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -108,24 +111,24 @@
 /* Navegação */
 .sidebar-nav {
   flex: 1;
-  padding: 16px 10px;
+  padding: 18px 11px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
 }
 
 .nav-section-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .nav-group-label {
   padding: 0 10px 4px;
   font-size: 0.64rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   color: var(--text-sidebar-muted);
   text-transform: uppercase;
 }
@@ -134,7 +137,7 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .nav-link {
@@ -142,10 +145,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 7px;
+  padding: 8.5px 11px;
+  border-radius: 8px;
   color: var(--text-sidebar);
-  font-size: 0.825rem;
+  font-size: 0.83rem;
   font-weight: 500;
   transition: background-color var(--transition-fast), color var(--transition-fast);
   position: relative;
@@ -170,7 +173,7 @@
   bottom: 7px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: #38BDF8;
+  background: #14B8A6;
 }
 
 .nav-link-content {
@@ -193,7 +196,7 @@
 
 .nav-link:hover .nav-icon,
 .nav-link.active .nav-icon {
-  color: #FFFFFF;
+  color: #5EEAD4;
 }
 
 .nav-text {
@@ -203,10 +206,10 @@
 }
 
 .nav-badge {
-  padding: 1px 6px;
-  font-size: 0.68rem;
+  padding: 1.5px 7px;
+  font-size: 0.7rem;
   font-weight: 600;
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-variant-numeric: tabular-nums;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
@@ -214,13 +217,13 @@
 }
 
 .nav-link.active .nav-badge {
-  background: rgba(56, 189, 248, 0.2);
-  color: #BAE6FD;
+  background: rgba(20, 184, 166, 0.2);
+  color: #5EEAD4;
 }
 
 /* Rodapé: Alternador de Tema + Usuário */
 .sidebar-footer {
-  padding: 12px 12px 14px;
+  padding: 12px 12px 15px;
   border-top: 1px solid var(--border-sidebar);
   display: flex;
   flex-direction: column;
@@ -232,12 +235,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 10px;
-  border-radius: 7px;
+  padding: 7.5px 11px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-sidebar);
   color: var(--text-sidebar);
-  font-size: 0.76rem;
+  font-size: 0.77rem;
   font-weight: 500;
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
@@ -249,28 +252,29 @@
 
 .collapsed .sidebar-theme-btn {
   justify-content: center;
-  padding: 7px 0;
+  padding: 7.5px 0;
 }
 
 .sidebar-user-card {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 0 0;
+  gap: 9px;
+  padding: 4px 2px 0;
 }
 
 .user-avatar-circle {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: #1B3558;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #17304F;
+  border: 1px solid rgba(94, 234, 212, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.7rem;
+  font-family: var(--font-heading);
+  font-size: 0.72rem;
   font-weight: 700;
-  color: #FFFFFF;
+  color: #5EEAD4;
   flex-shrink: 0;
 }
 
@@ -282,7 +286,7 @@
 }
 
 .user-name {
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: #F1F5F9;
   white-space: nowrap;
@@ -291,7 +295,7 @@
 }
 
 .user-role {
-  font-size: 0.66rem;
+  font-size: 0.67rem;
   color: var(--text-sidebar-muted);
   white-space: nowrap;
   overflow: hidden;

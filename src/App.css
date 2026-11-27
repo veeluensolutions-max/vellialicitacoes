@@ -1,22 +1,37 @@
 /* VELLIA LICITAÇÕES — LAYOUT AUXILIAR, TOAST E RODAPÉ CORPORATIVO */
 
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .app-toast {
   position: fixed;
-  bottom: 24px;
+  bottom: 20px;
   right: 24px;
   z-index: 1200;
-  background: #0B192C;
+  background: rgba(11, 25, 44, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: #F8FAFC;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-lg);
   padding: 11px 16px;
-  box-shadow: var(--shadow-modal);
+  box-shadow: 0 12px 32px rgba(11, 25, 44, 0.24);
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.82rem;
+  font-size: 0.81rem;
   font-weight: 500;
-  max-width: 420px;
+  line-height: 1.4;
+  max-width: 390px;
+  animation: toastSlideUp 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .app-toast.toast-success {
@@ -28,7 +43,7 @@
 }
 
 .app-toast.toast-info {
-  border-left: 3px solid #38BDF8;
+  border-left: 3px solid #14B8A6;
 }
 
 .app-footer {
@@ -50,6 +65,7 @@
 }
 
 .footer-brand strong {
+  font-family: var(--font-heading);
   color: var(--text-primary);
   font-weight: 700;
 }
@@ -59,7 +75,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text-muted);
-  font-size: 0.72rem;
+  font-size: 0.73rem;
 }
 
 @media (max-width: 768px) {
