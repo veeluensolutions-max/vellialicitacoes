@@ -19,6 +19,7 @@ import {
   BookmarkCheck
 } from 'lucide-react';
 import { PncpService } from '../services/pncp/pncpService';
+import { opportunityRepository } from '../services/opportunityRepository';
 import './PncpIntegrationModal.css';
 
 const PRESET_ORGAOS = [
@@ -124,10 +125,13 @@ export default function PncpIntegrationModal({ isOpen, onClose, onSuccess }) {
       }
 
       const rawItems = Array.isArray(data) ? data : (data.data || []);
-      const mappedItems = rawItems.map(item => PncpService.mapCompraToOpportunity(item)).filter(Boolean);
+      const mappedItems = rawItems
+        .map(item => PncpService.mapCompraToOpportunity(item))
+        .filter(Boolean)
+        .filter(item => !opportunityRepository.isDiscardedOpportunity(item));
 
       setContratacoesResult({
-        total: rawItems.length,
+        total: mappedItems.length,
         items: mappedItems
       });
     } catch (err) {

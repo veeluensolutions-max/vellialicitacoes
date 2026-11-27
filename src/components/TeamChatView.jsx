@@ -19,6 +19,7 @@ import {
 } from '../services/internalChatService';
 import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
 import { OpportunityService } from '../services/opportunityService';
+import { OpportunityRepository } from '../services/opportunityRepository';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import OpportunityDetailModal from './OpportunityDetailModal';
 import './TeamChatView.css';
@@ -203,9 +204,10 @@ export default function TeamChatView({ currentUser, permissions = null }) {
   }, [activeRoomId, roomMessages.length]);
 
   const scopedOpportunities = useMemo(() => {
+    const active = opportunities.filter((o) => !OpportunityRepository.isDiscardedItem(o));
     const base = lockedScope
-      ? opportunities.filter((o) => matchesCompanyScope(o, lockedScope))
-      : opportunities;
+      ? active.filter((o) => matchesCompanyScope(o, lockedScope))
+      : active;
     const q = oppPickerQuery.trim().toLowerCase();
     if (!q) return base.slice(0, 12);
     return base

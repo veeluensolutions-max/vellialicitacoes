@@ -113,6 +113,9 @@ export class MorningDigestService {
 
     const openAll = (Array.isArray(opportunities) ? opportunities : []).filter((o) => {
       if (!o || o.isExpired || o.canonicalStatus === 'Vencida') return false;
+      if (o.decision === 'NO-GO' || o.status === 'Descartada' || o.status === 'No-Go' || o.canonicalStatus === 'CANCELLED') {
+        return false;
+      }
       if (scope === 'veeluen-solutions') return !isExcelencia(o);
       if (scope === 'excelencia-ambiental') return isExcelencia(o);
       return true;

@@ -90,6 +90,40 @@ export class OpportunityRepository {
   }
 
   /**
+   * Converte data DD/MM/YYYY ou YYYY-MM-DD para timestamp local (meia-noite) para filtros por intervalo
+   */
+  static parseDateToTimestamp(dateStr) {
+    if (!dateStr) return null;
+    const s = String(dateStr).trim();
+    const brMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    let d = null;
+    if (brMatch) {
+      d = new Date(Number(brMatch[3]), Number(brMatch[2]) - 1, Number(brMatch[1]));
+    } else if (isoMatch) {
+      d = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    } else {
+      d = new Date(s);
+    }
+    if (!d || Number.isNaN(d.getTime())) return null;
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+
+  /**
+   * Identifica se um edital foi descartado pelo usuário (não deve aparecer nas buscas padrão)
+   */
+  static isDiscardedItem(item) {
+    if (!item) return false;
+    return (
+      item.decision === 'NO-GO' ||
+      item.status === 'Descartada' ||
+      item.status === 'No-Go' ||
+      item.canonicalStatus === 'CANCELLED'
+    );
+  }
+
+  /**
    * Identifica se o prazo de um edital já expirou em relação à data real de hoje
    */
   static isExpiredItem(item) {
@@ -282,9 +316,59 @@ export class OpportunityRepository {
   }
 
   replaceAll(newItems) {
-    this.opportunities = Array.isArray(newItems) ? [...newItems] : [];
+    const discardedByKey = new Map();
+    for (const prev of this.opportunities) {
+      if (OpportunityRepository.isDiscardedItem(prev)) {
+        if (prev.id) discardedByKey.set(prev.id, prev);
+        if (prev.idPncp) discardedByKey.set(prev.idPncp, prev);
+        if (prev.number) discardedByKey.set(prev.number, prev);
+      }
+    }
+
+    const incoming = Array.isArray(newItems) ? newItems : [];
+    const merged = incoming.map((item) => {
+      const prevDiscarded =
+        discardedByKey.get(item.id) ||
+        (item.idPncp ? discardedByKey.get(item.idPncp) : null) ||
+        discardedByKey.get(item.number);
+      if (prevDiscarded) {
+        return {
+          ...item,
+          decision: 'NO-GO',
+          decisionReason: prevDiscarded.decisionReason || 'Descartado pelo usuário',
+          status: 'Descartada',
+          canonicalStatus: 'CANCELLED'
+        };
+      }
+      return item;
+    });
+
+    // Preserva descartados que não vieram no novo lote para manter o bloqueio permanente
+    for (const prev of this.opportunities) {
+      if (!OpportunityRepository.isDiscardedItem(prev)) continue;
+      const alreadyPresent = merged.some(
+        (m) => m.id === prev.id || (prev.idPncp && m.idPncp === prev.idPncp) || m.number === prev.number
+      );
+      if (!alreadyPresent) merged.push(prev);
+    }
+
+    this.opportunities = merged;
     this.save(this.opportunities);
     return this.opportunities;
+  }
+
+  /**
+   * Verifica se uma oportunidade (por id, idPncp ou número) já foi descartada anteriormente
+   */
+  isDiscardedOpportunity(candidate) {
+    if (!candidate) return false;
+    const match = this.opportunities.find(
+      (o) =>
+        (candidate.id && o.id === candidate.id) ||
+        (candidate.idPncp && o.idPncp && o.idPncp === candidate.idPncp) ||
+        (candidate.number && o.number === candidate.number)
+    );
+    return Boolean(match && OpportunityRepository.isDiscardedItem(match));
   }
 
   getAll() {
@@ -305,6 +389,17 @@ export class OpportunityRepository {
       OpportunityRepository.archiveExpiredItems([opportunity]);
       return null;
     }
+    // Bloqueia reinserção de edital já existente ou previamente descartado
+    const existing = this.opportunities.find(
+      (o) =>
+        (opportunity.id && o.id === opportunity.id) ||
+        (opportunity.idPncp && o.idPncp && o.idPncp === opportunity.idPncp) ||
+        (opportunity.number && o.number === opportunity.number)
+    );
+    if (existing) {
+      return null;
+    }
+
     const normalized = OpportunityRepository.normalizeItem(opportunity);
     this.opportunities.unshift(normalized);
     this.save(this.opportunities);

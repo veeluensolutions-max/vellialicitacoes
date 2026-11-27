@@ -1,7 +1,7 @@
 /* VELLIA LICITAÇÕES — TABELA DE EDITAIS ABERTOS & VENCIDOS (DESIGN SYSTEM REFINADO) */
 
 .opp-row-discarded {
-  opacity: 0.52;
+  opacity: 0.68;
 }
 
 .opp-row-participating {
@@ -106,11 +106,96 @@
   padding: 0 6px;
 }
 
+/* Barra limpa de filtro por datas */
+.v-toolbar-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
 
-.v-toolbar-count {
+.v-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.v-date-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.v-date-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v-date-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text-muted);
   white-space: nowrap;
-  padding: 0 6px;
+}
+
+.v-date-range-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.v-date-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.v-date-input-wrap:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.v-date-input-wrap:focus-within {
+  background: var(--bg-surface);
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 3px var(--brand-accent-soft);
+}
+
+.v-date-input-prefix {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.v-date-input-wrap input[type='date'] {
+  border: none;
+  background: transparent;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.v-select-date {
+  height: 34px;
+  min-width: 142px;
+  font-size: 0.78rem;
 }

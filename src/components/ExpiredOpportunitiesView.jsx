@@ -8,9 +8,12 @@ import {
   CheckCircle2,
   AlertCircle,
   FileSpreadsheet,
-  Printer
+  Printer,
+  Calendar,
+  RotateCcw
 } from 'lucide-react';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
+import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus } from '../services/eventBus';
@@ -28,6 +31,9 @@ export default function ExpiredOpportunitiesView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompanyFilter, setSelectedCompanyFilter] = useState(lockedScope || selectedCompanyScope || 'ALL');
   const [selectedPortalFilter, setSelectedPortalFilter] = useState('ALL');
+  const [dateField, setDateField] = useState('endDate');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
   const [selectedOpp, setSelectedOpp] = useState(null);
@@ -88,6 +94,9 @@ export default function ExpiredOpportunitiesView({
   }, [expiredList, lockedScope]);
 
   const filteredList = useMemo(() => {
+    const fromTs = dateFrom ? OpportunityRepository.parseDateToTimestamp(dateFrom) : null;
+    const toTs = dateTo ? OpportunityRepository.parseDateToTimestamp(dateTo) : null;
+
     return scopedExpired.filter(item => {
       if (selectedCompanyFilter === 'veeluen-solutions') {
         const isVeeluen = (item.recommendedCompany || '').toUpperCase().includes('VEELUEN') ||
@@ -115,9 +124,17 @@ export default function ExpiredOpportunitiesView({
         if (!text.includes(q)) return false;
       }
 
+      if (fromTs !== null || toTs !== null) {
+        const rawDate = dateField === 'publishDate' ? item.publishDate : item.endDate;
+        const itemTs = OpportunityRepository.parseDateToTimestamp(rawDate);
+        if (itemTs === null) return false;
+        if (fromTs !== null && itemTs < fromTs) return false;
+        if (toTs !== null && itemTs > toTs) return false;
+      }
+
       return true;
     });
-  }, [scopedExpired, selectedCompanyFilter, selectedPortalFilter, searchQuery]);
+  }, [scopedExpired, selectedCompanyFilter, selectedPortalFilter, searchQuery, dateField, dateFrom, dateTo]);
 
   const veeluenCount = scopedExpired.filter(i =>
     (i.recommendedCompany || '').toUpperCase().includes('VEELUEN') || i.companyScope === 'veeluen-solutions'
@@ -238,34 +255,95 @@ export default function ExpiredOpportunitiesView({
         )}
       </div>
 
-      <div className="v-toolbar">
-        <div className="v-search-field">
-          <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
-          <input
-            type="text"
-            placeholder="Buscar por número, órgão, objeto ou cidade..."
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-          />
+      <div className="v-toolbar v-toolbar-stacked">
+        <div className="v-toolbar-row">
+          <div className="v-search-field">
+            <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
+            <input
+              type="text"
+              placeholder="Buscar por número, órgão, objeto ou cidade..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <select
+            className="v-select v-select-inline"
+            value={selectedPortalFilter}
+            onChange={e => setSelectedPortalFilter(e.target.value)}
+            aria-label="Filtrar por portal"
+          >
+            <option value="ALL">Todos os portais</option>
+            <option value="SANEAMENTO">Companhias de Saneamento</option>
+            <option value="PREFEITURA">Prefeituras / SAAE</option>
+            <option value="COMPRASGOV">Compras.gov.br</option>
+            <option value="PETRONECT">Petronect</option>
+            <option value="PNCP">PNCP</option>
+          </select>
         </div>
 
-        <select
-          className="v-select v-select-inline"
-          value={selectedPortalFilter}
-          onChange={e => setSelectedPortalFilter(e.target.value)}
-          aria-label="Filtrar por portal"
-        >
-          <option value="ALL">Todos os portais</option>
-          <option value="SANEAMENTO">Companhias de Saneamento</option>
-          <option value="PREFEITURA">Prefeituras / SAAE</option>
-          <option value="COMPRASGOV">Compras.gov.br</option>
-          <option value="PETRONECT">Petronect</option>
-          <option value="PNCP">PNCP</option>
-        </select>
+        <div className="v-date-filter-row">
+          <div className="v-date-controls">
+            <span className="v-date-label">
+              <Calendar size={13} strokeWidth={1.85} />
+              <span>Filtrar por data:</span>
+            </span>
 
-        <span className="v-toolbar-count tabular">
-          {filteredList.length} de {scopedExpired.length}
-        </span>
+            <select
+              className="v-select v-select-inline v-select-date"
+              value={dateField}
+              onChange={(e) => setDateField(e.target.value)}
+              aria-label="Tipo de data"
+            >
+              <option value="endDate">Data de encerramento</option>
+              <option value="publishDate">Data de publicação</option>
+            </select>
+
+            <div className="v-date-range-pair">
+              <label className="v-date-input-wrap">
+                <span className="v-date-input-prefix">De</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  aria-label="Data inicial"
+                />
+              </label>
+
+              <label className="v-date-input-wrap">
+                <span className="v-date-input-prefix">Até</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  aria-label="Data final"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            {(searchQuery.trim() || selectedPortalFilter !== 'ALL' || dateFrom || dateTo) && (
+              <button
+                type="button"
+                className="v-btn v-btn-ghost v-btn-sm"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedPortalFilter('ALL');
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+              >
+                <RotateCcw size={12} />
+                <span>Limpar filtros</span>
+              </button>
+            )}
+
+            <span className="v-toolbar-count tabular">
+              {filteredList.length} de {scopedExpired.length}
+            </span>
+          </div>
+        </div>
       </div>
 
       <div className="v-table-wrap">

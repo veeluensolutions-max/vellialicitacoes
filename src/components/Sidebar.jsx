@@ -15,6 +15,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { OpportunityRepository } from '../services/opportunityRepository';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
 import { sourceRepository } from '../services/sourceRepository';
 import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
@@ -82,9 +83,12 @@ export default function Sidebar({
   };
 
   const lockedScope = permissions?.lockedCompanyScope || null;
+  const activeNonDiscarded = opportunities.filter(
+    (o) => !OpportunityRepository.isDiscardedItem(o)
+  );
   const visibleOpportunities = lockedScope
-    ? opportunities.filter((o) => matchesCompanyScope(o, lockedScope))
-    : opportunities;
+    ? activeNonDiscarded.filter((o) => matchesCompanyScope(o, lockedScope))
+    : activeNonDiscarded;
   const expiredCount = lockedScope
     ? expiredList.filter((o) => matchesCompanyScope(o, lockedScope)).length
     : expiredList.length;

@@ -180,12 +180,19 @@ export default function OpportunityDetailModal({
   const visibleItems = showAllItems ? items : items.slice(0, 6);
 
   const handleDecision = (decisionType) => {
-    const updated = OpportunityService.recordDecision(opp.id, decisionType);
+    const updated = OpportunityService.recordDecision(
+      opp.id,
+      decisionType,
+      decisionType === 'NO-GO' ? 'Descartado pelo usuário (não interessante)' : null
+    );
     setOpp(updated);
     if (Array.isArray(updated?.checklist) && updated.checklist.length > 0) {
       setChecklist(updated.checklist);
     }
     if (onUpdated) onUpdated(updated);
+    if (decisionType === 'NO-GO' && onClose) {
+      onClose();
+    }
   };
 
   const handleToggleChecklistItem = (itemId) => {
@@ -285,11 +292,12 @@ export default function OpportunityDetailModal({
 
                 <button
                   type="button"
-                  onClick={() => handleDecision('NO-GO')}
+                  onClick={() => handleDecision(isDiscarded ? 'EM_ANALISE' : 'NO-GO')}
                   className={`v-btn v-btn-sm ${isDiscarded ? 'v-btn-danger-soft' : 'v-btn-ghost'}`}
+                  title={isDiscarded ? 'Restaurar edital para voltar às buscas' : 'Descartar edital para não aparecer mais nas buscas'}
                 >
                   <XCircle size={13} strokeWidth={1.9} />
-                  <span>Descartar</span>
+                  <span>{isDiscarded ? 'Restaurar às buscas' : 'Descartar'}</span>
                 </button>
               </div>
             )}

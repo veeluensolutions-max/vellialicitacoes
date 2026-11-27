@@ -5,9 +5,12 @@ import {
   CheckCircle2,
   Clock,
   Globe2,
-  Send
+  Send,
+  XCircle,
+  RotateCcw
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { SERVICE_CATALOG } from '../services/semanticEngine';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
@@ -25,6 +28,7 @@ export default function RadarConsolidatedView({
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
   const [isDigestModalOpen, setIsDigestModalOpen] = useState(false);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
+  const [lastDiscarded, setLastDiscarded] = useState(null);
 
   const lockedScope = permissions?.lockedCompanyScope || null;
   const effectiveScope = lockedScope || selectedCompanyScope;
@@ -40,9 +44,13 @@ export default function RadarConsolidatedView({
     return unsub;
   }, []);
 
+  // Oculta editais descartados de todas as visões e contagens do Radar
+  const nonDiscardedOpportunities = opportunities.filter(
+    (o) => !OpportunityRepository.isDiscardedItem(o)
+  );
   const scopedOpportunities = lockedScope
-    ? opportunities.filter((o) => matchesCompanyScope(o, lockedScope))
-    : opportunities;
+    ? nonDiscardedOpportunities.filter((o) => matchesCompanyScope(o, lockedScope))
+    : nonDiscardedOpportunities;
 
   const veeluenServices = SERVICE_CATALOG.filter(s => s.company === 'Veeluen Solutions');
   const excelenciaServices = SERVICE_CATALOG.filter(s => s.company === 'Excelência Ambiental');
@@ -89,6 +97,21 @@ export default function RadarConsolidatedView({
     if (!canDecide) return;
     const nextDecision = isParticipating(opp) ? 'EM_ANALISE' : 'GO';
     OpportunityService.recordDecision(opp.id, nextDecision);
+    reloadData();
+  };
+
+  const handleDiscardOpportunity = (e, opp) => {
+    e.stopPropagation();
+    if (!canDecide) return;
+    OpportunityService.recordDecision(opp.id, 'NO-GO', 'Descartado pelo usuário (não interessante)');
+    setLastDiscarded({ id: opp.id, number: opp.number, client: opp.client });
+    reloadData();
+  };
+
+  const handleUndoDiscard = () => {
+    if (!lastDiscarded) return;
+    OpportunityService.recordDecision(lastDiscarded.id, 'EM_ANALISE');
+    setLastDiscarded(null);
     reloadData();
   };
 
@@ -143,6 +166,23 @@ export default function RadarConsolidatedView({
 
   return (
     <div className="v-page">
+      {lastDiscarded && (
+        <div className="v-banner v-banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <span>
+            Edital <strong className="mono">#{lastDiscarded.number}</strong> ({lastDiscarded.client}) descartado — não aparecerá mais nas buscas.
+          </span>
+          <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+            <button type="button" className="v-btn v-btn-secondary v-btn-sm" onClick={handleUndoDiscard}>
+              <RotateCcw size={12} />
+              <span>Desfazer</span>
+            </button>
+            <button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={() => setLastDiscarded(null)}>
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Cabeçalho da Página */}
       <div className="v-page-header">
         <div>
@@ -397,14 +437,24 @@ export default function RadarConsolidatedView({
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
                             {canDecide ? (
-                              <button
-                                type="button"
-                                onClick={(e) => handleToggleConcorrer(e, opp)}
-                                className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
-                              >
-                                <CheckCircle2 size={12} strokeWidth={1.9} />
-                                <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleToggleConcorrer(e, opp)}
+                                  className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
+                                >
+                                  <CheckCircle2 size={12} strokeWidth={1.9} />
+                                  <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDiscardOpportunity(e, opp)}
+                                  className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
+                                  title="Descartar edital (ocultar das buscas)"
+                                >
+                                  <XCircle size={14} strokeWidth={1.75} />
+                                </button>
+                              </>
                             ) : participating ? (
                               <span className="v-tag v-tag-success">Concorrendo</span>
                             ) : null}

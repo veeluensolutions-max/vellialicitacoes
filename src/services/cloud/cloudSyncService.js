@@ -48,7 +48,7 @@ class CloudSyncService {
           this.lastLatencyMs = parsed.lastLatencyMs || 0;
         }
       }
-    } catch {}
+    } catch { }
 
     if (supabaseClient.isConfigured()) {
       this.status = CLOUD_SYNC_STATUS.CONNECTED;
@@ -66,7 +66,7 @@ class CloudSyncService {
           lastLatencyMs: this.lastLatencyMs
         }));
       }
-    } catch {}
+    } catch { }
   }
 
   getState() {
@@ -116,15 +116,15 @@ class CloudSyncService {
     this.pullRemoteChanges().catch(err => {
       console.warn('[CloudSync] Falha suave na sincronização inicial:', err.message);
     });
-    sourceRepository.syncWithCloud().catch(() => {});
-    authAccessService.syncWithCloud().catch(() => {});
+    sourceRepository.syncWithCloud().catch(() => { });
+    authAccessService.syncWithCloud().catch(() => { });
 
     // Inicia o timer periódico de fallback
     const intervalMs = Math.max(this.pollIntervalSeconds * 1000, 10000);
     this.timerId = setInterval(() => {
       this.pullRemoteChanges().catch(e => console.warn('[CloudSync] Erro no polling de nuvem:', e.message));
-      sourceRepository.syncWithCloud().catch(() => {});
-      authAccessService.syncWithCloud().catch(() => {});
+      sourceRepository.syncWithCloud().catch(() => { });
+      authAccessService.syncWithCloud().catch(() => { });
     }, intervalMs);
   }
 
@@ -193,7 +193,7 @@ class CloudSyncService {
 
     try {
       const startTime = Date.now();
-      const remoteOpps = await supabaseClient.fetchOpportunities(100);
+      const remoteOpps = await supabaseClient.fetchOpportunities(500);
       const latencyMs = Date.now() - startTime;
       this.lastLatencyMs = latencyMs;
 

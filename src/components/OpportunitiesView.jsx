@@ -9,9 +9,11 @@ import {
   Globe2,
   XCircle,
   FileSpreadsheet,
-  Printer
+  Printer,
+  Calendar
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
+import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
@@ -19,6 +21,20 @@ import NewOpportunityModal from './NewOpportunityModal';
 import PncpIntegrationModal from './PncpIntegrationModal';
 import OpportunityDetailModal from './OpportunityDetailModal';
 import './OpportunitiesView.css';
+
+function toIsoDateStr(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysIso(daysOffset) {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + daysOffset);
+  return toIsoDateStr(d);
+}
 
 export default function OpportunitiesView({
   selectedCompanyScope = 'ALL',
@@ -44,6 +60,11 @@ export default function OpportunitiesView({
     return 'ALL';
   });
   const [decisionFilter, setDecisionFilter] = useState('ALL');
+  const [dateField, setDateField] = useState('endDate'); // 'endDate' | 'publishDate'
+  const [datePreset, setDatePreset] = useState('ALL'); // 'ALL' | 'TODAY' | 'NEXT_7' | 'NEXT_15' | 'NEXT_30' | 'LAST_7' | 'CUSTOM'
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [lastDiscarded, setLastDiscarded] = useState(null);
 
   useEffect(() => {
     if (externalSearchQuery !== undefined) {
@@ -100,20 +121,64 @@ export default function OpportunitiesView({
   };
 
   const isDiscarded = (opp) => {
-    return opp.decision === 'NO-GO' || opp.status === 'Descartada' || opp.status === 'No-Go';
+    return OpportunityRepository.isDiscardedItem(opp);
   };
 
   const handleQuickDecision = (e, opp, decisionType) => {
     e.stopPropagation();
     if (!canDecide) return;
-    OpportunityService.recordDecision(opp.id, decisionType);
+    if (decisionType === 'NO-GO') {
+      OpportunityService.recordDecision(opp.id, 'NO-GO', 'Descartado pelo usuário (não interessante)');
+      setLastDiscarded({ id: opp.id, number: opp.number, client: opp.client });
+    } else {
+      OpportunityService.recordDecision(opp.id, decisionType);
+      if (lastDiscarded?.id === opp.id) setLastDiscarded(null);
+    }
     reloadData();
+  };
+
+  const handleUndoDiscard = () => {
+    if (!lastDiscarded) return;
+    OpportunityService.recordDecision(lastDiscarded.id, 'EM_ANALISE');
+    setLastDiscarded(null);
+    reloadData();
+  };
+
+  const handleDatePresetChange = (preset) => {
+    setDatePreset(preset);
+    if (preset === 'ALL') {
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'TODAY') {
+      const today = addDaysIso(0);
+      setDateFrom(today);
+      setDateTo(today);
+    } else if (preset === 'NEXT_7') {
+      setDateField('endDate');
+      setDateFrom(addDaysIso(0));
+      setDateTo(addDaysIso(7));
+    } else if (preset === 'NEXT_15') {
+      setDateField('endDate');
+      setDateFrom(addDaysIso(0));
+      setDateTo(addDaysIso(15));
+    } else if (preset === 'NEXT_30') {
+      setDateField('endDate');
+      setDateFrom(addDaysIso(0));
+      setDateTo(addDaysIso(30));
+    } else if (preset === 'LAST_7') {
+      setDateField('publishDate');
+      setDateFrom(addDaysIso(-7));
+      setDateTo(addDaysIso(0));
+    }
   };
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setFilterPortal('ALL');
     setDecisionFilter('ALL');
+    setDatePreset('ALL');
+    setDateFrom('');
+    setDateTo('');
     if (lockedScope) {
       setFilterCompany(
         lockedScope === 'excelencia-ambiental' ? 'Excelência Ambiental' : 'Veeluen Solutions'
@@ -128,7 +193,23 @@ export default function OpportunitiesView({
     ? opportunities.filter((item) => matchesCompanyScope(item, lockedScope))
     : opportunities;
 
+  // Editais descartados ficam ocultos de todas as buscas padrão e contagens ativas
+  const activeScopedOpportunities = scopedOpportunities.filter((item) => !isDiscarded(item));
+  const discardedCount = scopedOpportunities.length - activeScopedOpportunities.length;
+
+  const fromTs = dateFrom ? OpportunityRepository.parseDateToTimestamp(dateFrom) : null;
+  const toTs = dateTo ? OpportunityRepository.parseDateToTimestamp(dateTo) : null;
+
   const filteredList = scopedOpportunities.filter((item) => {
+    const discarded = isDiscarded(item);
+
+    // Por padrão, editais descartados nunca aparecem nas buscas (somente quando o filtro "Descartados" for escolhido)
+    if (decisionFilter === 'DESCARTADOS') {
+      if (!discarded) return false;
+    } else {
+      if (discarded) return false;
+    }
+
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -169,19 +250,33 @@ export default function OpportunitiesView({
     }
 
     if (decisionFilter === 'CONCORRER' && !isParticipating(item)) return false;
-    if (decisionFilter === 'DESCARTADOS' && !isDiscarded(item)) return false;
-    if (decisionFilter === 'ANALISE' && (isParticipating(item) || isDiscarded(item))) return false;
+    if (decisionFilter === 'ANALISE' && isParticipating(item)) return false;
     if (decisionFilter === 'URGENTES' && (typeof item.daysLeft !== 'number' || item.daysLeft > 3)) return false;
+
+    // Filtro por intervalo de datas (Encerramento ou Publicação)
+    if (fromTs !== null || toTs !== null) {
+      const rawDate = dateField === 'publishDate' ? item.publishDate : item.endDate;
+      const itemTs = OpportunityRepository.parseDateToTimestamp(rawDate);
+      if (itemTs === null) return false;
+      if (fromTs !== null && itemTs < fromTs) return false;
+      if (toTs !== null && itemTs > toTs) return false;
+    }
 
     return true;
   });
 
-  const totalCount = scopedOpportunities.length;
-  const veeluenCount = scopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany).length;
-  const excelenciaCount = scopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
-  const participatingCount = scopedOpportunities.filter(isParticipating).length;
-  const urgent72hCount = scopedOpportunities.filter(o => typeof o.daysLeft === 'number' && o.daysLeft <= 3).length;
-  const hasActiveFilters = filterPortal !== 'ALL' || (!lockedScope && filterCompany !== 'ALL') || decisionFilter !== 'ALL' || Boolean(searchQuery.trim());
+  const totalCount = activeScopedOpportunities.length;
+  const veeluenCount = activeScopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany).length;
+  const excelenciaCount = activeScopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
+  const participatingCount = activeScopedOpportunities.filter(isParticipating).length;
+  const urgent72hCount = activeScopedOpportunities.filter(o => typeof o.daysLeft === 'number' && o.daysLeft <= 3).length;
+  const hasActiveFilters =
+    filterPortal !== 'ALL' ||
+    (!lockedScope && filterCompany !== 'ALL') ||
+    decisionFilter !== 'ALL' ||
+    Boolean(searchQuery.trim()) ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
 
   const handleExportCsv = () => {
     ExportReportService.exportOpportunitiesToCsv(filteredList, {
@@ -207,6 +302,23 @@ export default function OpportunitiesView({
 
   return (
     <div className="v-page">
+      {lastDiscarded && (
+        <div className="v-banner v-banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <span>
+            Edital <strong className="mono">#{lastDiscarded.number}</strong> ({lastDiscarded.client}) descartado — não aparecerá mais nas buscas.
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <button type="button" className="v-btn v-btn-secondary v-btn-sm" onClick={handleUndoDiscard}>
+              <RotateCcw size={12} />
+              <span>Desfazer</span>
+            </button>
+            <button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={() => setLastDiscarded(null)}>
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="v-page-header">
         <div>
           <h1 className="v-page-title">Editais Abertos</h1>
@@ -324,66 +436,132 @@ export default function OpportunitiesView({
         </div>
       </div>
 
-      {/* Barra de Filtros */}
-      <div className="v-toolbar">
-        <div className="v-search-field">
-          <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
-          <input
-            type="text"
-            placeholder="Filtrar por número, órgão, objeto, serviço ou cidade..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="v-btn-ghost"
-              onClick={() => setSearchQuery('')}
-              aria-label="Limpar texto"
-            >
-              <RotateCcw size={13} />
-            </button>
-          )}
+      {/* Barra de Filtros + Filtro por Datas */}
+      <div className="v-toolbar v-toolbar-stacked">
+        <div className="v-toolbar-row">
+          <div className="v-search-field">
+            <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
+            <input
+              type="text"
+              placeholder="Filtrar por número, órgão, objeto, serviço ou cidade..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="v-btn-ghost"
+                onClick={() => setSearchQuery('')}
+                aria-label="Limpar texto"
+              >
+                <RotateCcw size={13} />
+              </button>
+            )}
+          </div>
+
+          <select
+            className="v-select v-select-inline"
+            value={filterPortal}
+            onChange={(e) => setFilterPortal(e.target.value)}
+            aria-label="Filtrar por portal"
+          >
+            <option value="ALL">Todos os portais</option>
+            <option value="SANEAMENTO">Companhias de Saneamento</option>
+            <option value="PREFEITURA">Prefeituras &amp; SAAEs</option>
+            <option value="PLATAFORMAS_MUNICIPAIS">Portal Compras Públicas / BLL / BB</option>
+            <option value="Compras.gov.br">Compras.gov.br</option>
+            <option value="Petronect">Petronect (Petrobras)</option>
+            <option value="PNCP">PNCP Direto</option>
+          </select>
+
+          <select
+            className="v-select v-select-inline"
+            value={decisionFilter}
+            onChange={(e) => setDecisionFilter(e.target.value)}
+            aria-label="Filtrar por decisão"
+          >
+            <option value="ALL">Ativos nas buscas ({totalCount})</option>
+            <option value="CONCORRER">Para concorrer ({participatingCount})</option>
+            <option value="URGENTES">Urgentes ≤ 72h ({urgent72hCount})</option>
+            <option value="ANALISE">Em análise</option>
+            <option value="DESCARTADOS">Descartados / Ocultos ({discardedCount})</option>
+          </select>
         </div>
 
-        <select
-          className="v-select v-select-inline"
-          value={filterPortal}
-          onChange={(e) => setFilterPortal(e.target.value)}
-          aria-label="Filtrar por portal"
-        >
-          <option value="ALL">Todos os portais</option>
-          <option value="SANEAMENTO">Companhias de Saneamento</option>
-          <option value="PREFEITURA">Prefeituras & SAAEs</option>
-          <option value="PLATAFORMAS_MUNICIPAIS">Portal Compras Públicas / BLL / BB</option>
-          <option value="Compras.gov.br">Compras.gov.br</option>
-          <option value="Petronect">Petronect (Petrobras)</option>
-          <option value="PNCP">PNCP Direto</option>
-        </select>
+        <div className="v-date-filter-row">
+          <div className="v-date-controls">
+            <span className="v-date-label">
+              <Calendar size={13} strokeWidth={1.85} />
+              <span>Filtrar por data:</span>
+            </span>
 
-        <select
-          className="v-select v-select-inline"
-          value={decisionFilter}
-          onChange={(e) => setDecisionFilter(e.target.value)}
-          aria-label="Filtrar por decisão"
-        >
-          <option value="ALL">Todas as situações</option>
-          <option value="CONCORRER">Para concorrer ({participatingCount})</option>
-          <option value="URGENTES">Urgentes ≤ 72h ({urgent72hCount})</option>
-          <option value="ANALISE">Em análise</option>
-          <option value="DESCARTADOS">Descartados</option>
-        </select>
+            <select
+              className="v-select v-select-inline v-select-date"
+              value={dateField}
+              onChange={(e) => setDateField(e.target.value)}
+              aria-label="Tipo de data"
+            >
+              <option value="endDate">Data de encerramento</option>
+              <option value="publishDate">Data de publicação</option>
+            </select>
 
-        {hasActiveFilters && (
-          <button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={handleResetFilters}>
-            <RotateCcw size={12} />
-            <span>Limpar</span>
-          </button>
-        )}
+            <select
+              className="v-select v-select-inline v-select-date"
+              value={datePreset}
+              onChange={(e) => handleDatePresetChange(e.target.value)}
+              aria-label="Período rápido"
+            >
+              <option value="ALL">Qualquer período</option>
+              <option value="TODAY">Hoje</option>
+              <option value="NEXT_7">Próximos 7 dias</option>
+              <option value="NEXT_15">Próximos 15 dias</option>
+              <option value="NEXT_30">Próximos 30 dias</option>
+              <option value="LAST_7">Publicados (últimos 7d)</option>
+              <option value="CUSTOM">Período personalizado</option>
+            </select>
 
-        <span className="v-toolbar-count tabular">
-          {filteredList.length} de {totalCount}
-        </span>
+            <div className="v-date-range-pair">
+              <label className="v-date-input-wrap">
+                <span className="v-date-input-prefix">De</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setDatePreset(e.target.value || dateTo ? 'CUSTOM' : 'ALL');
+                  }}
+                  aria-label="Data inicial"
+                />
+              </label>
+
+              <label className="v-date-input-wrap">
+                <span className="v-date-input-prefix">Até</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setDatePreset(dateFrom || e.target.value ? 'CUSTOM' : 'ALL');
+                  }}
+                  aria-label="Data final"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            {hasActiveFilters && (
+              <button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={handleResetFilters}>
+                <RotateCcw size={12} />
+                <span>Limpar filtros</span>
+              </button>
+            )}
+
+            <span className="v-toolbar-count tabular">
+              {filteredList.length} de {decisionFilter === 'DESCARTADOS' ? discardedCount : totalCount}
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Tabela Principal */}
@@ -488,26 +666,38 @@ export default function OpportunitiesView({
 
                       <td onClick={(e) => e.stopPropagation()}>
                         {canDecide ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          discarded ? (
                             <button
                               type="button"
-                              onClick={(e) => handleQuickDecision(e, opp, participating ? 'EM_ANALISE' : 'GO')}
-                              className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
-                              title="Marcar edital para concorrer"
+                              onClick={(e) => handleQuickDecision(e, opp, 'EM_ANALISE')}
+                              className="v-btn v-btn-secondary v-btn-sm"
+                              title="Restaurar este edital para voltar a aparecer nas buscas"
                             >
-                              <CheckCircle2 size={12} strokeWidth={1.9} />
-                              <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
+                              <RotateCcw size={12} strokeWidth={1.9} />
+                              <span>Restaurar</span>
                             </button>
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickDecision(e, opp, participating ? 'EM_ANALISE' : 'GO')}
+                                className={`v-btn v-btn-sm ${participating ? 'v-btn-success-solid' : 'v-btn-secondary'}`}
+                                title="Marcar edital para concorrer"
+                              >
+                                <CheckCircle2 size={12} strokeWidth={1.9} />
+                                <span>{participating ? 'Concorrendo' : 'Concorrer'}</span>
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={(e) => handleQuickDecision(e, opp, discarded ? 'EM_ANALISE' : 'NO-GO')}
-                              className={`v-btn v-btn-sm v-btn-icon ${discarded ? 'v-btn-danger-soft' : 'v-btn-ghost'}`}
-                              title={discarded ? 'Remover descarte' : 'Descartar edital'}
-                            >
-                              <XCircle size={14} strokeWidth={1.75} />
-                            </button>
-                          </div>
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickDecision(e, opp, 'NO-GO')}
+                                className="v-btn v-btn-sm v-btn-icon v-btn-ghost"
+                                title="Descartar edital — não aparecerá mais nas buscas"
+                              >
+                                <XCircle size={14} strokeWidth={1.75} />
+                              </button>
+                            </div>
+                          )
                         ) : (
                           <span
                             className={`v-tag ${participating ? 'v-tag-success' : discarded ? 'v-tag-warning' : ''}`}
