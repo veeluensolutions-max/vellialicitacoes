@@ -34,28 +34,43 @@
 .brand-wrapper {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   cursor: pointer;
   min-width: 0;
 }
 
 .brand-logo-box {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: #FFFFFF;
-  padding: 2px;
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #06215C;
+  border: 1px solid rgba(94, 234, 212, 0.3);
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  box-shadow:
+    0 4px 12px -2px rgba(2, 132, 199, 0.45),
+    0 0 12px -2px rgba(20, 184, 166, 0.25);
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.brand-wrapper:hover .brand-logo-box {
+  transform: scale(1.04);
+  border-color: rgba(94, 234, 212, 0.6);
+  box-shadow:
+    0 6px 16px -2px rgba(14, 165, 233, 0.58),
+    0 0 16px -2px rgba(20, 184, 166, 0.4);
 }
 
 .brand-logo-box img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  transform: scale(1.22);
   display: block;
 }
 
@@ -63,21 +78,22 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 1px;
+  gap: 2px;
 }
 
 .brand-title-row {
   display: flex;
-  align-items: baseline;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
 }
 
 .brand-title-main {
   font-family: var(--font-heading);
-  font-size: 0.96rem;
+  font-size: 1.04rem;
   font-weight: 800;
   letter-spacing: 0.03em;
   color: #FFFFFF;
+  line-height: 1;
 }
 
 .brand-tag {
@@ -89,7 +105,7 @@
 }
 
 .brand-subtitle {
-  font-size: 0.69rem;
+  font-size: 0.7rem;
   color: var(--text-sidebar-muted);
   white-space: nowrap;
   overflow: hidden;
