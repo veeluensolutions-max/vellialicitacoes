@@ -6,6 +6,7 @@ const TAB_TITLES = {
   radar: 'Radar de Serviços',
   oportunidades: 'Editais Abertos',
   vencidas: 'Licitações Vencidas',
+  chat: 'Chat da Equipe',
   portais: 'Portais Conectados',
   acessos: 'Acessos & Logins'
 };

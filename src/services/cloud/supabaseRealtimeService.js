@@ -144,6 +144,11 @@ class SupabaseRealtimeService {
             event: '*',
             schema: 'public',
             table: 'connected_portals'
+          },
+          {
+            event: '*',
+            schema: 'public',
+            table: 'internal_chat_messages'
           }
         ]
       }
@@ -232,6 +237,12 @@ class SupabaseRealtimeService {
     if (table === 'connected_portals') {
       sourceRepository.applyRealtimeChange(eventType, record, old_record);
       logService.addLog(LogType.SYNC, `Realtime: Atualização de portal conectado recebida (${eventType}).`);
+      this.emitStatus();
+      return;
+    }
+
+    if (table === 'internal_chat_messages') {
+      EventBus.emit('vellia-chat-postgres-change', { eventType, record, oldRecord: old_record });
       this.emitStatus();
       return;
     }

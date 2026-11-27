@@ -11,12 +11,14 @@ import {
   PanelLeftOpen,
   CheckCircle2,
   Sun,
-  Moon
+  Moon,
+  MessageSquare
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
 import { sourceRepository } from '../services/sourceRepository';
 import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
+import { internalChatService } from '../services/internalChatService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import './Sidebar.css';
 
@@ -39,6 +41,7 @@ export default function Sidebar({
   const [expiredList, setExpiredList] = useState(() => ExpiredOpportunitiesService.listAll());
   const [activePortalsCount, setActivePortalsCount] = useState(() => sourceRepository.getActive().length);
   const [loginsCount, setLoginsCount] = useState(() => authAccessService.getUsers().length);
+  const [chatUnreadTick, setChatUnreadTick] = useState(0);
 
   useEffect(() => {
     const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, () => {
@@ -53,11 +56,19 @@ export default function Sidebar({
     const unsubUsers = EventBus.subscribe('vellia-access-users-updated', () => {
       setLoginsCount(authAccessService.getUsers().length);
     });
+    const unsubChat = EventBus.subscribe('vellia-chat-updated', () => {
+      setChatUnreadTick((t) => t + 1);
+    });
+    const unsubUnread = EventBus.subscribe('vellia-chat-unread-changed', () => {
+      setChatUnreadTick((t) => t + 1);
+    });
     return () => {
       if (typeof unsubOpps === 'function') unsubOpps();
       if (typeof unsubExpired === 'function') unsubExpired();
       if (typeof unsubSources === 'function') unsubSources();
       if (typeof unsubUsers === 'function') unsubUsers();
+      if (typeof unsubChat === 'function') unsubChat();
+      if (typeof unsubUnread === 'function') unsubUnread();
     };
   }, []);
 
@@ -83,10 +94,21 @@ export default function Sidebar({
     (o) => o.decision === 'GO' || o.status === 'Participando' || o.status === 'Interessante' || o.status === 'Go'
   ).length;
 
+  void chatUnreadTick;
+  const chatUnreadCount = currentUser?.id
+    ? internalChatService.getTotalUnreadCount(currentUser.id, lockedScope)
+    : 0;
+
   const primaryNav = [
     { id: 'radar', label: 'Radar de Serviços', icon: Compass },
     { id: 'oportunidades', label: 'Editais Abertos', icon: FileText, badge: String(totalEditais) },
-    { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) }
+    { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) },
+    {
+      id: 'chat',
+      label: 'Chat da Equipe',
+      icon: MessageSquare,
+      badge: chatUnreadCount > 0 ? String(chatUnreadCount) : undefined
+    }
   ];
 
   const canManageAccess = permissions ? permissions.canManageAccess === true : true;

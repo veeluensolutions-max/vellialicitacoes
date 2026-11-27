@@ -6,8 +6,10 @@ import ExpiredOpportunitiesView from './components/ExpiredOpportunitiesView';
 import RadarConsolidatedView from './components/RadarConsolidatedView';
 import ConnectedPortalsView from './components/ConnectedPortalsView';
 import AccessManagementView from './components/AccessManagementView';
+import TeamChatView from './components/TeamChatView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
+import { internalChatService } from './services/internalChatService';
 import { OpportunityService } from './services/opportunityService';
 import { opportunityRepository } from './services/opportunityRepository';
 import { MultiSourceSyncManager } from './services/multisource/multiSourceSyncManager';
@@ -103,18 +105,21 @@ export default function App() {
     }
   };
 
-  // Monitoramento em background dos portais (somente após autenticação)
+  // Monitoramento em background dos portais e chat (somente após autenticação)
   useEffect(() => {
     if (!currentUser) return;
     opportunityRepository.purgeDemoData();
     cloudSyncService.start(20);
     pncpContinuousIngestionWorker.start(10);
+    internalChatService.setActiveContext({ userId: currentUser.id });
+    internalChatService.startPolling(12);
 
     return () => {
       pncpContinuousIngestionWorker.pause();
       petronectContinuousIngestionWorker.pause();
       comprasGovContinuousIngestionWorker.pause();
       cloudSyncService.stop();
+      internalChatService.stopPolling();
     };
   }, [currentUser]);
 
@@ -255,6 +260,11 @@ export default function App() {
             <ExpiredOpportunitiesView
               selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
+              permissions={permissions}
+            />
+          ) : activeTab === 'chat' ? (
+            <TeamChatView
+              currentUser={currentUser}
               permissions={permissions}
             />
           ) : activeTab === 'portais' ? (
