@@ -48,15 +48,21 @@ import { OpportunityRepository } from '../src/services/opportunityRepository.js'
 // 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
 // ============================================================================
 
-test('Catálogo V2: apenas source-pncp inicia como ativa; nenhuma fonte não validada é marcada ativa', () => {
+test('Catálogo V2: somente fontes oficialmente validadas (PNCP e Compras.gov.br) estão ativas; nenhum candidato é marcado ativo', () => {
   const activeSources = CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.ATIVA);
-  assert.equal(activeSources.length, 1);
-  assert.equal(activeSources[0].id, 'source-pncp');
+  const activeIds = activeSources.map((s) => s.id).sort();
+  assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp']);
 
-  const unvalidatedActiveFlag = CANONICAL_V2_SOURCES.filter(
-    (s) => s.status !== SOURCE_STATUS.ATIVA && s.isActive === true
+  // Todos os candidatos (ex.: PE-Integrado, BLL, BNC, Licitanet, Licitar Digital, PCP, BB, Petronect, Websupply)
+  // devem permanecer a_validar ou disponivel_manualmente com isActive === false
+  const nonValidated = CANONICAL_V2_SOURCES.filter(
+    (s) => s.id !== 'source-pncp' && s.id !== 'source-comprasgov'
   );
-  assert.equal(unvalidatedActiveFlag.length, 0);
+  assert.equal(nonValidated.length, 12);
+  for (const cand of nonValidated) {
+    assert.notEqual(cand.status, SOURCE_STATUS.ATIVA, `Candidato não validado não pode ser ativo: ${cand.id}`);
+    assert.equal(cand.isActive, false, `Candidato não validado não pode ter isActive=true: ${cand.id}`);
+  }
 });
 
 test('Catálogo V2: plataformas municipais desmembradas e todas as fontes/compradores da 1ª onda presentes', () => {
@@ -336,13 +342,14 @@ test('Utilitários de Retry-After e backoff exponencial', () => {
 // 4. FEATURE FLAGS E REGRESSÃO DOS MÓDULOS EXISTENTES
 // ============================================================================
 
-test('Feature Flags: padrões seguros da Fase 1 (browserHeavyWorkers=false, v2SourceCatalog=true, fases 2-6=false)', () => {
+test('Feature Flags: padrões seguros das Fases 1 e 2 (browserHeavyWorkers=false, Fases 3-6=false)', () => {
   const flags = getFeatureFlags();
   assert.equal(DEFAULT_FEATURE_FLAGS.v2SourceCatalog, true);
   assert.equal(DEFAULT_FEATURE_FLAGS.browserHeavyWorkers, false);
+  assert.equal(DEFAULT_FEATURE_FLAGS.v2DirectPublicAdapters, true);
   assert.equal(flags.v2SourceCatalog, true);
   assert.equal(flags.browserHeavyWorkers, false);
-  assert.equal(isFeatureEnabled('v2DirectPublicAdapters'), false);
+  assert.equal(isFeatureEnabled('v2DirectPublicAdapters'), true);
   assert.equal(isFeatureEnabled('v2QualificationEngine'), false);
   assert.equal(isFeatureEnabled('v2FutureRadar'), false);
   assert.equal(isFeatureEnabled('v2PrivateProcurement'), false);

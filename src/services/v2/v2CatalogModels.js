@@ -76,7 +76,11 @@ export const VALUE_STATUS = Object.freeze({
 });
 
 /**
- * Catálogo inicial canônico de FONTES/CONECTORES (somente PNCP inicia como 'ativa')
+ * Catálogo canônico de FONTES/CONECTORES após validação oficial da Fase 2 (2026-11-28):
+ * - Validados com documentação oficial OpenAPI 3.1.0 + consulta real permitida: PNCP e Compras.gov.br (server-side).
+ * - TODOS os candidatos (PE-Integrado, BLL, BNC, Licitanet, Licitar Digital, Portal de Compras Públicas,
+ *   Licitações-e BB, Petronect, Websupply) permanecem estritamente como 'a_validar' (isActive: false).
+ * - Plataformas privadas B2B permanecem como 'disponivel_manualmente' (isActive: false).
  */
 export const CANONICAL_V2_SOURCES = Object.freeze([
   {
@@ -86,9 +90,12 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     shortName: 'PNCP',
     sourceType: 'public_api',
     category: 'API_PUBLICA_NACIONAL',
-    baseUrl: 'https://pncp.gov.br',
-    docsUrl: 'https://www.gov.br/pncp/pt-br/acesso-a-informacao/dados-abertos',
-    method: 'API pública oficial REST (CORS liberado)',
+    baseUrl: 'https://pncp.gov.br/api/consulta/v1',
+    docsUrl: 'https://pncp.gov.br/api/consulta/swagger-ui/index.html',
+    openApiUrl: 'https://pncp.gov.br/api/consulta/v3/api-docs',
+    method: 'API pública oficial REST v1 (OpenAPI 3.1.0, CORS liberado, sem API Key)',
+    executionMode: 'browser_and_server',
+    corsAllowed: true,
     status: SOURCE_STATUS.ATIVA,
     priority: 'P1',
     uf: 'BR',
@@ -96,26 +103,31 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     scheduleCron: '0 10,15,20 * * *',
     scheduleIntervalMinutes: 300,
     isActive: true,
-    termsNotes: 'Única fonte com coleta automatizada validada na Fase 0 (api/search, api/consulta/v1 e api/pncp/v1).'
+    termsCheckedAt: '2026-11-28T14:22:37Z',
+    termsNotes: 'Validado em 2026-11-28 via OpenAPI oficial (HTTP 200), /api/consulta/v1/contratacoes/publicacao (HTTP 200, CORS *), /contratacoes/proposta (HTTP 204 vazio) e /api/pncp/v1/.../arquivos (HTTP 200).'
   },
   {
     id: 'source-comprasgov',
     slug: 'comprasgov',
-    name: 'Compras.gov.br (Dados Abertos)',
+    name: 'Compras.gov.br (Dados Abertos MGI)',
     shortName: 'Compras.gov.br',
     sourceType: 'public_api',
     category: 'API_PUBLICA_FEDERAL',
-    baseUrl: 'https://www.gov.br/compras/pt-br',
-    docsUrl: 'https://www.gov.br/compras/pt-br/cidadao/portal-de-dados-abertos/documentacao-interativa-da-api-de-dados-abertos',
-    method: 'API Dados Abertos (a validar conector direto na Fase 2; hoje coberto via PNCP)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    baseUrl: 'https://dadosabertos.compras.gov.br',
+    docsUrl: 'https://dadosabertos.compras.gov.br/swagger-ui/index.html',
+    openApiUrl: 'https://dadosabertos.compras.gov.br/v3/api-docs',
+    method: 'API Dados Abertos MGI REST (OpenAPI 3.1.0, sem API Key, execução server-side por ausência de CORS)',
+    executionMode: 'server_only',
+    corsAllowed: false,
+    status: SOURCE_STATUS.ATIVA,
     priority: 'P1',
     uf: 'BR',
     esfera: 'F',
     scheduleCron: '0 10,15,20 * * *',
     scheduleIntervalMinutes: 300,
-    isActive: false,
-    termsNotes: 'Coletor atual filtra sobre PNCP; API Dados Abertos direta será validada na Fase 2.'
+    isActive: true,
+    termsCheckedAt: '2026-11-28T14:22:39Z',
+    termsNotes: 'Validado em 2026-11-28 via OpenAPI oficial (HTTP 200), /modulo-contratacoes/1_consultarContratacoes_PNCP_14133 (HTTP 200) e 1.1_..._Id (HTTP 200). CORS ausente: executa apenas no robô server-side.'
   },
   {
     id: 'source-pe-integrado',
@@ -376,3 +388,60 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-porto-recife', slug: 'porto-do-recife', legalName: 'Porto do Recife S.A.', tradeName: 'Porto do Recife', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.portodorecife.pe.gov.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-pe-integrado'], notes: '1ª onda V2 — monitoramento ambiental, ruído e efluentes.' },
   { id: 'buyer-prefeituras-saaes', slug: 'prefeituras-saaes', legalName: 'Prefeituras Municipais & SAAEs (Cobertura PNCP)', tradeName: 'Prefeituras & SAAEs', groupName: 'Municípios Brasileiros', segment: 'PREFEITURA_SAAE', city: 'Nacional (5.570 municípios)', uf: 'BR', esfera: 'M', priority: 'P1', officialUrl: 'https://pncp.gov.br/app/editais', supplierStatus: 'nao_aplicavel', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-compras-publicas', 'source-bll-compras', 'source-bnc-compras', 'source-licitanet', 'source-licitar-digital'], notes: 'Municípios específicos podem ser cadastrados como compradores individuais vinculados ao PNCP e plataformas municipais.' }
 ]);
+
+export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
+  'source-pncp',
+  'source-comprasgov'
+]);
+
+/**
+ * Gera payload de seed idempotente de fontes, compradores e vínculos buyer_sources.
+ * - `allToValidate: true` gera todas as fontes em 'a_validar' (ou 'disponivel_manualmente' para privadas)
+ *   para inicialização conservadora antes da validação oficial.
+ * - `allToValidate: false` (padrão pós-Fase 2) mantém somente PNCP e Compras.gov.br como 'ativa'
+ *   e garante que NENHUM candidato seja marcado ativo.
+ */
+export function buildIdempotentCatalogSeed({ allToValidate = false } = {}) {
+  const sources = CANONICAL_V2_SOURCES.map((src) => {
+    const isValidated = !allToValidate && VALIDATED_PUBLIC_SOURCE_IDS.includes(src.id);
+    const status = isValidated
+      ? SOURCE_STATUS.ATIVA
+      : src.sourceType === 'private_platform'
+        ? (src.status === SOURCE_STATUS.A_VALIDAR ? SOURCE_STATUS.A_VALIDAR : SOURCE_STATUS.DISPONIVEL_MANUALMENTE)
+        : SOURCE_STATUS.A_VALIDAR;
+
+    return {
+      ...src,
+      status,
+      isActive: isValidated
+    };
+  });
+
+  const buyers = CANONICAL_V2_BUYERS.map((buyer) => ({
+    ...buyer,
+    companyAffinity: [...buyer.companyAffinity],
+    linkedSourceIds: [...buyer.linkedSourceIds]
+  }));
+
+  const buyerSources = [];
+  const seenPairs = new Set();
+  for (const buyer of buyers) {
+    for (const sourceId of buyer.linkedSourceIds) {
+      const pairKey = `${buyer.id}::${sourceId}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+      buyerSources.push({
+        buyer_id: buyer.id,
+        source_id: sourceId,
+        relation_type:
+          !allToValidate && buyer.id === 'buyer-prefeituras-saaes' && sourceId === 'source-pncp'
+            ? 'publishes_on'
+            : 'candidate_channel',
+        verified:
+          !allToValidate && buyer.id === 'buyer-prefeituras-saaes' && sourceId === 'source-pncp'
+      });
+    }
+  }
+
+  return { sources, buyers, buyerSources };
+}

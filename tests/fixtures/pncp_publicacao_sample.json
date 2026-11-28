@@ -1,0 +1,75 @@
+{
+  "data": [
+    {
+      "numeroControlePNCP": "00394502000144-1-017466/2026",
+      "anoCompra": 2026,
+      "sequencialCompra": 17466,
+      "numeroCompra": "90060",
+      "processo": "63051.001245/2026-11",
+      "modalidadeId": 6,
+      "modalidadeNome": "Pregão - Eletrônico",
+      "modoDisputaNome": "Aberto",
+      "amparoLegal": {
+        "codigo": 1,
+        "nome": "Lei 14.133/2021, Art. 28, I"
+      },
+      "srp": false,
+      "situacaoCompraNome": "Divulgada no PNCP",
+      "objetoCompra": "Contratação de serviços de monitoramento de emissões atmosféricas e qualidade do ar em estação industrial.",
+      "informacaoComplementar": "Exige acreditação ISO/IEC 17025 e ART registrada no CREA.",
+      "valorTotalEstimado": 325400.5,
+      "dataPublicacaoPncp": "2026-11-26T09:15:00",
+      "dataEncerramentoProposta": "2026-12-10T09:00:00",
+      "linkSistemaOrigem": "https://cnetmobile.estaleiro.serpro.gov.br/comprasnet-web/public/compras",
+      "orgaoEntidade": {
+        "cnpj": "00394502000144",
+        "razaoSocial": "COMANDO DA MARINHA",
+        "esferaId": "F"
+      },
+      "unidadeOrgao": {
+        "ufSigla": "PE",
+        "municipioNome": "Recife"
+      }
+    },
+    {
+      "numeroControlePNCP": "10571982000125-1-000093/2026",
+      "anoCompra": 2026,
+      "sequencialCompra": 93,
+      "numeroCompra": "093",
+      "processo": "COMPESA-2026-0093",
+      "modalidadeId": 6,
+      "modalidadeNome": "Pregão - Eletrônico",
+      "modoDisputaNome": "Aberto-Fechado",
+      "amparoLegal": {
+        "codigo": 1,
+        "nome": "Lei 13.303/2016"
+      },
+      "srp": false,
+      "situacaoCompraNome": "Divulgada no PNCP",
+      "objetoCompra": "Operação e manutenção preventiva de estação de tratamento de efluentes (ETE) com controle analítico de DBO/DQO.",
+      "informacaoComplementar": null,
+      "valorTotalEstimado": null,
+      "dataPublicacaoPncp": "2026-11-27T11:00:00",
+      "dataEncerramentoProposta": "2026-12-15T10:00:00",
+      "linkSistemaOrigem": null,
+      "orgaoEntidade": {
+        "cnpj": "10571982000125",
+        "razaoSocial": "COMPANHIA PERNAMBUCANA DE SANEAMENTO - COMPESA",
+        "esferaId": "E"
+      },
+      "unidadeOrgao": {
+        "ufSigla": "PE",
+        "municipioNome": "Recife"
+      }
+    },
+    {
+      "numeroControlePNCP": "",
+      "objetoCompra": ""
+    }
+  ],
+  "empty": false,
+  "numeroPagina": 1,
+  "paginasRestantes": 4,
+  "totalPaginas": 5,
+  "totalRegistros": 42
+}

@@ -941,9 +941,14 @@ export default function ConnectedPortalsView({
                 >
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                         <span className={`v-tag ${typeMeta.tagClass}`}>{typeMeta.label}</span>
                         <span className="v-tag">{source.priority}</span>
+                        {source.executionMode === 'server_only' && (
+                          <span className="v-tag v-tag-info" title="API oficial sem CORS: coleta exclusiva via robô server-side">
+                            Server-side
+                          </span>
+                        )}
                       </div>
                       <span className={`v-tag ${statusMeta.tagClass}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                         <span className="v-dot" style={{ background: statusMeta.dotColor }} />
@@ -998,7 +1003,23 @@ export default function ConnectedPortalsView({
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        {isValidatedActive && canSyncPortals ? (
+                        {isValidatedActive && source.executionMode === 'server_only' ? (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              fontSize: '0.74rem',
+                              color: 'var(--status-info)',
+                              padding: '4px 8px',
+                              borderRadius: 'var(--radius-sm)',
+                              background: 'var(--bg-subtle)'
+                            }}
+                          >
+                            <ShieldCheck size={12} />
+                            API oficial via robô 24/7 (CORS restrito)
+                          </span>
+                        ) : isValidatedActive && canSyncPortals ? (
                           <button
                             type="button"
                             className="v-btn v-btn-secondary v-btn-sm"
@@ -1024,7 +1045,7 @@ export default function ConnectedPortalsView({
                             <ShieldCheck size={12} />
                             {source.status === SOURCE_STATUS.DISPONIVEL_MANUALMENTE
                               ? 'Gestão manual / convites'
-                              : 'Aguardando validação Fase 2'}
+                              : 'Candidato — a validar'}
                           </span>
                         )}
 

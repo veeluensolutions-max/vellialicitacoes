@@ -22,10 +22,14 @@ import { PetronectLiveCollectorService } from '../src/services/petronect/petrone
 import { PetronectAdapter } from '../src/services/petronect/petronectAdapter.js';
 import { OpportunityService } from '../src/services/opportunityService.js';
 import { OpportunityRepository } from '../src/services/opportunityRepository.js';
+import { isFeatureEnabled } from '../src/config/featureFlags.js';
 import {
   buildOpportunitySourceRecord,
   recordOpportunityProvenance
 } from '../src/services/v2/provenanceService.js';
+import { createComprasGovOfficialAdapter } from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
+import { executeAdapterRun } from '../src/services/v2/ingestionRunnerContract.js';
+import { persistSourceCursor } from '../src/services/v2/publicIngestionPipeline.js';
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -196,10 +200,46 @@ async function runCloudSweep() {
     console.warn('[Vellia Cloud Sweep] Aviso no coletor PNCP:', err.message);
   }
 
-  // 3B. Varredura Compras.gov.br (Governo Federal / Comprasnet)
+  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side + fallback)
+  let cgovOfficialRun = null;
+  const cgovProvenanceCandidates = [];
+  if (isFeatureEnabled('v2DirectPublicAdapters')) {
+    try {
+      const cgovOfficialAdapter = createComprasGovOfficialAdapter();
+      cgovOfficialRun = await executeAdapterRun('source-comprasgov', cgovOfficialAdapter, {
+        triggerType: 'scheduled',
+        timeoutMs: 20000,
+        maxAttempts: 3,
+        context: {
+          lookbackDays: Number(process.env.SWEEP_LOOKBACK_DAYS || 3),
+          codigoModalidade: 6,
+          pagina: 1,
+          tamanhoPagina: 50
+        }
+      });
+
+      if (cgovOfficialRun.status === 'success' || cgovOfficialRun.status === 'partial') {
+        sourceStats.comprasGov.scanned += cgovOfficialRun.totalRead;
+        for (const item of cgovOfficialRun.items) {
+          const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial Compras.gov.br Dados Abertos');
+          if (enriched && Number(enriched.score || 0) >= 40) {
+            if (ingestCandidate(enriched)) {
+              cgovProvenanceCandidates.push({ opp: enriched, raw: item });
+            }
+          }
+        }
+      } else {
+        sourceStats.comprasGov.status = `AVISO_OFICIAL: ${cgovOfficialRun.errorMessage || cgovOfficialRun.errorCode}`;
+      }
+    } catch (err) {
+      sourceStats.comprasGov.status = `AVISO_OFICIAL: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep] Aviso na API oficial Compras.gov.br:', err.message);
+    }
+  }
+
   try {
     const rawCgovItems = await ComprasGovLiveCollectorService.collectLiveOpportunities();
-    sourceStats.comprasGov.scanned = rawCgovItems.length;
+    sourceStats.comprasGov.scanned += rawCgovItems.length;
     for (const raw of rawCgovItems) {
       if (!raw) continue;
       const dto = ComprasGovAdapter.toDTO(raw);
@@ -295,9 +335,59 @@ async function runCloudSweep() {
       });
       if (rec) provenanceRecords.push(rec);
     }
+    for (const entry of cgovProvenanceCandidates.slice(0, 60)) {
+      const rec = await buildOpportunitySourceRecord(entry.opp, 'source-comprasgov', {
+        externalId: entry.raw?.externalId || entry.raw?.idCompra || entry.opp.id,
+        officialUrl: entry.raw?.url || entry.opp.pncpUrl || entry.opp.url,
+        publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
+        fetchedAt: nowIso,
+        rawPayload: entry.raw?.rawPayload || entry.raw
+      });
+      if (rec) provenanceRecords.push(rec);
+    }
+
     const provResult = await recordOpportunityProvenance(provenanceRecords, {
       client: supabaseClient
     });
+
+    if (cgovOfficialRun) {
+      await fetch(`${supabaseClient.config.url}/rest/v1/source_runs`, {
+        method: 'POST',
+        headers: supabaseClient.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify({
+          run_key: cgovOfficialRun.runKey,
+          source_id: 'source-comprasgov',
+          trigger_type: 'scheduled',
+          started_at: cgovOfficialRun.startedAt,
+          finished_at: cgovOfficialRun.finishedAt,
+          duration_ms: cgovOfficialRun.durationMs,
+          status: cgovOfficialRun.status,
+          cursor_in: cgovOfficialRun.cursorIn,
+          cursor_out: cgovOfficialRun.cursorOut,
+          total_read: cgovOfficialRun.totalRead,
+          new_count: cgovProvenanceCandidates.length,
+          updated_count: 0,
+          duplicate_count: Math.max(0, cgovOfficialRun.totalRead - cgovProvenanceCandidates.length),
+          rejected_count: cgovOfficialRun.rejectedCount,
+          error_code: cgovOfficialRun.errorCode,
+          error_message: cgovOfficialRun.errorMessage,
+          warnings: cgovOfficialRun.warnings
+        })
+      }).catch(() => {});
+
+      await persistSourceCursor(
+        {
+          sourceId: 'source-comprasgov',
+          scopeKey: 'cloud_sweep_mod6',
+          cursorValue: cgovOfficialRun.cursorOut,
+          lastRunKey: cgovOfficialRun.runKey,
+          lastStatus: cgovOfficialRun.status,
+          lastErrorCode: cgovOfficialRun.errorCode,
+          lastErrorMessage: cgovOfficialRun.errorMessage
+        },
+        { client: supabaseClient }
+      ).catch(() => {});
+    }
 
     const runPayload = {
       run_key: `cloud-sweep:${startedAt}`,

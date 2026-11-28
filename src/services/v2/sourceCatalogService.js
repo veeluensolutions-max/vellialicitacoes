@@ -52,6 +52,9 @@ function mapSourceFromDb(row) {
     termsNotes: row.terms_notes || '',
     credentialRef: row.credential_ref || null,
     isActive: Boolean(row.is_active),
+    executionMode: row.metadata?.executionMode || null,
+    corsAllowed: row.metadata?.corsAllowed ?? null,
+    openApiUrl: row.metadata?.openApiUrl || null,
     metadata: row.metadata || {},
     updatedAt: row.updated_at || null
   };

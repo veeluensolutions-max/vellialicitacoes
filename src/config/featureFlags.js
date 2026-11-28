@@ -18,8 +18,10 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   // Diretriz V2 Seção 6 — Evitar coleta pesada periódica dentro do navegador (priorizar robô server-side + botão manual)
   browserHeavyWorkers: false,
 
-  // Fases 2 a 6 — Desligadas até aprovação de cada fase
-  v2DirectPublicAdapters: false,
+  // Fase 2 — Adaptadores públicos oficiais validados (PNCP Consulta v1 + Compras.gov.br Dados Abertos)
+  v2DirectPublicAdapters: true,
+
+  // Fases 3 a 6 — Desligadas até aprovação de cada fase
   v2QualificationEngine: false,
   v2FutureRadar: false,
   v2PrivateProcurement: false,
