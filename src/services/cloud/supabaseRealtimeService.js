@@ -149,6 +149,11 @@ class SupabaseRealtimeService {
             event: '*',
             schema: 'public',
             table: 'internal_chat_messages'
+          },
+          {
+            event: '*',
+            schema: 'public',
+            table: 'document_vault'
           }
         ]
       }
@@ -243,6 +248,13 @@ class SupabaseRealtimeService {
 
     if (table === 'internal_chat_messages') {
       EventBus.emit('vellia-chat-postgres-change', { eventType, record, oldRecord: old_record });
+      this.emitStatus();
+      return;
+    }
+
+    if (table === 'document_vault') {
+      EventBus.emit('vellia-vault-postgres-change', { eventType, record, oldRecord: old_record });
+      logService.addLog(LogType.SYNC, `Realtime: Atualização no Cofre de Certidões recebida (${eventType}).`);
       this.emitStatus();
       return;
     }

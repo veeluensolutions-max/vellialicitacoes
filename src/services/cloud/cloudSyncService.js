@@ -9,6 +9,7 @@ import { supabaseRealtimeService } from './supabaseRealtimeService.js';
 import { opportunityRepository, OpportunityRepository } from '../opportunityRepository.js';
 import { sourceRepository } from '../sourceRepository.js';
 import { authAccessService } from '../authAccessService.js';
+import { documentVaultCloudService } from '../documentVaultCloudService.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { GeneralAuditService } from '../admin/generalAuditService.js';
 import { logService, LogType } from '../logService.js';
@@ -112,12 +113,13 @@ class CloudSyncService {
     // Inicia o canal WebSocket Realtime para escuta instantânea de eventos
     supabaseRealtimeService.connect();
 
-    // Executa sincronização inicial suave (editais, portais conectados e acessos)
+    // Executa sincronização inicial suave (editais, portais conectados, acessos e cofre documental)
     this.pullRemoteChanges().catch(err => {
       console.warn('[CloudSync] Falha suave na sincronização inicial:', err.message);
     });
     sourceRepository.syncWithCloud().catch(() => { });
     authAccessService.syncWithCloud().catch(() => { });
+    documentVaultCloudService.syncWithCloud().catch(() => { });
 
     // Inicia o timer periódico de fallback
     const intervalMs = Math.max(this.pollIntervalSeconds * 1000, 10000);
@@ -125,6 +127,7 @@ class CloudSyncService {
       this.pullRemoteChanges().catch(e => console.warn('[CloudSync] Erro no polling de nuvem:', e.message));
       sourceRepository.syncWithCloud().catch(() => { });
       authAccessService.syncWithCloud().catch(() => { });
+      documentVaultCloudService.syncWithCloud().catch(() => { });
     }, intervalMs);
   }
 

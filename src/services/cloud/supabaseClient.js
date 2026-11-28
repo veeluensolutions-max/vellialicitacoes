@@ -386,7 +386,7 @@ export class SupabaseClient {
       document_number: doc.documentNumber || doc.artNumber || doc.catNumber || null,
       name: doc.name || doc.object || doc.title || 'Documento Sem Título',
       description: doc.description || doc.serviceDescription || doc.object || '',
-      category: doc.category || (doc.catNumber || doc.artNumber ? 'CAT' : 'TECNICO'),
+      category: doc.category || (doc.catNumber || doc.artNumber ? 'CAT' : 'Técnico'),
       company_name: doc.companyName || (doc.companyId === 'veeluen-solutions' ? 'Veeluen Solutions' : 'Excelência Ambiental'),
       issuer: doc.issuer || doc.client || null,
       issue_date: parseDate(doc.issueDate || doc.startDate),
@@ -397,6 +397,17 @@ export class SupabaseClient {
       tags: Array.isArray(doc.tags) ? doc.tags : [],
       metadata: {
         subCategory: doc.subCategory || null,
+        version: doc.version || 'v1.0',
+        observations: doc.observations || null,
+        fileName: doc.fileName || null,
+        fileSize: doc.fileSize || null,
+        fileMimeType: doc.fileMimeType || null,
+        fileDataUrl: doc.fileDataUrl || null,
+        artNumber: doc.artNumber || null,
+        catNumber: doc.catNumber || null,
+        uploadedBy: doc.uploadedBy || null,
+        renewedAt: doc.renewedAt || null,
+        hasExpiry: doc.hasExpiry === true,
         responsibleTechnical: doc.responsibleTechnical || null,
         creaRegistration: doc.creaRegistration || null,
         qualityScore: doc.qualityScore || null,
@@ -415,30 +426,74 @@ export class SupabaseClient {
 
     return {
       id: row.id,
-      documentNumber: row.document_number,
-      name: row.name,
-      description: row.description,
-      category: row.category,
+      documentNumber: row.document_number || '',
+      name: row.name || '',
+      description: row.description || '',
+      category: row.category || 'Outros',
       subCategory: meta.subCategory || '',
-      companyName: row.company_name,
+      version: meta.version || 'v1.0',
+      observations: meta.observations || '',
+      companyName: row.company_name || 'Veeluen Solutions',
       companyId: row.company_name?.toLowerCase().includes('veeluen') ? 'veeluen-solutions' : 'excelencia-ambiental',
-      issuer: row.issuer,
-      issueDate: row.issue_date,
-      expiryDate: row.expiry_date,
-      status: row.status,
-      fileUrl: row.file_url,
-      fileName: row.file_url,
-      hash: row.file_hash,
+      issuer: row.issuer || '',
+      issueDate: row.issue_date || null,
+      expiryDate: row.expiry_date || null,
+      hasExpiry: Boolean(meta.hasExpiry),
+      status: row.status || 'VALIDO',
+      fileUrl: row.file_url || '',
+      fileName: meta.fileName || row.file_url || '',
+      fileSize: meta.fileSize || '',
+      fileMimeType: meta.fileMimeType || '',
+      fileDataUrl: meta.fileDataUrl || '',
+      artNumber: meta.artNumber || '',
+      catNumber: meta.catNumber || '',
+      uploadedBy: meta.uploadedBy || '',
+      renewedAt: meta.renewedAt || null,
+      hash: row.file_hash || '',
       tags: Array.isArray(row.tags) ? row.tags : [],
       responsibleTechnical: meta.responsibleTechnical || '',
       creaRegistration: meta.creaRegistration || '',
       qualityScore: meta.qualityScore || null,
-      relatedServices: meta.relatedServices || [],
+      relatedServices: Array.isArray(meta.relatedServices) ? meta.relatedServices : [],
       clientCnpj: meta.clientCnpj || '',
       unit: meta.unit || '',
       quantity: meta.quantity || null,
-      updatedAt: row.updated_at
+      createdAt: row.created_at || null,
+      updatedAt: row.updated_at || null
     };
+  }
+
+  async upsertDocumentVault(doc) {
+    if (!this.isConfigured() || !doc) return null;
+    const row = this.mapDocumentToDb(doc);
+    const endpoint = `${this.config.url}/rest/v1/document_vault`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: this.getHeaders({
+        'Prefer': 'resolution=merge-duplicates, return=representation'
+      }),
+      body: JSON.stringify(row)
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao salvar documento no Supabase (${response.status}): ${errText}`);
+    }
+    const data = await response.json();
+    return Array.isArray(data) && data.length > 0 ? this.mapDocumentFromDb(data[0]) : doc;
+  }
+
+  async deleteDocumentVault(id) {
+    if (!this.isConfigured() || !id) return false;
+    const endpoint = `${this.config.url}/rest/v1/document_vault?id=eq.${encodeURIComponent(id)}`;
+    const response = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: this.getHeaders()
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Erro ao excluir documento no Supabase (${response.status}): ${errText}`);
+    }
+    return true;
   }
 
   async bulkUpsertDocumentVault(documents) {

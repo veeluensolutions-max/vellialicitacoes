@@ -7,6 +7,7 @@ import RadarConsolidatedView from './components/RadarConsolidatedView';
 import ConnectedPortalsView from './components/ConnectedPortalsView';
 import AccessManagementView from './components/AccessManagementView';
 import TeamChatView from './components/TeamChatView';
+import DocumentVaultView from './components/DocumentVaultView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
@@ -139,11 +140,15 @@ export default function App() {
             ? 'oportunidades'
             : tab === 'vencidas'
               ? 'vencidas'
-              : tab === 'portais'
-                ? 'portais'
-                : tab === 'acessos'
-                  ? 'acessos'
-                  : 'radar'
+              : tab === 'cofre'
+                ? 'cofre'
+                : tab === 'chat'
+                  ? 'chat'
+                  : tab === 'portais'
+                    ? 'portais'
+                    : tab === 'acessos'
+                      ? 'acessos'
+                      : 'radar'
         );
       }
       if (company || nextSearch !== undefined || decisionFilter) {
@@ -260,6 +265,13 @@ export default function App() {
             <ExpiredOpportunitiesView
               selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
+              permissions={permissions}
+            />
+          ) : activeTab === 'cofre' ? (
+            <DocumentVaultView
+              selectedCompanyScope={effectiveCompanyScope}
+              onSelectCompanyScope={handleSelectCompanyScope}
+              currentUser={currentUser}
               permissions={permissions}
             />
           ) : activeTab === 'chat' ? (

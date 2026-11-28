@@ -65,6 +65,8 @@ export function getUserPermissions(user) {
     canDecideOpportunities: isAdmin || isDiretoria || isAnalista,
     canEditNotes: isAdmin || isDiretoria || isAnalista,
     canCreateOpportunity: isAdmin || isDiretoria || isAnalista,
+    canManageVault: isAdmin || isDiretoria || isAnalista,
+    canDeleteVault: isAdmin || isDiretoria,
     canExportReports: true,
     lockedCompanyScope,
     canSwitchCompanyScope: !lockedCompanyScope,

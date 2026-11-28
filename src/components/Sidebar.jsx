@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   Sun,
   Moon,
-  MessageSquare
+  MessageSquare,
+  FolderLock
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
@@ -20,6 +21,7 @@ import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesSer
 import { sourceRepository } from '../services/sourceRepository';
 import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
 import { internalChatService } from '../services/internalChatService';
+import { documentVaultCloudService } from '../services/documentVaultCloudService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import './Sidebar.css';
 
@@ -43,6 +45,7 @@ export default function Sidebar({
   const [activePortalsCount, setActivePortalsCount] = useState(() => sourceRepository.getActive().length);
   const [loginsCount, setLoginsCount] = useState(() => authAccessService.getUsers().length);
   const [chatUnreadTick, setChatUnreadTick] = useState(0);
+  const [vaultTick, setVaultTick] = useState(0);
 
   useEffect(() => {
     const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, () => {
@@ -63,6 +66,9 @@ export default function Sidebar({
     const unsubUnread = EventBus.subscribe('vellia-chat-unread-changed', () => {
       setChatUnreadTick((t) => t + 1);
     });
+    const unsubVault = EventBus.subscribe('vellia-vault-updated', () => {
+      setVaultTick((t) => t + 1);
+    });
     return () => {
       if (typeof unsubOpps === 'function') unsubOpps();
       if (typeof unsubExpired === 'function') unsubExpired();
@@ -70,6 +76,7 @@ export default function Sidebar({
       if (typeof unsubUsers === 'function') unsubUsers();
       if (typeof unsubChat === 'function') unsubChat();
       if (typeof unsubUnread === 'function') unsubUnread();
+      if (typeof unsubVault === 'function') unsubVault();
     };
   }, []);
 
@@ -99,14 +106,23 @@ export default function Sidebar({
   ).length;
 
   void chatUnreadTick;
+  void vaultTick;
   const chatUnreadCount = currentUser?.id
     ? internalChatService.getTotalUnreadCount(currentUser.id, lockedScope)
     : 0;
+  const vaultStats = documentVaultCloudService.getAlertStats(lockedScope || 'ALL');
 
   const primaryNav = [
     { id: 'radar', label: 'Radar de Serviços', icon: Compass },
     { id: 'oportunidades', label: 'Editais Abertos', icon: FileText, badge: String(totalEditais) },
     { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) },
+    {
+      id: 'cofre',
+      label: 'Cofre de Certidões',
+      icon: FolderLock,
+      badge: vaultStats.expired > 0 ? `${vaultStats.expired}!` : String(vaultStats.total),
+      badgeTone: vaultStats.expired > 0 ? 'danger' : vaultStats.critical > 0 ? 'warning' : undefined
+    },
     {
       id: 'chat',
       label: 'Chat da Equipe',
@@ -144,7 +160,9 @@ export default function Sidebar({
             {!collapsed && <span className="nav-text">{item.label}</span>}
           </div>
           {!collapsed && item.badge !== undefined && (
-            <span className="nav-badge">{item.badge}</span>
+            <span className={`nav-badge ${item.badgeTone ? `nav-badge-${item.badgeTone}` : ''}`}>
+              {item.badge}
+            </span>
           )}
         </button>
       </li>
