@@ -17,6 +17,9 @@ export class PetronectAdapter {
     return {
       source: 'PETRONECT',
       externalId: parsed.externalId,
+      idPncp: rawRecord?.idPncp || null,
+      pncpUrl: rawRecord?.pncpUrl || null,
+      clientCnpj: rawRecord?.clientCnpj || '',
       contractor: parsed.contractor,
       title: parsed.title,
       object: parsed.object,
@@ -50,6 +53,9 @@ export class PetronectAdapter {
     return OpportunityService.enrichOpportunity({
       id: `PETRO-${dto.externalId}`,
       number: dto.externalId,
+      idPncp: dto.idPncp || null,
+      pncpUrl: dto.pncpUrl || null,
+      clientCnpj: dto.clientCnpj || '',
       portal: 'Petronect',
       client: dto.contractor,
       title: dto.title,

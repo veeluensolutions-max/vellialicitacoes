@@ -100,6 +100,9 @@ export class ComprasGovLiveCollectorService {
               : 'https://pncp.gov.br/app/editais';
 
             collected.push({
+              idPncp: item.numero_controle_pncp || null,
+              pncpUrl,
+              clientCnpj: cnpj,
               uasg: String(item.unidade_codigo || cnpj.slice(0, 6) || '150000'),
               orgaoNome: item.orgao_nome || 'Órgão Público Compras.gov.br',
               numeroAviso: `${item.numero || seq}/${ano}`,

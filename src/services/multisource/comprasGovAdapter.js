@@ -94,7 +94,9 @@ export class ComprasGovAdapter {
 
     return {
       id: cleanId,
-      idPncp: dto.processNumber || dto.externalId,
+      idPncp: dto.rawPayload?.idPncp || dto.processNumber || dto.externalId,
+      pncpUrl: dto.rawPayload?.pncpUrl || null,
+      clientCnpj: dto.rawPayload?.clientCnpj || '',
       number: dto.rawPayload?.numeroAviso || dto.externalId,
       processNumber: dto.processNumber,
       portal: 'Compras.gov.br',

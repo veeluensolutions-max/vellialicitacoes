@@ -19,7 +19,7 @@ import { PetronectConnector } from './petronectConnector.js';
 import { PetronectAdapter } from './petronectAdapter.js';
 import { PetronectLiveCollectorService } from './petronectLiveCollectorService.js';
 import { OpportunityChangeHistoryService } from './opportunityChangeHistory.js';
-import { opportunityRepository } from '../opportunityRepository.js';
+import { opportunityRepository, OpportunityRepository } from '../opportunityRepository.js';
 import { OpportunityService } from '../opportunityService.js';
 import { sourceRepository } from '../sourceRepository.js';
 import { AlertService, AlertType, AlertLevel } from '../agent/alertService.js';
@@ -38,6 +38,7 @@ const STORAGE_KEY = 'vellia_petronect_ingestion_worker_v1';
 class PetronectContinuousIngestionWorker {
   constructor() {
     this.timerId = null;
+    this.startupTimeoutId = null;
     this.status = PETRONECT_WORKER_STATUS.PAUSED;
     this.intervalMinutes = 10; // Padrão: 10 minutos
     this.lastRunAt = null;
@@ -126,7 +127,7 @@ class PetronectContinuousIngestionWorker {
   /**
    * Inicia o worker com intervalo configurado
    */
-  start(intervalMinutes = null) {
+  start(intervalMinutes = null, { initialDelayMs = 0 } = {}) {
     if (intervalMinutes && intervalMinutes > 0) {
       this.intervalMinutes = intervalMinutes;
     }
@@ -134,6 +135,10 @@ class PetronectContinuousIngestionWorker {
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.startupTimeoutId) {
+      clearTimeout(this.startupTimeoutId);
+      this.startupTimeoutId = null;
     }
 
     this.status = PETRONECT_WORKER_STATUS.ACTIVE;
@@ -143,8 +148,17 @@ class PetronectContinuousIngestionWorker {
     this.scheduleNextRun();
     this.emitStatus();
 
-    // Executa a primeira varredura em background
-    this.runIngestionCycle();
+    // Executa a primeira varredura em background (com atraso escalonado opcional)
+    if (initialDelayMs > 0) {
+      this.startupTimeoutId = setTimeout(() => {
+        this.startupTimeoutId = null;
+        if (this.status !== PETRONECT_WORKER_STATUS.PAUSED) {
+          this.runIngestionCycle();
+        }
+      }, initialDelayMs);
+    } else {
+      this.runIngestionCycle();
+    }
 
     // Configura o loop periódico
     const intervalMs = Math.max(this.intervalMinutes * 60 * 1000, 30000);
@@ -162,6 +176,10 @@ class PetronectContinuousIngestionWorker {
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.startupTimeoutId) {
+      clearTimeout(this.startupTimeoutId);
+      this.startupTimeoutId = null;
     }
     this.status = PETRONECT_WORKER_STATUS.PAUSED;
     this.nextRunAt = null;
@@ -215,7 +233,7 @@ class PetronectContinuousIngestionWorker {
    * Ciclo principal de Ingestão da Petronect
    */
   async runIngestionCycle() {
-    const startTime = performance.now();
+    const startTime = Date.now();
     const previousStatus = this.status;
     this.status = PETRONECT_WORKER_STATUS.INGESTING;
     this.emitStatus();
@@ -241,26 +259,34 @@ class PetronectContinuousIngestionWorker {
         try {
           const dto = PetronectAdapter.toDTO(raw);
           const existing = currentList.find(e =>
+            (dto.idPncp && e.idPncp && e.idPncp === dto.idPncp) ||
             e.number === dto.externalId ||
             e.id === `PETRO-${dto.externalId}` ||
             (e.url && dto.url && e.url === dto.url)
           );
 
           if (existing) {
+            if (OpportunityRepository.isDiscardedItem(existing)) {
+              continue;
+            }
             // Verifica alterações críticas (Data de encerramento, aditivos ou valor)
             let hasChanges = false;
+            const updates = {};
 
             if (dto.closingDate && dto.closingDate !== existing.endDate && dto.closingDate !== 'não identificado') {
-              OpportunityChangeHistoryService.recordChange({
-                opportunityNumber: existing.number,
-                field: 'Data de Encerramento',
-                previousValue: existing.endDate,
-                newValue: dto.closingDate,
-                source: 'Petronect',
-                observation: 'Prorrogação de prazo ou retificação capturada autonomamente pelo Worker Petronect.'
-              });
-              existing.endDate = dto.closingDate;
-              hasChanges = true;
+              const formattedClosing = OpportunityRepository.formatBrDate(dto.closingDate);
+              if (formattedClosing && formattedClosing !== existing.endDate) {
+                OpportunityChangeHistoryService.recordChange({
+                  opportunityNumber: existing.number,
+                  field: 'Data de Encerramento',
+                  previousValue: existing.endDate,
+                  newValue: formattedClosing,
+                  source: 'Petronect',
+                  observation: 'Prorrogação de prazo ou retificação capturada autonomamente pelo Worker Petronect.'
+                });
+                updates.endDate = formattedClosing;
+                hasChanges = true;
+              }
             }
 
             if (dto.estimatedValue && dto.estimatedValue !== existing.estimatedValue && dto.estimatedValue !== 'Sob consulta') {
@@ -272,39 +298,46 @@ class PetronectContinuousIngestionWorker {
                 source: 'Petronect',
                 observation: 'Atualização do valor referencial.'
               });
-              existing.estimatedValue = dto.estimatedValue;
+              updates.estimatedValue = dto.estimatedValue;
               hasChanges = true;
             }
 
             if (hasChanges) {
-              opportunityRepository.update(existing.id, existing);
+              opportunityRepository.update(existing.id, updates);
               updatedCount++;
             }
           } else {
             // Nova oportunidade detectada
             const newEntity = PetronectAdapter.toEntity(dto);
-            opportunityRepository.add(newEntity);
-            currentList.unshift(newEntity);
+            if (
+              OpportunityRepository.isDemoItem(newEntity, { includeExpired: false }) ||
+              OpportunityRepository.isExpiredItem(newEntity)
+            ) {
+              continue;
+            }
+            const added = opportunityRepository.add(newEntity);
+            if (!added) continue;
+            currentList.unshift(added);
             newCount++;
-            newlyAddedTenders.push(newEntity);
+            newlyAddedTenders.push(added);
 
             // Se tiver alta aderência técnica (>= 75%) ou for crítica, gera alerta urgente
-            const adherenceScore = newEntity.score || newEntity.adherenceScore || 0;
-            if (adherenceScore >= 75 || newEntity.priority === 'Crítica') {
+            const adherenceScore = added.score || added.adherenceScore || 0;
+            if (adherenceScore >= 75 || added.priority === 'Crítica') {
               relevantCount++;
 
               AlertService.createAlert({
                 type: AlertType.NEW_CRITICAL,
                 level: adherenceScore >= 85 ? AlertLevel.CRITICAL : AlertLevel.HIGH,
-                title: `🛢️ NOVO CERTAME PETRONECT (${adherenceScore}% ADERÊNCIA) — ${newEntity.client}`,
-                opportunityNumber: String(newEntity.number || newEntity.id),
-                opportunityTitle: newEntity.title || newEntity.object,
-                client: newEntity.client,
-                company: newEntity.recommendedCompany || 'Veeluen Solutions / Excelência Ambiental',
-                service: newEntity.primaryService || 'Engenharia / Monitoramento Ambiental',
+                title: `🛢️ NOVO CERTAME PETRONECT (${adherenceScore}% ADERÊNCIA) — ${added.client}`,
+                opportunityNumber: String(added.number || added.id),
+                opportunityTitle: added.title || added.object,
+                client: added.client,
+                company: added.recommendedCompany || 'Veeluen Solutions / Excelência Ambiental',
+                service: added.primaryService || 'Engenharia / Monitoramento Ambiental',
                 adherence: adherenceScore,
-                daysLeft: newEntity.daysLeft || 12,
-                message: `Capturado autonomamente pelo Worker Petronect: "${newEntity.object?.slice(0, 130)}...". Estimado: ${newEntity.estimatedValue || 'Sob Consulta'}.`,
+                daysLeft: added.daysLeft || 12,
+                message: `Capturado autonomamente pelo Worker Petronect: "${added.object?.slice(0, 130)}...". Estimado: ${added.estimatedValue || 'Sob Consulta'}.`,
                 portal: 'Petronect (Grupo Petrobras)'
               });
             }
@@ -314,7 +347,7 @@ class PetronectContinuousIngestionWorker {
         }
       }
 
-      const durationMs = Math.round(performance.now() - startTime);
+      const durationMs = Math.round(Date.now() - startTime);
       this.lastDurationMs = durationMs;
       this.lastRunAt = new Date().toISOString();
       this.totalRuns += 1;
@@ -345,15 +378,12 @@ class PetronectContinuousIngestionWorker {
       this.saveState();
       this.emitStatus();
 
-      // Atualiza SourceRepository
-      const nowFormatted = new Date().toLocaleString('pt-BR');
+      // Atualiza SourceRepository com TIMESTAMPTZ ISO válido
       sourceRepository.update('source-petronect', {
-        status: 'Online',
+        status: 'Conectado',
         lastSync: `Hoje às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
-        lastSuccess: nowFormatted,
-        capturedCount: (sourceRepository.getById('source-petronect')?.capturedCount || 0) + rawRecords.length,
-        newCount: (sourceRepository.getById('source-petronect')?.newCount || 0) + newCount,
-        relevantCount: (sourceRepository.getById('source-petronect')?.relevantCount || 0) + relevantCount
+        lastSuccess: this.lastRunAt,
+        isActive: true
       });
 
       // Se houveram novidades, emite notificação reativa no EventBus
@@ -376,7 +406,7 @@ class PetronectContinuousIngestionWorker {
       return runRecord;
 
     } catch (err) {
-      const durationMs = Math.round(performance.now() - startTime);
+      const durationMs = Math.round(Date.now() - startTime);
       this.lastDurationMs = durationMs;
       this.status = PETRONECT_WORKER_STATUS.ERROR;
       this.lastError = err.message;

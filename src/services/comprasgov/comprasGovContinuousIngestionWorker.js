@@ -15,7 +15,7 @@
 
 import { ComprasGovLiveCollectorService } from './comprasGovLiveCollectorService.js';
 import { ComprasGovAdapter } from '../multisource/comprasGovAdapter.js';
-import { opportunityRepository } from '../opportunityRepository.js';
+import { opportunityRepository, OpportunityRepository } from '../opportunityRepository.js';
 import { OpportunityService } from '../opportunityService.js';
 import { sourceRepository } from '../sourceRepository.js';
 import { AlertService, AlertType, AlertLevel } from '../agent/alertService.js';
@@ -34,6 +34,7 @@ const STORAGE_KEY = 'vellia_comprasgov_ingestion_worker_v1';
 class ComprasGovContinuousIngestionWorker {
   constructor() {
     this.timerId = null;
+    this.startupTimeoutId = null;
     this.status = COMPRAS_GOV_WORKER_STATUS.PAUSED;
     this.intervalMinutes = 15; // Padrão: 15 minutos
     this.lastRunAt = null;
@@ -110,7 +111,7 @@ class ComprasGovContinuousIngestionWorker {
     };
   }
 
-  start(intervalMinutes = null) {
+  start(intervalMinutes = null, { initialDelayMs = 0 } = {}) {
     if (intervalMinutes && intervalMinutes > 0) {
       this.intervalMinutes = intervalMinutes;
     }
@@ -118,6 +119,10 @@ class ComprasGovContinuousIngestionWorker {
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.startupTimeoutId) {
+      clearTimeout(this.startupTimeoutId);
+      this.startupTimeoutId = null;
     }
 
     this.status = COMPRAS_GOV_WORKER_STATUS.ACTIVE;
@@ -127,7 +132,16 @@ class ComprasGovContinuousIngestionWorker {
     this.scheduleNextRun();
     this.emitStatus();
 
-    this.runIngestionCycle();
+    if (initialDelayMs > 0) {
+      this.startupTimeoutId = setTimeout(() => {
+        this.startupTimeoutId = null;
+        if (this.status !== COMPRAS_GOV_WORKER_STATUS.PAUSED) {
+          this.runIngestionCycle();
+        }
+      }, initialDelayMs);
+    } else {
+      this.runIngestionCycle();
+    }
 
     const intervalMs = Math.max(this.intervalMinutes * 60 * 1000, 30000);
     this.timerId = setInterval(() => {
@@ -141,6 +155,10 @@ class ComprasGovContinuousIngestionWorker {
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.startupTimeoutId) {
+      clearTimeout(this.startupTimeoutId);
+      this.startupTimeoutId = null;
     }
     this.status = COMPRAS_GOV_WORKER_STATUS.PAUSED;
     this.nextRunAt = null;
@@ -179,7 +197,7 @@ class ComprasGovContinuousIngestionWorker {
   }
 
   async runIngestionCycle() {
-    const startTime = performance.now();
+    const startTime = Date.now();
     const previousStatus = this.status;
     this.status = COMPRAS_GOV_WORKER_STATUS.INGESTING;
     this.emitStatus();
@@ -204,44 +222,57 @@ class ComprasGovContinuousIngestionWorker {
           const dto = ComprasGovAdapter.toDTO(raw);
           if (!dto) continue;
 
-          const existing = currentList.find(e => 
-            e.number === dto.externalId || 
-            e.id === `CGOV-${dto.externalId}` ||
+          const candidateEntity = ComprasGovAdapter.toEntity(dto);
+          const candidateIdPncp = candidateEntity?.idPncp || dto.processNumber || null;
+
+          const existing = currentList.find((e) =>
+            (candidateIdPncp && e.idPncp && e.idPncp === candidateIdPncp) ||
+            (candidateEntity?.id && e.id === candidateEntity.id) ||
+            e.number === dto.externalId ||
+            (e.number === candidateEntity?.number && e.client === candidateEntity?.client) ||
             (e.processNumber && dto.processNumber && e.processNumber === dto.processNumber)
           );
 
           if (existing) {
-            // Atualiza prazos e valores caso tenham mudado
-            if (dto.closingDate && dto.closingDate !== existing.endDate) {
-              existing.endDate = dto.closingDate;
-              opportunityRepository.update(existing.id, existing);
+            if (OpportunityRepository.isDiscardedItem(existing)) {
+              continue;
+            }
+            const formattedClosing = OpportunityRepository.formatBrDate(dto.closingDate);
+            if (formattedClosing && formattedClosing !== existing.endDate) {
+              opportunityRepository.update(existing.id, { endDate: formattedClosing });
               updatedCount++;
             }
           } else {
-            const newEntity = ComprasGovAdapter.toEntity(dto);
-            const enriched = OpportunityService.enrichOpportunity(newEntity, 'Compras.gov.br (Worker Contínuo)');
-            
-            opportunityRepository.add(enriched);
-            currentList.unshift(enriched);
-            newCount++;
-            newlyAddedTenders.push(enriched);
+            const enriched = OpportunityService.enrichOpportunity(candidateEntity, 'Compras.gov.br (Worker Contínuo)');
+            if (
+              OpportunityRepository.isDemoItem(enriched, { includeExpired: false }) ||
+              OpportunityRepository.isExpiredItem(enriched)
+            ) {
+              continue;
+            }
 
-            const adherenceScore = enriched.score || enriched.adherenceScore || 0;
-            if (adherenceScore >= 75 || enriched.priority === 'Crítica') {
+            const added = opportunityRepository.add(enriched);
+            if (!added) continue;
+            currentList.unshift(added);
+            newCount++;
+            newlyAddedTenders.push(added);
+
+            const adherenceScore = added.score || added.adherenceScore || 0;
+            if (adherenceScore >= 75 || added.priority === 'Crítica') {
               relevantCount++;
               
               AlertService.createAlert({
                 type: AlertType.NEW_CRITICAL,
                 level: adherenceScore >= 85 ? AlertLevel.CRITICAL : AlertLevel.HIGH,
-                title: `🏛️ NOVO CERTAME COMPRAS.GOV (${adherenceScore}% ADERÊNCIA) — ${enriched.client}`,
-                opportunityNumber: String(enriched.number || enriched.id),
-                opportunityTitle: enriched.title || enriched.object,
-                client: enriched.client,
-                company: enriched.recommendedCompany || 'Veeluen Solutions / Excelência Ambiental',
-                service: enriched.primaryService || 'Engenharia / Serviços Ambientais',
+                title: `🏛️ NOVO CERTAME COMPRAS.GOV (${adherenceScore}% ADERÊNCIA) — ${added.client}`,
+                opportunityNumber: String(added.number || added.id),
+                opportunityTitle: added.title || added.object,
+                client: added.client,
+                company: added.recommendedCompany || 'Veeluen Solutions / Excelência Ambiental',
+                service: added.primaryService || 'Engenharia / Serviços Ambientais',
                 adherence: adherenceScore,
-                daysLeft: enriched.daysLeft || 14,
-                message: `Capturado pelo Worker Compras.gov.br: "${enriched.object?.slice(0, 130)}...". Estimado: ${enriched.estimatedValue || 'Sob Consulta'}.`,
+                daysLeft: added.daysLeft || 14,
+                message: `Capturado pelo Worker Compras.gov.br: "${added.object?.slice(0, 130)}...". Estimado: ${added.estimatedValue || 'Sob Consulta'}.`,
                 portal: 'Compras.gov.br (Governo Federal)'
               });
             }
@@ -251,7 +282,7 @@ class ComprasGovContinuousIngestionWorker {
         }
       }
 
-      const durationMs = Math.round(performance.now() - startTime);
+      const durationMs = Math.round(Date.now() - startTime);
       this.lastDurationMs = durationMs;
       this.lastRunAt = new Date().toISOString();
       this.totalRuns += 1;
@@ -282,14 +313,10 @@ class ComprasGovContinuousIngestionWorker {
       this.saveState();
       this.emitStatus();
 
-      const nowFormatted = new Date().toLocaleString('pt-BR');
       sourceRepository.update('source-comprasgov', {
-        status: 'Online',
+        status: 'Conectado',
         lastSync: `Hoje às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
-        lastSuccess: nowFormatted,
-        capturedCount: (sourceRepository.getById('source-comprasgov')?.capturedCount || 0) + rawRecords.length,
-        newCount: (sourceRepository.getById('source-comprasgov')?.newCount || 0) + newCount,
-        relevantCount: (sourceRepository.getById('source-comprasgov')?.relevantCount || 0) + relevantCount,
+        lastSuccess: this.lastRunAt,
         isActive: true
       });
 
@@ -312,7 +339,7 @@ class ComprasGovContinuousIngestionWorker {
       return runRecord;
 
     } catch (err) {
-      const durationMs = Math.round(performance.now() - startTime);
+      const durationMs = Math.round(Date.now() - startTime);
       this.lastDurationMs = durationMs;
       this.status = COMPRAS_GOV_WORKER_STATUS.ERROR;
       this.lastError = err.message;

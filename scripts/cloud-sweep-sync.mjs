@@ -1,18 +1,25 @@
 #!/usr/bin/env node
 /**
- * VELLIA LICITAÇÕES — ROBÔ DE VARREDURA AUTOMÁTICA 24/7 (CLOUD SWEEP -> SUPABASE)
+ * VELLIA LICITAÇÕES — ROBÔ DE VARREDURA MULTIFONTE 24/7 (CLOUD SWEEP -> SUPABASE)
  * Executa em Node.js puro (GitHub Actions ou cron em servidor) sem depender do navegador aberto.
  *
  * Responsabilidades:
- * 1. Lê a base atual em public.opportunities no Supabase (preservando decisões GO/NO-GO, responsável, checklist e observações).
+ * 1. Lê a base atual em public.opportunities no Supabase (preservando decisões GO/NO-GO, descartes, responsável, checklist e observações).
  * 2. Arquiva automaticamente editais cujo prazo de encerramento já venceu.
- * 3. Varre a API oficial do PNCP em tempo real para todos os serviços da Veeluen Solutions e Excelência Ambiental
- *    (incluindo Prefeituras/SAAEs e Companhias Estaduais de Saneamento).
- * 4. Atualiza public.opportunities e registra a última varredura em public.connected_portals.
+ * 3. Varre as 3 fontes oficiais em tempo real com tolerância a falhas independentes:
+ *    - PNCP Nacional (Prefeituras, SAAEs, Saneamento e órgãos públicos)
+ *    - Compras.gov.br (Comprasnet / Governo Federal)
+ *    - Petronect (Grupo Petrobras / Transpetro)
+ * 4. Deduplica entre fontes (id, idPncp, número+órgão), persiste em public.opportunities,
+ *    atualiza public.connected_portals e registra resumo em public.audit_logs.
  */
 
 import { supabaseClient } from '../src/services/cloud/supabaseClient.js';
 import { PncpService, REALTIME_SERVICE_SEARCH_QUERIES } from '../src/services/pncp/pncpService.js';
+import { ComprasGovLiveCollectorService } from '../src/services/comprasgov/comprasGovLiveCollectorService.js';
+import { ComprasGovAdapter } from '../src/services/multisource/comprasGovAdapter.js';
+import { PetronectLiveCollectorService } from '../src/services/petronect/petronectLiveCollectorService.js';
+import { PetronectAdapter } from '../src/services/petronect/petronectAdapter.js';
 import { OpportunityService } from '../src/services/opportunityService.js';
 import { OpportunityRepository } from '../src/services/opportunityRepository.js';
 
@@ -22,6 +29,13 @@ function configureSupabaseFromEnv() {
   if (envUrl && envKey) {
     supabaseClient.saveConfig(envUrl, envKey);
   }
+}
+
+function buildNumberClientKey(item) {
+  const num = String(item?.number || '').trim().toLowerCase();
+  const cli = String(item?.client || '').trim().toLowerCase().slice(0, 40);
+  if (!num || !cli) return null;
+  return `${num}::${cli}`;
 }
 
 function mergePreservingHumanWork(existing, incoming) {
@@ -35,6 +49,9 @@ function mergePreservingHumanWork(existing, incoming) {
   return {
     ...incoming,
     id: existing.id,
+    idPncp: existing.idPncp || incoming.idPncp || null,
+    pncpUrl: existing.pncpUrl || incoming.pncpUrl || null,
+    clientCnpj: existing.clientCnpj || incoming.clientCnpj || '',
     status: preserveStatus ? existing.status : incoming.status,
     canonicalStatus: existing.canonicalStatus || incoming.canonicalStatus,
     decision: existing.decision ?? incoming.decision ?? null,
@@ -58,7 +75,7 @@ async function runCloudSweep() {
   const startedAt = Date.now();
   configureSupabaseFromEnv();
 
-  console.log('[Vellia Cloud Sweep] Iniciando varredura automática 24/7...');
+  console.log('[Vellia Cloud Sweep] Iniciando varredura multifonte 24/7 (PNCP + Compras.gov.br + Petronect)...');
   const conn = await supabaseClient.testConnection();
   if (!conn.success) {
     console.error('[Vellia Cloud Sweep] Falha ao conectar no Supabase:', conn.message);
@@ -66,14 +83,21 @@ async function runCloudSweep() {
   }
   console.log(`[Vellia Cloud Sweep] Supabase online (${conn.latencyMs}ms).`);
 
-  // 1. Carrega registros atuais da nuvem
+  // 1. Carrega registros atuais da nuvem para deduplicação e preservação de decisões humanas
   const existingList = await supabaseClient.fetchOpportunities(500);
   const existingById = new Map();
   const existingByPncp = new Map();
-  for (const item of existingList) {
-    if (item?.id) existingById.set(item.id, item);
-    if (item?.idPncp) existingByPncp.set(item.idPncp, item);
-  }
+  const existingByNumClient = new Map();
+
+  const indexRecord = (item) => {
+    if (!item) return;
+    if (item.id) existingById.set(item.id, item);
+    if (item.idPncp) existingByPncp.set(item.idPncp, item);
+    const nc = buildNumberClientKey(item);
+    if (nc) existingByNumClient.set(nc, item);
+  };
+
+  for (const item of existingList) indexRecord(item);
   console.log(`[Vellia Cloud Sweep] Base atual no Supabase: ${existingList.length} registros.`);
 
   // 2. Arquiva editais anteriormente abertos que venceram + recalcula daysLeft dos abertos
@@ -84,6 +108,7 @@ async function runCloudSweep() {
   for (const item of existingList) {
     if (!item?.id) continue;
     if (OpportunityRepository.isDemoItem(item, { includeExpired: false })) continue;
+    if (OpportunityRepository.isDiscardedItem(item)) continue;
 
     if (!item.isExpired && OpportunityRepository.isExpiredItem(item)) {
       newlyArchived++;
@@ -107,37 +132,98 @@ async function runCloudSweep() {
     }
   }
 
-  // 3. Varredura em tempo real dos editais abertos no PNCP
-  const maxPerQuery = Number(process.env.SWEEP_MAX_PER_QUERY || 8);
-  const rawOpenItems = await PncpService.sweepCompanyServicesRealTime({
-    queries: REALTIME_SERVICE_SEARCH_QUERIES,
-    maxPerQuery
-  });
-
   let newAdded = 0;
   let updatedExisting = 0;
+  let skippedDiscarded = 0;
 
-  for (const raw of rawOpenItems) {
-    if (!raw) continue;
-    const enriched = OpportunityService.enrichOpportunity(raw, 'Robô Cloud 24/7 (PNCP)');
-    if (!enriched) continue;
-    if (OpportunityRepository.isDemoItem(enriched, { includeExpired: false })) continue;
-    if (OpportunityRepository.isExpiredItem(enriched)) continue;
+  const ingestCandidate = (enriched) => {
+    if (!enriched) return false;
+    if (OpportunityRepository.isDemoItem(enriched, { includeExpired: false })) return false;
+    if (OpportunityRepository.isExpiredItem(enriched)) return false;
 
+    const ncKey = buildNumberClientKey(enriched);
     const existing =
       existingById.get(enriched.id) ||
-      (enriched.idPncp ? existingByPncp.get(enriched.idPncp) : null);
+      (enriched.idPncp ? existingByPncp.get(enriched.idPncp) : null) ||
+      (ncKey ? existingByNumClient.get(ncKey) : null);
 
     if (existing) {
+      // Nunca ressuscita nem sobrescreve editais descartados pelo usuário
+      if (OpportunityRepository.isDiscardedItem(existing)) {
+        skippedDiscarded++;
+        return false;
+      }
       updatedExisting++;
       const merged = mergePreservingHumanWork(existing, enriched);
       merged.isExpired = false;
       toUpsertMap.set(merged.id, merged);
-    } else {
-      newAdded++;
-      enriched.isExpired = false;
-      toUpsertMap.set(enriched.id, enriched);
+      indexRecord(merged);
+      return true;
     }
+
+    newAdded++;
+    enriched.isExpired = false;
+    toUpsertMap.set(enriched.id, enriched);
+    indexRecord(enriched);
+    return true;
+  };
+
+  const sourceStats = {
+    pncp: { scanned: 0, status: 'OK' },
+    comprasGov: { scanned: 0, status: 'OK' },
+    petronect: { scanned: 0, status: 'OK' }
+  };
+
+  // 3A. Varredura PNCP Nacional (Prefeituras, SAAEs, Saneamento e órgãos gerais)
+  try {
+    const maxPerQuery = Number(process.env.SWEEP_MAX_PER_QUERY || 8);
+    const rawPncpItems = await PncpService.sweepCompanyServicesRealTime({
+      queries: REALTIME_SERVICE_SEARCH_QUERIES,
+      maxPerQuery
+    });
+    sourceStats.pncp.scanned = rawPncpItems.length;
+    for (const raw of rawPncpItems) {
+      if (!raw) continue;
+      const enriched = OpportunityService.enrichOpportunity(raw, 'Robô Cloud 24/7 (PNCP)');
+      ingestCandidate(enriched);
+    }
+  } catch (err) {
+    sourceStats.pncp.status = `AVISO: ${err.message}`;
+    console.warn('[Vellia Cloud Sweep] Aviso no coletor PNCP:', err.message);
+  }
+
+  // 3B. Varredura Compras.gov.br (Governo Federal / Comprasnet)
+  try {
+    const rawCgovItems = await ComprasGovLiveCollectorService.collectLiveOpportunities();
+    sourceStats.comprasGov.scanned = rawCgovItems.length;
+    for (const raw of rawCgovItems) {
+      if (!raw) continue;
+      const dto = ComprasGovAdapter.toDTO(raw);
+      const entity = ComprasGovAdapter.toEntity(dto);
+      if (!entity) continue;
+      const enriched = OpportunityService.enrichOpportunity(entity, 'Robô Cloud 24/7 (Compras.gov.br)');
+      ingestCandidate(enriched);
+    }
+  } catch (err) {
+    sourceStats.comprasGov.status = `AVISO: ${err.message}`;
+    console.warn('[Vellia Cloud Sweep] Aviso no coletor Compras.gov.br:', err.message);
+  }
+
+  // 3C. Varredura Petronect (Grupo Petrobras / Transpetro)
+  try {
+    const rawPetroItems = await PetronectLiveCollectorService.collectLiveOpportunities();
+    sourceStats.petronect.scanned = rawPetroItems.length;
+    for (const raw of rawPetroItems) {
+      if (!raw) continue;
+      const dto = PetronectAdapter.toDTO(raw);
+      const entity = PetronectAdapter.toEntity(dto);
+      if (!entity) continue;
+      entity.sourceOrigin = 'Robô Cloud 24/7 (Petronect)';
+      ingestCandidate(entity);
+    }
+  } catch (err) {
+    sourceStats.petronect.status = `AVISO: ${err.message}`;
+    console.warn('[Vellia Cloud Sweep] Aviso no coletor Petronect:', err.message);
   }
 
   // 4. Persiste lote consolidado em public.opportunities
@@ -176,28 +262,39 @@ async function runCloudSweep() {
   }
 
   const finalList = await supabaseClient.fetchOpportunities(500);
-  const openFinal = finalList.filter((o) => !o.isExpired).length;
+  const openFinal = finalList.filter((o) => !o.isExpired && !OpportunityRepository.isDiscardedItem(o)).length;
+  const discardedFinal = finalList.filter((o) => OpportunityRepository.isDiscardedItem(o)).length;
   const expiredFinal = finalList.filter((o) => o.isExpired).length;
   const durationSec = ((Date.now() - startedAt) / 1000).toFixed(1);
 
-  console.log(
-    JSON.stringify(
-      {
-        status: 'OK',
-        durationSec: Number(durationSec),
-        scannedOpenFromPncp: rawOpenItems.length,
-        newAdded,
-        updatedExisting,
-        newlyArchived,
-        upsertedBatch: toUpsert.length,
-        supabaseOpenTotal: openFinal,
-        supabaseExpiredTotal: expiredFinal,
-        supabaseGrandTotal: finalList.length
-      },
-      null,
-      2
-    )
-  );
+  const summary = {
+    status: 'OK',
+    durationSec: Number(durationSec),
+    sources: sourceStats,
+    newAdded,
+    updatedExisting,
+    skippedDiscarded,
+    newlyArchived,
+    upsertedBatch: toUpsert.length,
+    supabaseOpenActive: openFinal,
+    supabaseDiscarded: discardedFinal,
+    supabaseExpiredTotal: expiredFinal,
+    supabaseGrandTotal: finalList.length
+  };
+
+  // 6. Registra evento único resumido na Trilha de Auditoria (aba Robôs & Varreduras)
+  await supabaseClient
+    .insertAuditLog({
+      userName: 'Vellia Agent Multifonte',
+      module: 'Ingestão Multifonte',
+      action: 'Varredura Cloud 24/7 Concluída',
+      object: `PNCP (${sourceStats.pncp.scanned}) • Compras.gov (${sourceStats.comprasGov.scanned}) • Petronect (${sourceStats.petronect.scanned})`,
+      diffAfter: summary,
+      result: 'SUCESSO'
+    })
+    .catch(() => {});
+
+  console.log(JSON.stringify(summary, null, 2));
 }
 
 runCloudSweep().catch((err) => {

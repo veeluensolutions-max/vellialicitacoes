@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   sync-portals-supabase:
-    name: Varredura PNCP, Saneamento & Prefeituras -> Supabase
+    name: Varredura PNCP, Compras.gov, Petronect, Saneamento & Prefeituras -> Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 10
 

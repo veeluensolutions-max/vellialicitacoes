@@ -112,6 +112,9 @@ export class PetronectLiveCollectorService {
 
             collected.push({
               numero,
+              idPncp: item.numero_controle_pncp || null,
+              pncpUrl,
+              clientCnpj: cnpj,
               objeto,
               descricao: item.informacao_complementar ? `${objeto}\n\n${item.informacao_complementar}` : objeto,
               empresa: orgaoNome || 'PETROBRAS S.A.',

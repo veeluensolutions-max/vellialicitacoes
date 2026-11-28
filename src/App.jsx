@@ -114,12 +114,14 @@ export default function App() {
     }
   };
 
-  // Monitoramento em background dos portais e chat (somente após autenticação)
+  // Monitoramento contínuo em background dos 3 portais oficiais (PNCP, Compras.gov.br e Petronect) e chat
   useEffect(() => {
     if (!currentUser) return;
     opportunityRepository.purgeDemoData();
     cloudSyncService.start(20);
     pncpContinuousIngestionWorker.start(10);
+    comprasGovContinuousIngestionWorker.start(15, { initialDelayMs: 15000 });
+    petronectContinuousIngestionWorker.start(20, { initialDelayMs: 30000 });
     internalChatService.setActiveContext({ userId: currentUser.id });
     internalChatService.startPolling(12);
 
