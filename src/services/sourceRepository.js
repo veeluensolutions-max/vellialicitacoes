@@ -5,6 +5,7 @@
 
 import { EventBus } from './eventBus.js';
 import { supabaseClient } from './cloud/supabaseClient.js';
+import { recordAuditEvent } from './auditTrailCloudService.js';
 
 const SOURCES_STORAGE_KEY = 'vellia_sources_db_v4_saneamento';
 const OLD_SOURCES_KEYS = ['vellia_sources_db_v1', 'vellia_sources_db_v2', 'vellia_sources_db_v3_municipal'];
@@ -395,6 +396,13 @@ export class SourceRepository {
     supabaseClient.upsertConnectedPortal(entry).catch((err) => {
       console.warn('[SourceRepository] Falha ao gravar portal na nuvem:', err.message);
     });
+    recordAuditEvent({
+      module: 'PORTAIS_CONECTADOS',
+      action: 'ADICIONAR_PORTAL',
+      object: `${entry.name} (${entry.uf})`,
+      diffAfter: { category: entry.category, uf: entry.uf, baseUrl: entry.baseUrl },
+      result: 'SUCESSO'
+    });
     return entry;
   }
 
@@ -410,7 +418,8 @@ export class SourceRepository {
   toggleActive(id) {
     const idx = this.sources.findIndex(s => s.id === id);
     if (idx === -1) return null;
-    const nextActive = !this.sources[idx].isActive;
+    const prevActive = this.sources[idx].isActive !== false;
+    const nextActive = !prevActive;
     this.sources[idx] = {
       ...this.sources[idx],
       isActive: nextActive,
@@ -418,6 +427,14 @@ export class SourceRepository {
     };
     this.save(this.sources);
     supabaseClient.upsertConnectedPortal(this.sources[idx]).catch(() => {});
+    recordAuditEvent({
+      module: 'PORTAIS_CONECTADOS',
+      action: 'ALTERAR_STATUS_PORTAL',
+      object: this.sources[idx].name,
+      diffBefore: { isActive: prevActive },
+      diffAfter: { isActive: nextActive },
+      result: 'SUCESSO'
+    });
     return this.sources[idx];
   }
 
@@ -427,6 +444,13 @@ export class SourceRepository {
     this.sources = this.sources.filter(s => s.id !== id);
     this.save(this.sources);
     supabaseClient.deleteConnectedPortal(id).catch(() => {});
+    recordAuditEvent({
+      module: 'PORTAIS_CONECTADOS',
+      action: 'REMOVER_PORTAL',
+      object: target.name,
+      diffBefore: { category: target.category, uf: target.uf },
+      result: 'SUCESSO'
+    });
     return true;
   }
 }

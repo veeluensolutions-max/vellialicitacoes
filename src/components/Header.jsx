@@ -9,7 +9,8 @@ const TAB_TITLES = {
   cofre: 'Cofre de Certidões',
   chat: 'Chat da Equipe',
   portais: 'Portais Conectados',
-  acessos: 'Acessos & Logins'
+  acessos: 'Acessos & Logins',
+  auditoria: 'Trilha de Auditoria'
 };
 
 export default function Header({

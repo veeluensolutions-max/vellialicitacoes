@@ -13,7 +13,8 @@ import {
   Sun,
   Moon,
   MessageSquare,
-  FolderLock
+  FolderLock,
+  History
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
@@ -132,10 +133,14 @@ export default function Sidebar({
   ];
 
   const canManageAccess = permissions ? permissions.canManageAccess === true : true;
+  const canViewAuditLogs = permissions ? permissions.canViewAuditLogs === true : false;
   const managementNav = [
     { id: 'portais', label: 'Portais Conectados', icon: Globe, badge: String(activePortalsCount) },
     ...(canManageAccess
       ? [{ id: 'acessos', label: 'Acessos & Logins', icon: KeyRound, badge: String(loginsCount) }]
+      : []),
+    ...(canViewAuditLogs
+      ? [{ id: 'auditoria', label: 'Auditoria', icon: History }]
       : [])
   ];
 

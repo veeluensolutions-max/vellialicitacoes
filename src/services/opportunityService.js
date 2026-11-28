@@ -8,6 +8,7 @@ import { analyzeOpportunityAdherence } from './semanticEngine.js';
 import { DeduplicationService } from './deduplicationService.js';
 import { TagService } from './tagService.js';
 import { logService, LogType } from './logService.js';
+import { recordAuditEvent } from './auditTrailCloudService.js';
 
 // FASE 50: FLUXO CANÔNICO DE STATUS DA OPORTUNIDADE (Seções 23 e 24)
 export const CanonicalStatus = {
@@ -216,8 +217,8 @@ export class OpportunityService {
       state: raw.state || raw.estado || 'BR',
       city: raw.city || raw.cidade || 'Nacional',
       location,
-      estimatedValue: raw.estimatedValue 
-        ? (typeof raw.estimatedValue === 'number' ? `R$ ${raw.estimatedValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : raw.estimatedValue) 
+      estimatedValue: raw.estimatedValue
+        ? (typeof raw.estimatedValue === 'number' ? `R$ ${raw.estimatedValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : raw.estimatedValue)
         : raw.valor_estimado ? `R$ ${Number(raw.valor_estimado).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ver no Edital Oficial',
       currency: 'BRL',
       url: raw.url || raw.link || raw.pncpUrl || 'https://pncp.gov.br/app/editais',
@@ -292,6 +293,13 @@ export class OpportunityService {
     logService.addLog(LogType.MANUAL, `Nova oportunidade ${newOpp.number} cadastrada manualmente com ${newOpp.score}% de aderência.`, {
       id: newOpp.id,
       empresa: newOpp.recommendedCompany
+    });
+    recordAuditEvent({
+      module: 'EDITAIS_DECISOES',
+      action: 'CRIAR_EDITAL_MANUAL',
+      object: `#${newOpp.number} • ${newOpp.client}`,
+      diffAfter: { company: newOpp.recommendedCompany, portal: newOpp.portal, endDate: newOpp.endDate },
+      result: 'SUCESSO'
     });
 
     return { item: newOpp, action: 'CREATED' };
@@ -523,7 +531,7 @@ export class OpportunityService {
         id: `hist-dec-${Date.now()}`,
         date: new Date().toISOString(),
         action: `Decisão Comercial: ${decision}`,
-        details: decision === 'NO-GO' 
+        details: decision === 'NO-GO'
           ? `Marcada como NO-GO. Motivo: ${reason || 'Não especificado'}. Registrado aprendizado para o Motor de Aderência.`
           : `Decisão ${decision} registrada. Status atualizado para ${newStatus}.`
       }
@@ -533,6 +541,19 @@ export class OpportunityService {
       id,
       decision,
       reason
+    });
+    recordAuditEvent({
+      module: 'EDITAIS_DECISOES',
+      action:
+        decision === 'GO'
+          ? 'DECISAO_GO'
+          : decision === 'NO-GO'
+            ? 'DECISAO_NOGO'
+            : 'DECISAO_ANALISE',
+      object: `#${opp.number} • ${opp.client}`,
+      diffBefore: { decision: opp.decision || null, status: opp.status },
+      diffAfter: { decision, status: newStatus, reason: decision === 'NO-GO' ? reason : null },
+      result: 'SUCESSO'
     });
 
     return updated;
@@ -565,6 +586,19 @@ export class OpportunityService {
     const updated = opportunityRepository.update(opp.id, updates);
 
     logService.addLog(LogType.UPDATE, `Acompanhamento atualizado para oportunidade ${opp.number}.`);
+    recordAuditEvent({
+      module: 'EDITAIS_DECISOES',
+      action: 'ATUALIZAR_ACOMPANHAMENTO',
+      object: `#${opp.number} • ${opp.client}`,
+      diffAfter: {
+        responsiblePerson: updates.responsiblePerson || null,
+        internalDeadline: updates.internalDeadline || null,
+        checklistDone: Array.isArray(updates.checklist)
+          ? updates.checklist.filter((c) => c.done).length
+          : undefined
+      },
+      result: 'SUCESSO'
+    });
     return updated;
   }
 

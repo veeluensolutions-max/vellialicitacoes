@@ -6,6 +6,7 @@
 import { EventBus } from './eventBus.js';
 import { supabaseClient } from './cloud/supabaseClient.js';
 import { hashPassword, verifyPassword, isPasswordHash } from './passwordCrypto.js';
+import { recordAuditEvent } from './auditTrailCloudService.js';
 
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
@@ -60,6 +61,7 @@ export function getUserPermissions(user) {
     isAnalista,
     isVisualizador,
     canManageAccess: isAdmin,
+    canViewAuditLogs: isAdmin,
     canManagePortals: isAdmin || isDiretoria,
     canSyncPortals: isAdmin || isDiretoria || isAnalista,
     canDecideOpportunities: isAdmin || isDiretoria || isAnalista,
@@ -304,6 +306,14 @@ class AuthAccessService {
     } catch {}
 
     EventBus.emit('vellia-auth-session-changed', { user: updatedUser });
+    recordAuditEvent({
+      userName: updatedUser.name,
+      module: 'ACESSOS_SEGURANCA',
+      action: 'LOGIN_SUCESSO',
+      object: `${updatedUser.login} (${updatedUser.roleLabel})`,
+      diffAfter: { role: updatedUser.role, companyScope: updatedUser.companyScope },
+      result: 'SUCESSO'
+    });
     return { success: true, user: updatedUser };
   }
 
@@ -366,11 +376,25 @@ class AuthAccessService {
 
     const user = this.users[userIndex];
     if (user.status !== 'ATIVO') {
+      recordAuditEvent({
+        userName: user.name || cleanLogin,
+        module: 'ACESSOS_SEGURANCA',
+        action: 'LOGIN_FALHA',
+        object: `${cleanLogin} — conta bloqueada/inativa`,
+        result: 'NEGADO'
+      });
       return { success: false, message: 'Este login está temporariamente bloqueado/inativo.' };
     }
 
     const check = await verifyPassword(cleanPass, user.password);
     if (!check.valid) {
+      recordAuditEvent({
+        userName: user.name || cleanLogin,
+        module: 'ACESSOS_SEGURANCA',
+        action: 'LOGIN_FALHA',
+        object: `${cleanLogin} — senha incorreta`,
+        result: 'NEGADO'
+      });
       return { success: false, message: 'Senha incorreta. Verifique suas credenciais.' };
     }
 
@@ -385,6 +409,16 @@ class AuthAccessService {
   }
 
   logout() {
+    const active = this.getCurrentSession();
+    if (active) {
+      recordAuditEvent({
+        userName: active.name,
+        module: 'ACESSOS_SEGURANCA',
+        action: 'LOGOUT',
+        object: active.login,
+        result: 'SUCESSO'
+      });
+    }
     try {
       if (typeof window !== 'undefined') {
         if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -466,6 +500,13 @@ class AuthAccessService {
     supabaseClient.upsertAccessUser(newUser).catch((err) => {
       console.warn('[AuthAccessService] Falha ao gravar novo usuário na nuvem:', err.message);
     });
+    recordAuditEvent({
+      module: 'ACESSOS_SEGURANCA',
+      action: 'CRIAR_USUARIO',
+      object: `${newUser.name} (${newUser.login})`,
+      diffAfter: { role: newUser.role, companyScope: newUser.companyScope, status: newUser.status },
+      result: 'SUCESSO'
+    });
     return newUser;
   }
 
@@ -517,6 +558,14 @@ class AuthAccessService {
     supabaseClient.upsertAccessUser(updatedUser).catch((err) => {
       console.warn('[AuthAccessService] Falha ao atualizar usuário na nuvem:', err.message);
     });
+    recordAuditEvent({
+      module: 'ACESSOS_SEGURANCA',
+      action: 'EDITAR_USUARIO',
+      object: `${updatedUser.name} (${updatedUser.login})`,
+      diffBefore: { role: current.role, companyScope: current.companyScope, status: current.status },
+      diffAfter: { role: updatedUser.role, companyScope: updatedUser.companyScope, status: updatedUser.status },
+      result: 'SUCESSO'
+    });
 
     // Propaga mudança para Sidebar/Header se o editado for o usuário atual
     const active = this.getCurrentSession();
@@ -533,11 +582,20 @@ class AuthAccessService {
     if (this.users[idx].isMaster && this.users.filter(u => u.status === 'ATIVO').length <= 1) {
       throw new Error('Não é possível bloquear o único administrador ativo.');
     }
-    const nextStatus = this.users[idx].status === 'ATIVO' ? 'BLOQUEADO' : 'ATIVO';
+    const prevStatus = this.users[idx].status;
+    const nextStatus = prevStatus === 'ATIVO' ? 'BLOQUEADO' : 'ATIVO';
     const updated = { ...this.users[idx], status: nextStatus };
     this.users[idx] = updated;
     this.saveUsers(this.users);
     supabaseClient.upsertAccessUser(updated).catch(() => {});
+    recordAuditEvent({
+      module: 'ACESSOS_SEGURANCA',
+      action: 'ALTERAR_STATUS_USUARIO',
+      object: `${updated.name} (${updated.login})`,
+      diffBefore: { status: prevStatus },
+      diffAfter: { status: nextStatus },
+      result: 'SUCESSO'
+    });
     return updated;
   }
 
@@ -550,6 +608,13 @@ class AuthAccessService {
     this.users = this.users.filter(u => u.id !== id);
     this.saveUsers(this.users);
     supabaseClient.deleteAccessUser(id).catch(() => {});
+    recordAuditEvent({
+      module: 'ACESSOS_SEGURANCA',
+      action: 'EXCLUIR_USUARIO',
+      object: `${target.name} (${target.login})`,
+      diffBefore: { role: target.role, companyScope: target.companyScope },
+      result: 'SUCESSO'
+    });
     return true;
   }
 }

@@ -6,6 +6,7 @@ import ExpiredOpportunitiesView from './components/ExpiredOpportunitiesView';
 import RadarConsolidatedView from './components/RadarConsolidatedView';
 import ConnectedPortalsView from './components/ConnectedPortalsView';
 import AccessManagementView from './components/AccessManagementView';
+import AuditLogsView from './components/AuditLogsView';
 import TeamChatView from './components/TeamChatView';
 import DocumentVaultView from './components/DocumentVaultView';
 import LoginView from './components/LoginView';
@@ -71,7 +72,10 @@ export default function App() {
     if (activeTab === 'acessos' && !permissions.canManageAccess) {
       setActiveTab('radar');
     }
-  }, [currentUser, permissions.lockedCompanyScope, permissions.canManageAccess, selectedCompanyScope, activeTab]);
+    if (activeTab === 'auditoria' && !permissions.canViewAuditLogs) {
+      setActiveTab('radar');
+    }
+  }, [currentUser, permissions.lockedCompanyScope, permissions.canManageAccess, permissions.canViewAuditLogs, selectedCompanyScope, activeTab]);
 
   const handleSelectCompanyScope = (scope) => {
     const nextScope = permissions.lockedCompanyScope || scope;
@@ -82,6 +86,10 @@ export default function App() {
 
   const handleSetActiveTab = (tab) => {
     if (tab === 'acessos' && !permissions.canManageAccess) {
+      setActiveTab('radar');
+      return;
+    }
+    if (tab === 'auditoria' && !permissions.canViewAuditLogs) {
       setActiveTab('radar');
       return;
     }
@@ -101,7 +109,7 @@ export default function App() {
       setSelectedCompanyScope(nextPerms.lockedCompanyScope);
       localStorage.setItem('vellia_selected_company_scope', nextPerms.lockedCompanyScope);
     }
-    if (!nextPerms.canManageAccess && activeTab === 'acessos') {
+    if ((!nextPerms.canManageAccess && activeTab === 'acessos') || (!nextPerms.canViewAuditLogs && activeTab === 'auditoria')) {
       setActiveTab('radar');
     }
   };
@@ -310,6 +318,8 @@ export default function App() {
               currentUser={currentUser}
               onLogout={handleLogout}
             />
+          ) : activeTab === 'auditoria' && permissions.canViewAuditLogs ? (
+            <AuditLogsView />
           ) : (
             <RadarConsolidatedView
               selectedCompanyScope={effectiveCompanyScope}
