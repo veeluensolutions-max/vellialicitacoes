@@ -20,9 +20,9 @@ import { opportunityRepository } from '../opportunityRepository.js';
 import { OpportunityService } from '../opportunityService.js';
 import { CrossSourceDeduplicationService } from '../multisource/crossSourceDeduplicationService.js';
 import { AlertService, AlertType, AlertLevel } from '../agent/alertService.js';
-import { GeneralAuditService } from '../admin/generalAuditService.js';
 import { logService, LogType } from '../logService.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
+import { sourceCatalogService } from '../v2/sourceCatalogService.js';
 
 export const PNCP_WORKER_STATUS = {
   ACTIVE: 'ACTIVE',
@@ -320,22 +320,28 @@ class PncpContinuousIngestionWorker {
       this.saveState();
       this.scheduleNextRun();
 
-      // Registro na Trilha Imutável de Auditoria (Governança e LGPD)
-      GeneralAuditService.logAction({
-        user: 'Vellia Autonomous Ingestion Worker',
-        module: 'Ingestão PNCP',
-        action: 'Varredura Automática Concluída',
-        object: 'PNCP API Federal',
-        diffBefore: null,
-        diffAfter: {
-          scanned: rawCandidates.length,
+      // Telemetria estruturada de execução (substitui gravação repetitiva em audit_logs)
+      logService.addLog(
+        LogType.SYNC,
+        `Worker PNCP: ${rawCandidates.length} lidos, ${newCount} novos, ${updatedCount} atualizados (${durationMs}ms).`
+      );
+      sourceCatalogService
+        .recordSourceRun({
+          runKey: `browser-pncp:${startTime}`,
+          sourceId: 'source-pncp',
+          triggerType: 'scheduled',
+          startedAt: new Date(startTime).toISOString(),
+          finishedAt: this.lastRunAt,
+          durationMs,
+          status: 'success',
+          totalRead: rawCandidates.length,
           newCount,
           updatedCount,
-          relevantCount,
-          durationMs
-        },
-        result: 'SUCESSO'
-      });
+          duplicateCount: updatedCount,
+          rejectedCount: 0,
+          metadata: { origin: 'browser_worker', relevantCount }
+        })
+        .catch(() => {});
 
       // Emite eventos de atualização reativa na UI
       EventBus.emit(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, { count: newCount });
@@ -369,6 +375,20 @@ class PncpContinuousIngestionWorker {
       this.saveState();
       this.scheduleNextRun();
       this.emitStatus();
+
+      sourceCatalogService
+        .recordSourceRun({
+          runKey: `browser-pncp-err:${startTime}`,
+          sourceId: 'source-pncp',
+          triggerType: 'scheduled',
+          startedAt: new Date(startTime).toISOString(),
+          finishedAt: errorRecord.timestamp,
+          durationMs,
+          status: 'failed',
+          errorCode: 'PNCP_WORKER_ERROR',
+          errorMessage: err.message
+        })
+        .catch(() => {});
 
       return errorRecord;
     }

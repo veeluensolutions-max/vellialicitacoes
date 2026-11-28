@@ -1,0 +1,403 @@
+/**
+ * VELLIA LICITAÇÕES V2 — SUÍTE DE TESTES AUTOMATIZADOS DA FASE 1 (FUNDAÇÃO)
+ * Executa com Node.js nativo (`npm test` -> `node --test tests/*.test.mjs`).
+ * Regra de isolamento: utiliza apenas fixtures em memória, SEM gravar dados na produção.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  CANONICAL_V2_SOURCES,
+  CANONICAL_V2_BUYERS,
+  SOURCE_STATUS,
+  VALUE_STATUS
+} from '../src/services/v2/v2CatalogModels.js';
+
+import {
+  buildCanonicalKey,
+  computePayloadHash,
+  detectValueStatus,
+  buildOpportunitySourceRecord,
+  deduplicateProvenanceBatch
+} from '../src/services/v2/provenanceService.js';
+
+import {
+  validateAdapterContract,
+  parseRetryAfterMs,
+  computeBackoffDelayMs,
+  executeAdapterRun
+} from '../src/services/v2/ingestionRunnerContract.js';
+
+import {
+  DEFAULT_FEATURE_FLAGS,
+  getFeatureFlags,
+  isFeatureEnabled
+} from '../src/config/featureFlags.js';
+
+import {
+  resolveItemUf,
+  matchesStateFilter,
+  buildStateCounts
+} from '../src/utils/brazilStates.js';
+
+import { getUserPermissions, matchesCompanyScope } from '../src/services/authAccessService.js';
+import { OpportunityRepository } from '../src/services/opportunityRepository.js';
+
+// ============================================================================
+// 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
+// ============================================================================
+
+test('Catálogo V2: apenas source-pncp inicia como ativa; nenhuma fonte não validada é marcada ativa', () => {
+  const activeSources = CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.ATIVA);
+  assert.equal(activeSources.length, 1);
+  assert.equal(activeSources[0].id, 'source-pncp');
+
+  const unvalidatedActiveFlag = CANONICAL_V2_SOURCES.filter(
+    (s) => s.status !== SOURCE_STATUS.ATIVA && s.isActive === true
+  );
+  assert.equal(unvalidatedActiveFlag.length, 0);
+});
+
+test('Catálogo V2: plataformas municipais desmembradas e todas as fontes/compradores da 1ª onda presentes', () => {
+  const sourceIds = new Set(CANONICAL_V2_SOURCES.map((s) => s.id));
+  const buyerIds = new Set(CANONICAL_V2_BUYERS.map((b) => b.id));
+
+  // Desmembramento obrigatório de plataformas antes agrupadas
+  for (const requiredSource of [
+    'source-pncp',
+    'source-comprasgov',
+    'source-pe-integrado',
+    'source-portal-compras-publicas',
+    'source-bll-compras',
+    'source-bnc-compras',
+    'source-licitanet',
+    'source-licitar-digital',
+    'source-licitacoes-e-bb',
+    'source-petronect',
+    'source-ariba',
+    'source-mercado-eletronico',
+    'source-coupa',
+    'source-websupply'
+  ]) {
+    assert.ok(sourceIds.has(requiredSource), `Fonte obrigatória ausente: ${requiredSource}`);
+  }
+
+  // Compradores prioritários da 1ª onda V2 separados de conectores
+  for (const requiredBuyer of [
+    'buyer-compesa',
+    'buyer-embasa',
+    'buyer-cagece',
+    'buyer-suape',
+    'buyer-porto-recife',
+    'buyer-transpetro',
+    'buyer-neoenergia',
+    'buyer-aegea',
+    'buyer-brk',
+    'buyer-igua',
+    'buyer-prefeituras-saaes'
+  ]) {
+    assert.ok(buyerIds.has(requiredBuyer), `Comprador obrigatório ausente: ${requiredBuyer}`);
+  }
+});
+
+// ============================================================================
+// 2. PROVENIÊNCIA, CHAVE CANÔNICA E HASH DETERMINÍSTICO
+// ============================================================================
+
+test('Proveniência: buildCanonicalKey prioriza ID PNCP, depois CNPJ+ano+modalidade+número', () => {
+  const keyPncp = buildCanonicalKey({
+    id: 'opp-1',
+    idPncp: '10571982000125-1-000042/2026',
+    clientCnpj: '10.571.982/0001-25',
+    number: 'PE 042/2026'
+  });
+  assert.equal(keyPncp, 'pncp:10571982000125-1-000042/2026');
+
+  const keyCnpj = buildCanonicalKey({
+    id: 'opp-2',
+    clientCnpj: '10.571.982/0001-25',
+    modality: 'Pregão Eletrônico',
+    number: 'PE-015/2026',
+    publishDate: '12/11/2026'
+  });
+  assert.equal(keyCnpj, 'cnpj:10571982000125:2026:pregao-eletronico:pe-015-2026');
+
+  const keyOrg = buildCanonicalKey({
+    id: 'opp-3',
+    client: 'COMPESA Pernambuco',
+    state: 'PE',
+    number: 'LI-99/2026',
+    publishDate: '2026-11-20'
+  });
+  assert.equal(keyOrg, 'org:compesa-pernambuco:pe:2026:li-99-2026');
+});
+
+test('Proveniência: computePayloadHash gera SHA-256 idêntico independente da ordem das chaves', async () => {
+  const h1 = await computePayloadHash({ b: 2, a: 'COMPESA', nested: { z: true, x: 1 } });
+  const h2 = await computePayloadHash({ nested: { x: 1, z: true }, a: 'COMPESA', b: 2 });
+  const h3 = await computePayloadHash({ nested: { x: 2, z: true }, a: 'COMPESA', b: 2 });
+
+  assert.ok(h1.startsWith('sha256:'));
+  assert.equal(h1, h2);
+  assert.notEqual(h1, h3);
+});
+
+test('Proveniência: detectValueStatus nunca inventa valor e diferencia sigiloso / não informado / estimado', () => {
+  assert.equal(detectValueStatus({ estimatedValue: 'Orçamento Sigiloso' }), VALUE_STATUS.SIGILOSO);
+  assert.equal(detectValueStatus({ estimatedValue: 'Ver no Edital Oficial' }), VALUE_STATUS.NAO_INFORMADO);
+  assert.equal(detectValueStatus({ estimatedValue: 'R$ 0,00' }), VALUE_STATUS.NAO_INFORMADO);
+  assert.equal(detectValueStatus({ estimatedValue: 'R$ 485.000,00' }), VALUE_STATUS.ESTIMADO);
+});
+
+test('Proveniência: buildOpportunitySourceRecord + deduplicateProvenanceBatch eliminam duplicatas', async () => {
+  const recV1 = await buildOpportunitySourceRecord(
+    { id: 'opp-10', idPncp: 'PNCP-ABC', number: '01/2026', client: 'COMPESA', publishDate: '20/11/2026' },
+    'source-pncp',
+    { versionNumber: 1 }
+  );
+  const recV2 = await buildOpportunitySourceRecord(
+    { id: 'opp-10', idPncp: 'PNCP-ABC', number: '01/2026', client: 'COMPESA', publishDate: '20/11/2026' },
+    'source-pncp',
+    { versionNumber: 2 }
+  );
+
+  const deduped = deduplicateProvenanceBatch([recV1, recV2]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].version_number, 2);
+  assert.equal(deduped[0].published_at, '2026-11-20T00:00:00.000Z');
+});
+
+// ============================================================================
+// 3. CONTRATO DE ADAPTADORES E RESILIÊNCIA (TIMEOUT, 429, 5XX, LOCK, VAZIO)
+// ============================================================================
+
+test('Contrato de adaptador rejeita objeto incompleto sem executar coleta', async () => {
+  const check = validateAdapterContract({ sourceId: 'source-teste', discover: async () => [] });
+  assert.equal(check.valid, false);
+  assert.ok(check.errors.length >= 2);
+
+  const run = await executeAdapterRun('source-teste', { sourceId: 'source-teste' });
+  assert.equal(run.status, 'failed');
+  assert.equal(run.errorCode, 'INVALID_ADAPTER_CONTRACT');
+  assert.equal(run.attempts, 0);
+});
+
+test('Runner resiliente trata HTTP 429 respeitando Retry-After e conclui com sucesso na tentativa seguinte', async () => {
+  let calls = 0;
+  const sleeps = [];
+
+  const mockAdapter = {
+    sourceId: 'source-mock-429',
+    healthCheck: async () => ({ ok: true }),
+    fetchDetails: async (id) => ({ id }),
+    discover: async () => {
+      calls += 1;
+      if (calls === 1) {
+        const err = new Error('Too Many Requests');
+        err.status = 429;
+        err.headers = { 'Retry-After': '2' };
+        throw err;
+      }
+      return {
+        items: [{ externalId: 'A1' }, { externalId: 'A2' }],
+        nextCursor: 'page-2',
+        stats: { totalRead: 2, newCount: 2 }
+      };
+    }
+  };
+
+  const run = await executeAdapterRun('source-mock-429', mockAdapter, {
+    triggerType: 'test',
+    maxAttempts: 3,
+    sleepFn: async (ms) => {
+      sleeps.push(ms);
+    }
+  });
+
+  assert.equal(run.status, 'success');
+  assert.equal(run.attempts, 2);
+  assert.deepEqual(sleeps, [2000]);
+  assert.equal(run.totalRead, 2);
+  assert.equal(run.cursorOut, 'page-2');
+});
+
+test('Runner resiliente aplica backoff em HTTP 500 e falha imediatamente em HTTP 403 (sem retry)', async () => {
+  let calls500 = 0;
+  const sleeps500 = [];
+  const adapter500 = {
+    sourceId: 'source-mock-500',
+    healthCheck: async () => ({ ok: false }),
+    fetchDetails: async () => null,
+    discover: async () => {
+      calls500 += 1;
+      const err = new Error('Internal Server Error');
+      err.status = 500;
+      throw err;
+    }
+  };
+
+  const run500 = await executeAdapterRun('source-mock-500', adapter500, {
+    triggerType: 'test',
+    maxAttempts: 3,
+    baseDelayMs: 100,
+    jitterFactor: 0,
+    sleepFn: async (ms) => sleeps500.push(ms)
+  });
+
+  assert.equal(run500.status, 'failed');
+  assert.equal(run500.attempts, 3);
+  assert.equal(run500.errorCode, '500');
+  assert.deepEqual(sleeps500, [100, 200]);
+
+  let calls403 = 0;
+  const adapter403 = {
+    sourceId: 'source-mock-403',
+    healthCheck: async () => ({ ok: false }),
+    fetchDetails: async () => null,
+    discover: async () => {
+      calls403 += 1;
+      const err = new Error('Forbidden');
+      err.status = 403;
+      throw err;
+    }
+  };
+
+  const run403 = await executeAdapterRun('source-mock-403', adapter403, {
+    triggerType: 'test',
+    maxAttempts: 3,
+    sleepFn: async () => {}
+  });
+
+  assert.equal(run403.status, 'failed');
+  assert.equal(calls403, 1);
+  assert.equal(run403.errorCode, '403');
+});
+
+test('Runner resiliente trata timeout, resposta vazia válida e contenção de lock por fonte', async () => {
+  // 1. Timeout
+  const slowAdapter = {
+    sourceId: 'source-mock-timeout',
+    healthCheck: async () => ({ ok: true }),
+    fetchDetails: async () => null,
+    discover: () => new Promise((resolve) => setTimeout(() => resolve([]), 300))
+  };
+
+  const timeoutRun = await executeAdapterRun('source-mock-timeout', slowAdapter, {
+    triggerType: 'test',
+    timeoutMs: 25,
+    maxAttempts: 1
+  });
+  assert.equal(timeoutRun.status, 'failed');
+  assert.equal(timeoutRun.errorCode, 'TIMEOUT');
+
+  // 2. Resposta vazia válida
+  const emptyAdapter = {
+    sourceId: 'source-mock-empty',
+    healthCheck: async () => ({ ok: true }),
+    fetchDetails: async () => null,
+    discover: async () => ({ items: [], nextCursor: '2026-11-28' })
+  };
+
+  const emptyRun = await executeAdapterRun('source-mock-empty', emptyAdapter, { triggerType: 'test' });
+  assert.equal(emptyRun.status, 'success');
+  assert.equal(emptyRun.totalRead, 0);
+  assert.equal(emptyRun.cursorOut, '2026-11-28');
+
+  // 3. Contenção de lock concorrente na mesma fonte
+  let releaseFirst;
+  const lockAdapter = {
+    sourceId: 'source-mock-lock',
+    healthCheck: async () => ({ ok: true }),
+    fetchDetails: async () => null,
+    discover: () => new Promise((resolve) => {
+      releaseFirst = () => resolve({ items: [{ id: 1 }] });
+    })
+  };
+
+  const firstPromise = executeAdapterRun('source-mock-lock', lockAdapter, { triggerType: 'test', timeoutMs: 2000 });
+  const secondRun = await executeAdapterRun('source-mock-lock', lockAdapter, { triggerType: 'test', timeoutMs: 2000 });
+  releaseFirst();
+  const firstRun = await firstPromise;
+
+  assert.equal(secondRun.status, 'skipped');
+  assert.equal(secondRun.errorCode, 'LOCK_CONTENTION');
+  assert.equal(firstRun.status, 'success');
+});
+
+test('Utilitários de Retry-After e backoff exponencial', () => {
+  assert.equal(parseRetryAfterMs('5'), 5000);
+  assert.equal(parseRetryAfterMs(null), null);
+  assert.equal(computeBackoffDelayMs(1, { baseDelayMs: 200, jitterFactor: 0 }), 200);
+  assert.equal(computeBackoffDelayMs(3, { baseDelayMs: 200, jitterFactor: 0 }), 800);
+});
+
+// ============================================================================
+// 4. FEATURE FLAGS E REGRESSÃO DOS MÓDULOS EXISTENTES
+// ============================================================================
+
+test('Feature Flags: padrões seguros da Fase 1 (browserHeavyWorkers=false, v2SourceCatalog=true, fases 2-6=false)', () => {
+  const flags = getFeatureFlags();
+  assert.equal(DEFAULT_FEATURE_FLAGS.v2SourceCatalog, true);
+  assert.equal(DEFAULT_FEATURE_FLAGS.browserHeavyWorkers, false);
+  assert.equal(flags.v2SourceCatalog, true);
+  assert.equal(flags.browserHeavyWorkers, false);
+  assert.equal(isFeatureEnabled('v2DirectPublicAdapters'), false);
+  assert.equal(isFeatureEnabled('v2QualificationEngine'), false);
+  assert.equal(isFeatureEnabled('v2FutureRadar'), false);
+  assert.equal(isFeatureEnabled('v2PrivateProcurement'), false);
+  assert.equal(isFeatureEnabled('v2CommercialPipeline'), false);
+});
+
+test('Regressão: Filtro por Estado (UF) e Região continua íntegro', () => {
+  const sample = [
+    { id: '1', state: 'PE', location: 'Recife - PE' },
+    { id: '2', state: '', location: 'Salvador - BA' },
+    { id: '3', state: 'SP', location: 'São Paulo - SP' }
+  ];
+
+  assert.equal(resolveItemUf(sample[0]), 'PE');
+  assert.equal(resolveItemUf(sample[1]), 'BA');
+  assert.equal(matchesStateFilter(sample[0], 'PE'), true);
+  assert.equal(matchesStateFilter(sample[1], 'REGIAO:NORDESTE'), true);
+  assert.equal(matchesStateFilter(sample[2], 'REGIAO:NORDESTE'), false);
+
+  const counts = buildStateCounts(sample);
+  assert.equal(counts.byUf.PE, 1);
+  assert.equal(counts.byRegion.NORDESTE, 2);
+  assert.equal(counts.byRegion.SUDESTE, 1);
+});
+
+test('Regressão: RBAC e segregação entre Excelência Ambiental e Veeluen Solutions permanecem íntegros', () => {
+  const adminPerms = getUserPermissions({ role: 'ADMIN', companyScope: 'ALL' });
+  assert.equal(adminPerms.canManageAccess, true);
+  assert.equal(adminPerms.canViewAuditLogs, true);
+  assert.equal(adminPerms.canManagePortals, true);
+
+  const analistaExc = getUserPermissions({ role: 'ANALISTA', companyScope: 'excelencia-ambiental' });
+  assert.equal(analistaExc.canManageAccess, false);
+  assert.equal(analistaExc.canViewAuditLogs, false);
+  assert.equal(analistaExc.lockedCompanyScope, 'excelencia-ambiental');
+  assert.equal(analistaExc.canSwitchCompanyScope, false);
+
+  const vis = getUserPermissions({ role: 'VISUALIZADOR', companyScope: 'veeluen-solutions' });
+  assert.equal(vis.canDecideOpportunities, false);
+  assert.equal(vis.canSyncPortals, false);
+
+  assert.equal(
+    matchesCompanyScope({ recommendedCompany: 'Excelência Ambiental' }, 'excelencia-ambiental'),
+    true
+  );
+  assert.equal(
+    matchesCompanyScope({ recommendedCompany: 'Veeluen Solutions' }, 'excelencia-ambiental'),
+    false
+  );
+});
+
+test('Regressão: Regra de descarte em OpportunityRepository preserva decisões humanas', () => {
+  assert.equal(OpportunityRepository.isDiscardedItem({ decision: 'NO-GO' }), true);
+  assert.equal(OpportunityRepository.isDiscardedItem({ status: 'Descartada' }), true);
+  assert.equal(OpportunityRepository.isDiscardedItem({ status: 'No-Go' }), true);
+  assert.equal(OpportunityRepository.isDiscardedItem({ canonicalStatus: 'CANCELLED' }), true);
+  assert.equal(OpportunityRepository.isDiscardedItem({ status: 'Nova', decision: null }), false);
+});

@@ -21,6 +21,9 @@ import { pncpContinuousIngestionWorker } from './services/pncp/pncpContinuousIng
 import { petronectContinuousIngestionWorker } from './services/petronect/petronectContinuousIngestionWorker';
 import { comprasGovContinuousIngestionWorker } from './services/comprasgov/comprasGovContinuousIngestionWorker';
 import { cloudSyncService } from './services/cloud/cloudSyncService';
+import { isFeatureEnabled } from './config/featureFlags';
+import { sourceCatalogService } from './services/v2/sourceCatalogService';
+import { buyerCatalogService } from './services/v2/buyerCatalogService';
 import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import './App.css';
 
@@ -115,21 +118,33 @@ export default function App() {
     }
   };
 
-  // Monitoramento contínuo em background dos 3 portais oficiais (PNCP, Compras.gov.br e Petronect) e chat
+  // Sincronização em nuvem + chat interno; workers pesados no navegador ficam sob feature flag (V2 Seção 6)
   useEffect(() => {
     if (!currentUser) return;
     opportunityRepository.purgeDemoData();
     cloudSyncService.start(20);
-    pncpContinuousIngestionWorker.start(10);
-    comprasGovContinuousIngestionWorker.start(15, { initialDelayMs: 15000 });
-    petronectContinuousIngestionWorker.start(20, { initialDelayMs: 30000 });
+
+    if (isFeatureEnabled('v2SourceCatalog')) {
+      sourceCatalogService.syncWithCloud().catch(() => {});
+      buyerCatalogService.syncWithCloud().catch(() => {});
+    }
+
+    const runBrowserWorkers = isFeatureEnabled('browserHeavyWorkers');
+    if (runBrowserWorkers) {
+      pncpContinuousIngestionWorker.start(10);
+      comprasGovContinuousIngestionWorker.start(15, { initialDelayMs: 15000 });
+      petronectContinuousIngestionWorker.start(20, { initialDelayMs: 30000 });
+    }
+
     internalChatService.setActiveContext({ userId: currentUser.id });
     internalChatService.startPolling(12);
 
     return () => {
-      pncpContinuousIngestionWorker.pause();
-      petronectContinuousIngestionWorker.pause();
-      comprasGovContinuousIngestionWorker.pause();
+      if (runBrowserWorkers) {
+        pncpContinuousIngestionWorker.pause();
+        petronectContinuousIngestionWorker.pause();
+        comprasGovContinuousIngestionWorker.pause();
+      }
       cloudSyncService.stop();
       internalChatService.stopPolling();
     };
@@ -303,6 +318,7 @@ export default function App() {
               onRefreshAll={handleRefresh}
               isGlobalSyncing={isSyncing}
               permissions={permissions}
+              currentUser={currentUser}
               onNavigateToOpportunities={(filters) => {
                 if (filters?.companyScope) {
                   handleSelectCompanyScope(filters.companyScope);

@@ -22,6 +22,10 @@ import { PetronectLiveCollectorService } from '../src/services/petronect/petrone
 import { PetronectAdapter } from '../src/services/petronect/petronectAdapter.js';
 import { OpportunityService } from '../src/services/opportunityService.js';
 import { OpportunityRepository } from '../src/services/opportunityRepository.js';
+import {
+  buildOpportunitySourceRecord,
+  recordOpportunityProvenance
+} from '../src/services/v2/provenanceService.js';
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -282,7 +286,68 @@ async function runCloudSweep() {
     supabaseGrandTotal: finalList.length
   };
 
-  // 6. Registra evento único resumido na Trilha de Auditoria (aba Robôs & Varreduras)
+  // 6. Registra telemetria V2 em public.source_runs e proveniência em public.opportunity_sources (se migração 001 já estiver aplicada)
+  try {
+    const provenanceRecords = [];
+    for (const item of toUpsert.slice(0, 120)) {
+      const rec = await buildOpportunitySourceRecord(item, 'source-pncp', {
+        fetchedAt: nowIso
+      });
+      if (rec) provenanceRecords.push(rec);
+    }
+    const provResult = await recordOpportunityProvenance(provenanceRecords, {
+      client: supabaseClient
+    });
+
+    const runPayload = {
+      run_key: `cloud-sweep:${startedAt}`,
+      source_id: 'source-pncp',
+      trigger_type: 'scheduled',
+      started_at: new Date(startedAt).toISOString(),
+      finished_at: new Date().toISOString(),
+      duration_ms: Date.now() - startedAt,
+      status:
+        sourceStats.pncp.status === 'OK'
+          ? 'success'
+          : 'partial',
+      total_read:
+        sourceStats.pncp.scanned + sourceStats.comprasGov.scanned + sourceStats.petronect.scanned,
+      new_count: newAdded,
+      updated_count: updatedExisting,
+      duplicate_count: updatedExisting,
+      rejected_count: skippedDiscarded,
+      error_code: sourceStats.pncp.status === 'OK' ? null : 'PARTIAL_SWEEP_WARNING',
+      error_message: sourceStats.pncp.status === 'OK' ? null : sourceStats.pncp.status,
+      metadata: {
+        sources: sourceStats,
+        provenancePersisted: provResult.persisted,
+        provenanceCount: provResult.count
+      }
+    };
+
+    const runRes = await fetch(`${supabaseClient.config.url}/rest/v1/source_runs`, {
+      method: 'POST',
+      headers: supabaseClient.getHeaders({
+        Prefer: 'resolution=merge-duplicates, return=minimal'
+      }),
+      body: JSON.stringify(runPayload)
+    });
+
+    if (runRes.ok) {
+      await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-pncp`, {
+        method: 'PATCH',
+        headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({
+          last_success_at: nowIso,
+          last_error_message: null
+        })
+      }).catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[Vellia Cloud Sweep] Telemetria V2 opcional ignorada:', err.message);
+  }
+
+  // 7. Registra evento único resumido na Trilha de Auditoria (aba Robôs & Varreduras)
   await supabaseClient
     .insertAuditLog({
       userName: 'Vellia Agent Multifonte',

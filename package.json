@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs",
     "sync:cloud": "node scripts/cloud-sweep-sync.mjs",
     "digest:send": "node scripts/morning-digest-dispatch.mjs"
   },
