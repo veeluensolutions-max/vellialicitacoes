@@ -17,6 +17,13 @@ import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
+import {
+  BRAZIL_STATES,
+  BRAZIL_REGIONS,
+  matchesStateFilter,
+  buildStateCounts,
+  getStateFilterLabel
+} from '../utils/brazilStates';
 import NewOpportunityModal from './NewOpportunityModal';
 import PncpIntegrationModal from './PncpIntegrationModal';
 import OpportunityDetailModal from './OpportunityDetailModal';
@@ -53,6 +60,7 @@ export default function OpportunitiesView({
 
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
   const [filterPortal, setFilterPortal] = useState('ALL');
+  const [filterState, setFilterState] = useState('ALL');
   const [filterCompany, setFilterCompany] = useState(() => {
     const eff = lockedScope || selectedCompanyScope;
     if (eff === 'veeluen-solutions') return 'Veeluen Solutions';
@@ -89,11 +97,13 @@ export default function OpportunitiesView({
       if (payload?.reset) {
         setFilterCompany('ALL');
         setFilterPortal('ALL');
+        setFilterState('ALL');
         setDecisionFilter('ALL');
         setSearchQuery('');
       }
       if (payload?.company) setFilterCompany(payload.company);
       if (payload?.portal) setFilterPortal(payload.portal);
+      if (payload?.state) setFilterState(payload.state);
       if (payload?.decisionFilter) setDecisionFilter(payload.decisionFilter);
       if (payload?.searchQuery !== undefined) setSearchQuery(payload.searchQuery);
     };
@@ -175,6 +185,7 @@ export default function OpportunitiesView({
   const handleResetFilters = () => {
     setSearchQuery('');
     setFilterPortal('ALL');
+    setFilterState('ALL');
     setDecisionFilter('ALL');
     setDatePreset('ALL');
     setDateFrom('');
@@ -243,6 +254,10 @@ export default function OpportunitiesView({
       }
     }
 
+    if (filterState !== 'ALL' && !matchesStateFilter(item, filterState)) {
+      return false;
+    }
+
     if (filterCompany !== 'ALL') {
       const comp = (item.recommendedCompany || '').toLowerCase();
       if (filterCompany === 'Veeluen Solutions' && !comp.includes('veeluen')) return false;
@@ -270,8 +285,12 @@ export default function OpportunitiesView({
   const excelenciaCount = activeScopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
   const participatingCount = activeScopedOpportunities.filter(isParticipating).length;
   const urgent72hCount = activeScopedOpportunities.filter(o => typeof o.daysLeft === 'number' && o.daysLeft <= 3).length;
+  const stateCounts = buildStateCounts(activeScopedOpportunities);
+  const statesWithItems = BRAZIL_STATES.filter((s) => (stateCounts.byUf[s.uf] || 0) > 0);
+  const statesWithoutItems = BRAZIL_STATES.filter((s) => !(stateCounts.byUf[s.uf] || 0));
   const hasActiveFilters =
     filterPortal !== 'ALL' ||
+    filterState !== 'ALL' ||
     (!lockedScope && filterCompany !== 'ALL') ||
     decisionFilter !== 'ALL' ||
     Boolean(searchQuery.trim()) ||
@@ -287,6 +306,7 @@ export default function OpportunitiesView({
   const handleExportPdf = () => {
     const filterParts = [];
     if (filterCompany !== 'ALL') filterParts.push(filterCompany);
+    if (filterState !== 'ALL') filterParts.push(`Estado: ${getStateFilterLabel(filterState)}`);
     if (filterPortal !== 'ALL') filterParts.push(`Portal: ${filterPortal}`);
     if (decisionFilter === 'CONCORRER') filterParts.push('Para Concorrer');
     else if (decisionFilter === 'ANALISE') filterParts.push('Em Análise');
@@ -458,6 +478,40 @@ export default function OpportunitiesView({
               </button>
             )}
           </div>
+
+          <select
+            className="v-select v-select-inline"
+            value={filterState}
+            onChange={(e) => setFilterState(e.target.value)}
+            aria-label="Filtrar por estado"
+          >
+            <option value="ALL">Todos os estados (UF)</option>
+            <optgroup label="Regiões">
+              {BRAZIL_REGIONS.map((reg) => (
+                <option key={reg.id} value={reg.id}>
+                  {reg.label} ({stateCounts.byRegion[reg.key] || 0})
+                </option>
+              ))}
+            </optgroup>
+            {statesWithItems.length > 0 && (
+              <optgroup label="Estados com editais abertos">
+                {statesWithItems.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} — {st.name} ({stateCounts.byUf[st.uf]})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {statesWithoutItems.length > 0 && (
+              <optgroup label="Demais estados">
+                {statesWithoutItems.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} — {st.name} (0)
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
 
           <select
             className="v-select v-select-inline"

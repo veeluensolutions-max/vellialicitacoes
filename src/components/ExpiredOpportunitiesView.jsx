@@ -17,6 +17,13 @@ import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus } from '../services/eventBus';
+import {
+  BRAZIL_STATES,
+  BRAZIL_REGIONS,
+  matchesStateFilter,
+  buildStateCounts,
+  getStateFilterLabel
+} from '../utils/brazilStates';
 import OpportunityDetailModal from './OpportunityDetailModal';
 import './OpportunitiesView.css';
 
@@ -31,6 +38,7 @@ export default function ExpiredOpportunitiesView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompanyFilter, setSelectedCompanyFilter] = useState(lockedScope || selectedCompanyScope || 'ALL');
   const [selectedPortalFilter, setSelectedPortalFilter] = useState('ALL');
+  const [selectedStateFilter, setSelectedStateFilter] = useState('ALL');
   const [dateField, setDateField] = useState('endDate');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -109,6 +117,10 @@ export default function ExpiredOpportunitiesView({
         if (!isExcelencia) return false;
       }
 
+      if (selectedStateFilter !== 'ALL' && !matchesStateFilter(item, selectedStateFilter)) {
+        return false;
+      }
+
       if (selectedPortalFilter !== 'ALL') {
         const portalUpper = (item.portal || '').toUpperCase();
         if (selectedPortalFilter === 'PNCP' && !portalUpper.includes('PNCP')) return false;
@@ -134,7 +146,17 @@ export default function ExpiredOpportunitiesView({
 
       return true;
     });
-  }, [scopedExpired, selectedCompanyFilter, selectedPortalFilter, searchQuery, dateField, dateFrom, dateTo]);
+  }, [scopedExpired, selectedCompanyFilter, selectedPortalFilter, selectedStateFilter, searchQuery, dateField, dateFrom, dateTo]);
+
+  const stateCounts = useMemo(() => buildStateCounts(scopedExpired), [scopedExpired]);
+  const statesWithItems = useMemo(
+    () => BRAZIL_STATES.filter((s) => (stateCounts.byUf[s.uf] || 0) > 0),
+    [stateCounts]
+  );
+  const statesWithoutItems = useMemo(
+    () => BRAZIL_STATES.filter((s) => !(stateCounts.byUf[s.uf] || 0)),
+    [stateCounts]
+  );
 
   const veeluenCount = scopedExpired.filter(i =>
     (i.recommendedCompany || '').toUpperCase().includes('VEELUEN') || i.companyScope === 'veeluen-solutions'
@@ -182,7 +204,12 @@ export default function ExpiredOpportunitiesView({
               ExportReportService.exportOpportunitiesToPdf(filteredList, {
                 title: 'Histórico de Licitações Encerradas',
                 subtitle: lockedScope ? permissions?.allowedCompanyName : 'Veeluen Solutions & Excelência Ambiental',
-                filterSummary: `${filteredList.length} editais encerrados para benchmark`
+                filterSummary: [
+                  `${filteredList.length} editais encerrados para benchmark`,
+                  selectedStateFilter !== 'ALL' ? `Estado: ${getStateFilterLabel(selectedStateFilter)}` : null
+                ]
+                  .filter(Boolean)
+                  .join(' • ')
               })
             }
             disabled={filteredList.length === 0}
@@ -269,6 +296,40 @@ export default function ExpiredOpportunitiesView({
 
           <select
             className="v-select v-select-inline"
+            value={selectedStateFilter}
+            onChange={(e) => setSelectedStateFilter(e.target.value)}
+            aria-label="Filtrar por estado"
+          >
+            <option value="ALL">Todos os estados (UF)</option>
+            <optgroup label="Regiões">
+              {BRAZIL_REGIONS.map((reg) => (
+                <option key={reg.id} value={reg.id}>
+                  {reg.label} ({stateCounts.byRegion[reg.key] || 0})
+                </option>
+              ))}
+            </optgroup>
+            {statesWithItems.length > 0 && (
+              <optgroup label="Estados com histórico">
+                {statesWithItems.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} — {st.name} ({stateCounts.byUf[st.uf]})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {statesWithoutItems.length > 0 && (
+              <optgroup label="Demais estados">
+                {statesWithoutItems.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} — {st.name} (0)
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
+          <select
+            className="v-select v-select-inline"
             value={selectedPortalFilter}
             onChange={e => setSelectedPortalFilter(e.target.value)}
             aria-label="Filtrar por portal"
@@ -323,13 +384,14 @@ export default function ExpiredOpportunitiesView({
           </div>
 
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-            {(searchQuery.trim() || selectedPortalFilter !== 'ALL' || dateFrom || dateTo) && (
+            {(searchQuery.trim() || selectedPortalFilter !== 'ALL' || selectedStateFilter !== 'ALL' || dateFrom || dateTo) && (
               <button
                 type="button"
                 className="v-btn v-btn-ghost v-btn-sm"
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedPortalFilter('ALL');
+                  setSelectedStateFilter('ALL');
                   setDateFrom('');
                   setDateTo('');
                 }}

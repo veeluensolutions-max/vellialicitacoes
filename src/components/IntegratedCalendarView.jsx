@@ -25,6 +25,12 @@ import {
 } from '../services/documentVaultCloudService';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
+import {
+  BRAZIL_STATES,
+  BRAZIL_REGIONS,
+  matchesStateFilter,
+  buildStateCounts
+} from '../utils/brazilStates';
 import OpportunityDetailModal from './OpportunityDetailModal';
 import './IntegratedCalendarView.css';
 
@@ -139,6 +145,7 @@ export default function IntegratedCalendarView({
   const [vaultDocs, setVaultDocs] = useState(() => documentVaultCloudService.getAll());
   const [viewMode, setViewMode] = useState('month'); // 'month' | 'timeline'
   const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'GO' | 'EDITAIS' | 'INTERNAL' | 'VAULT'
+  const [stateFilter, setStateFilter] = useState('ALL');
   const [currentMonthDate, setCurrentMonthDate] = useState(
     () => new Date(now.getFullYear(), now.getMonth(), 1)
   );
@@ -172,6 +179,7 @@ export default function IntegratedCalendarView({
       if (!opp || opp.isExpired || opp.canonicalStatus === 'Vencida') continue;
       if (OpportunityRepository.isDiscardedItem(opp)) continue;
       if (!matchesCompanyScope(opp, effectiveScope)) continue;
+      if (stateFilter !== 'ALL' && !matchesStateFilter(opp, stateFilter)) continue;
 
       const participating = isParticipating(opp);
       const isExcel = (opp.recommendedCompany || '').toLowerCase().includes('excel');
@@ -272,7 +280,23 @@ export default function IntegratedCalendarView({
     }
 
     return list.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
-  }, [opportunities, vaultDocs, effectiveScope]);
+  }, [opportunities, vaultDocs, effectiveScope, stateFilter]);
+
+  const calendarStateCounts = useMemo(() => {
+    const openScoped = opportunities.filter(
+      (o) =>
+        o &&
+        !o.isExpired &&
+        o.canonicalStatus !== 'Vencida' &&
+        !OpportunityRepository.isDiscardedItem(o) &&
+        matchesCompanyScope(o, effectiveScope)
+    );
+    return buildStateCounts(openScoped);
+  }, [opportunities, effectiveScope]);
+  const calendarStatesWithItems = useMemo(
+    () => BRAZIL_STATES.filter((s) => (calendarStateCounts.byUf[s.uf] || 0) > 0),
+    [calendarStateCounts]
+  );
 
   // Filtro por tipo
   const filteredEvents = useMemo(() => {
@@ -545,6 +569,31 @@ export default function IntegratedCalendarView({
         </div>
 
         <div className="cal-toolbar-right">
+          <select
+            className="v-select v-select-inline"
+            value={stateFilter}
+            onChange={(e) => setStateFilter(e.target.value)}
+            aria-label="Filtrar agenda por estado"
+          >
+            <option value="ALL">Todos os estados (UF)</option>
+            <optgroup label="Regiões">
+              {BRAZIL_REGIONS.map((reg) => (
+                <option key={reg.id} value={reg.id}>
+                  {reg.label} ({calendarStateCounts.byRegion[reg.key] || 0})
+                </option>
+              ))}
+            </optgroup>
+            {calendarStatesWithItems.length > 0 && (
+              <optgroup label="Estados com prazos">
+                {calendarStatesWithItems.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} — {st.name} ({calendarStateCounts.byUf[st.uf]})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
           {!lockedScope && onSelectCompanyScope && (
             <select
               className="v-select v-select-inline"
