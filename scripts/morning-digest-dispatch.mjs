@@ -99,9 +99,13 @@ async function runMorningDigest() {
   configureSupabaseFromEnv();
 
   console.log(`[Vellia Morning Digest] Iniciando geração do resumo matinal (dryRun=${dryRun})...`);
-  const allOpps = await supabaseClient.fetchOpportunities(500);
+  const [allOpps, vaultDocs] = await Promise.all([
+    supabaseClient.fetchOpportunities(500),
+    supabaseClient.fetchDocumentVault().catch(() => [])
+  ]);
   const digest = MorningDigestService.buildDigestData(allOpps, {
-    companyScope: process.env.DIGEST_COMPANY_SCOPE || 'ALL'
+    companyScope: process.env.DIGEST_COMPANY_SCOPE || 'ALL',
+    vaultDocuments: vaultDocs
   });
 
   const whatsText = MorningDigestService.buildWhatsAppText(digest);

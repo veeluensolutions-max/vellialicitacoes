@@ -14,6 +14,8 @@ import {
   Loader2
 } from 'lucide-react';
 import { MorningDigestService } from '../services/notifications/morningDigestService';
+import { documentVaultCloudService } from '../services/documentVaultCloudService';
+import { EventBus } from '../services/eventBus';
 import './MorningDigestModal.css';
 
 export default function MorningDigestModal({
@@ -28,9 +30,20 @@ export default function MorningDigestModal({
   const [copied, setCopied] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState(null);
   const [isSendingWebhook, setIsSendingWebhook] = useState(false);
+  const [vaultDocs, setVaultDocs] = useState(() => documentVaultCloudService.getAll());
+
+  useEffect(() => {
+    const unsub = EventBus.subscribe('vellia-vault-updated', (payload) => {
+      setVaultDocs(payload?.documents || documentVaultCloudService.getAll());
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
+    setVaultDocs(documentVaultCloudService.getAll());
     const handleEsc = (e) => {
       if (e.key === 'Escape' && onClose) onClose();
     };
@@ -43,9 +56,10 @@ export default function MorningDigestModal({
   const digest = useMemo(() => {
     return MorningDigestService.buildDigestData(opportunities, {
       companyScope: effectiveScope,
-      includeOnlyGoInUrgent: config.includeOnlyGoInUrgent
+      includeOnlyGoInUrgent: config.includeOnlyGoInUrgent,
+      vaultDocuments: vaultDocs
     });
-  }, [opportunities, effectiveScope, config.includeOnlyGoInUrgent]);
+  }, [opportunities, effectiveScope, config.includeOnlyGoInUrgent, vaultDocs]);
 
   const whatsappText = useMemo(() => MorningDigestService.buildWhatsAppText(digest), [digest]);
   const emailHtml = useMemo(() => MorningDigestService.buildEmailHtml(digest), [digest]);
@@ -84,9 +98,10 @@ export default function MorningDigestModal({
     setIsSendingWebhook(true);
     try {
       await MorningDigestService.sendToWebhook(config.webhookUrl, digest, {
-        phone: config.whatsappPhone
+        phone: config.whatsappPhone,
+        apiKey: config.webhookApiKey
       });
-      notify('success', 'Resumo enviado ao Webhook corporativo com sucesso!');
+      notify('success', 'Resumo enviado ao Webhook WhatsApp com sucesso!');
     } catch (err) {
       notify('error', err.message || 'Falha ao enviar para o Webhook.');
     } finally {
@@ -200,9 +215,15 @@ export default function MorningDigestModal({
                 </strong>
               </div>
               <div className="digest-mini-kpi">
-                <span className="lbl">Recentes (24h)</span>
-                <strong className="val tabular" style={{ color: 'var(--brand-accent)' }}>
-                  {digest.metrics.newTodayCount}
+                <span className="lbl">Certidões (Alerta)</span>
+                <strong
+                  className="val tabular"
+                  style={{
+                    color:
+                      digest.metrics.vaultUrgentTotal > 0 ? 'var(--status-warning)' : 'var(--status-success)'
+                  }}
+                >
+                  {digest.metrics.vaultUrgentTotal || 0}
                 </strong>
               </div>
             </div>
@@ -289,15 +310,28 @@ export default function MorningDigestModal({
               </div>
             </div>
 
-            <div>
-              <label className="v-label">Webhook Corporativo opcional (n8n, Make, Evolution API ou Teams)</label>
-              <input
-                type="url"
-                className="v-input"
-                placeholder="https://seu-n8n-ou-evolution.com/webhook/vellia-resumo"
-                value={config.webhookUrl}
-                onChange={(e) => setConfig({ ...config, webhookUrl: e.target.value })}
-              />
+            <div className="digest-form-grid">
+              <div>
+                <label className="v-label">URL do Webhook WhatsApp (n8n, Make, Evolution API ou Z-API)</label>
+                <input
+                  type="url"
+                  className="v-input"
+                  placeholder="https://seu-n8n-ou-evolution.com/message/sendText/vellia"
+                  value={config.webhookUrl}
+                  onChange={(e) => setConfig({ ...config, webhookUrl: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <label className="v-label">API Key / Token (opcional — Evolution, Z-API ou n8n)</label>
+                <input
+                  type="password"
+                  className="v-input"
+                  placeholder="Chave/token do provedor WhatsApp"
+                  value={config.webhookApiKey || ''}
+                  onChange={(e) => setConfig({ ...config, webhookApiKey: e.target.value })}
+                />
+              </div>
             </div>
 
             <label className="digest-checkbox-row">

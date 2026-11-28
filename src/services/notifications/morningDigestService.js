@@ -11,6 +11,7 @@ export const DEFAULT_DIGEST_CONFIG = {
   whatsappPhone: '',
   emails: '',
   webhookUrl: '',
+  webhookApiKey: '',
   companyScope: 'ALL',
   includeOnlyGoInUrgent: false,
   scheduleHour: '07:30'
@@ -77,6 +78,81 @@ function formatChecklistTag(opp) {
   if (!Array.isArray(opp?.checklist) || opp.checklist.length === 0) return '';
   const done = opp.checklist.filter((c) => c.done).length;
   return `Checklist ${done}/${opp.checklist.length}`;
+}
+
+function parseVaultExpiryDate(dateStr) {
+  if (!dateStr) return null;
+  const s = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split('-').map(Number);
+    return y && m && d ? new Date(y, m - 1, d) : null;
+  }
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(s)) {
+    const [d, m, y] = s.slice(0, 10).split('/').map(Number);
+    return y && m && d ? new Date(y, m - 1, d) : null;
+  }
+  return null;
+}
+
+function formatBrDate(dt) {
+  if (!dt) return '—';
+  return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
+}
+
+function computeVaultDigestAlerts(vaultDocuments = [], scope = 'ALL', now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const alerts = [];
+
+  for (const doc of Array.isArray(vaultDocuments) ? vaultDocuments : []) {
+    if (!doc) continue;
+    const compId =
+      doc.companyId ||
+      (String(doc.companyName || '').toLowerCase().includes('veeluen')
+        ? 'veeluen-solutions'
+        : 'excelencia-ambiental');
+    if (scope !== 'ALL' && compId !== scope) continue;
+
+    // CATs / Atestados técnicos são acervo permanente (salvo se explicitamente marcados com validade)
+    const cat = String(doc.category || '').toUpperCase();
+    const sub = String(doc.subCategory || '').toLowerCase();
+    if ((cat === 'CAT' || sub.includes('atestado') || sub.includes('acervo técnico')) && !doc.hasExpiry) {
+      continue;
+    }
+
+    const expiry = parseVaultExpiryDate(doc.expiryDate);
+    if (!expiry) continue;
+
+    const diffDays = Math.round((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 15) {
+      alerts.push({
+        id: doc.id,
+        name: doc.name,
+        companyName: doc.companyName || (compId === 'veeluen-solutions' ? 'Veeluen Solutions' : 'Excelência Ambiental'),
+        category: doc.category || 'Fiscal',
+        issuer: doc.issuer || '',
+        expiryBr: formatBrDate(expiry),
+        daysLeft: diffDays,
+        isExpired: diffDays < 0,
+        statusLabel:
+          diffDays < 0
+            ? `Vencido há ${Math.abs(diffDays)}d`
+            : diffDays === 0
+              ? 'Vence HOJE'
+              : `Vence em ${diffDays}d`
+      });
+    }
+  }
+
+  alerts.sort((a, b) => a.daysLeft - b.daysLeft);
+  const expiredCount = alerts.filter((a) => a.isExpired).length;
+  const criticalCount = alerts.filter((a) => !a.isExpired).length;
+
+  return {
+    expiredCount,
+    criticalCount,
+    totalUrgent: alerts.length,
+    items: alerts.slice(0, 10)
+  };
 }
 
 export class MorningDigestService {
@@ -152,13 +228,17 @@ export class MorningDigestService {
           ? 'Excelência Ambiental'
           : 'Veeluen Solutions & Excelência Ambiental';
 
+    const vaultAlerts = computeVaultDigestAlerts(options.vaultDocuments || [], scope, now);
+    const certSuffix =
+      vaultAlerts.totalUrgent > 0 ? ` | ${vaultAlerts.totalUrgent} certidão(ões) em alerta` : '';
+
     return {
       dateBr: todayBr,
       timeBr,
       isoTimestamp: now.toISOString(),
       scope,
       scopeLabel,
-      subject: `Vellia Licitações — Resumo Matinal (${todayBr}): ${openAll.length} abertos | ${urgentList.length} urgentes ≤ 72h`,
+      subject: `Vellia Licitações — Resumo Matinal (${todayBr}): ${openAll.length} abertos | ${urgentList.length} urgentes ≤ 72h${certSuffix}`,
       metrics: {
         openTotal: openAll.length,
         veeluenCount,
@@ -168,11 +248,15 @@ export class MorningDigestService {
         urgentGoCount: urgentGo.length,
         newTodayCount: newTodayList.length,
         saneamentoCount,
-        municipalCount
+        municipalCount,
+        vaultExpiredCount: vaultAlerts.expiredCount,
+        vaultCriticalCount: vaultAlerts.criticalCount,
+        vaultUrgentTotal: vaultAlerts.totalUrgent
       },
       urgentList: urgentList.slice(0, 10),
       participatingList: participatingList.slice(0, 10),
-      newTodayList
+      newTodayList,
+      vaultAlerts
     };
   }
 
@@ -180,7 +264,7 @@ export class MorningDigestService {
    * Texto limpo formatado para WhatsApp (compatível com wa.me e APIs WhatsApp)
    */
   static buildWhatsAppText(digest) {
-    const { dateBr, timeBr, scopeLabel, metrics, urgentList, participatingList, newTodayList } = digest;
+    const { dateBr, timeBr, scopeLabel, metrics, urgentList, participatingList, newTodayList, vaultAlerts } = digest;
     const lines = [
       `*VELLIA LICITAÇÕES — RESUMO MATINAL (${dateBr})*`,
       `_${scopeLabel} • Atualizado às ${timeBr}_`,
@@ -192,6 +276,22 @@ export class MorningDigestService {
       `• Novos / atualizados (24h): *${metrics.newTodayCount}*`,
       `• Saneamento: ${metrics.saneamentoCount} | Prefeituras/SAAEs: ${metrics.municipalCount}`
     ];
+
+    if (vaultAlerts && vaultAlerts.totalUrgent > 0) {
+      lines.push(
+        `• Certidões em alerta (Cofre): *${vaultAlerts.totalUrgent}* (${vaultAlerts.expiredCount} vencidas | ${vaultAlerts.criticalCount} vencem ≤ 15d)`
+      );
+    }
+
+    if (vaultAlerts && vaultAlerts.items?.length > 0) {
+      lines.push('', '*COFRE DE CERTIDÕES — ALERTAS DE VALIDADE*');
+      for (const doc of vaultAlerts.items.slice(0, 6)) {
+        lines.push(
+          `• *${doc.name}* (${doc.companyName})`,
+          `  Situação: *${doc.statusLabel}* • Validade: ${doc.expiryBr}${doc.issuer ? ` • ${doc.issuer}` : ''}`
+        );
+      }
+    }
 
     if (urgentList.length > 0) {
       lines.push('', '*ATENÇÃO — PRAZOS CRÍTICOS (≤ 72H)*');
@@ -240,7 +340,7 @@ export class MorningDigestService {
    * Mensagem HTML limpa para Telegram Bot API (parse_mode: 'HTML')
    */
   static buildTelegramHtml(digest) {
-    const { dateBr, timeBr, scopeLabel, metrics, urgentList, newTodayList } = digest;
+    const { dateBr, timeBr, scopeLabel, metrics, urgentList, newTodayList, vaultAlerts } = digest;
     const lines = [
       `<b>VELLIA LICITAÇÕES — RESUMO MATINAL (${escapeHtml(dateBr)})</b>`,
       `<i>${escapeHtml(scopeLabel)} • ${escapeHtml(timeBr)}</i>`,
@@ -251,6 +351,15 @@ export class MorningDigestService {
       `• Prazos críticos (≤ 72h): <b>${metrics.urgentCount}</b>`,
       `• Recentes (24h): <b>${metrics.newTodayCount}</b>`
     ];
+
+    if (vaultAlerts && vaultAlerts.items?.length > 0) {
+      lines.push('', `<b>Cofre de Certidões (${vaultAlerts.totalUrgent} em alerta):</b>`);
+      for (const doc of vaultAlerts.items.slice(0, 5)) {
+        lines.push(
+          `• <b>${escapeHtml(doc.name)}</b> (${escapeHtml(doc.companyName)}) — <b>${escapeHtml(doc.statusLabel)}</b> (${escapeHtml(doc.expiryBr)})`
+        );
+      }
+    }
 
     if (urgentList.length > 0) {
       lines.push('', `<b>Prazos Críticos (≤ 72h):</b>`);
@@ -282,7 +391,7 @@ export class MorningDigestService {
    * E-mail HTML Corporativo Responsivo (Padrão Claro Corporativo Deep Navy + Teal)
    */
   static buildEmailHtml(digest) {
-    const { dateBr, timeBr, scopeLabel, metrics, urgentList, participatingList, newTodayList } = digest;
+    const { dateBr, timeBr, scopeLabel, metrics, urgentList, participatingList, newTodayList, vaultAlerts } = digest;
 
     const renderRows = (list, emptyText) => {
       if (!list || list.length === 0) {
@@ -377,6 +486,33 @@ export class MorningDigestService {
       </td>
     </tr>
 
+    ${vaultAlerts && vaultAlerts.items?.length > 0 ? `
+    <tr>
+      <td style="padding:10px 28px 6px;">
+        <h2 style="margin:0 0 10px;font-size:14px;font-weight:700;color:#B45309;text-transform:uppercase;letter-spacing:0.04em;">Cofre de Certidões — Alertas de Validade (${vaultAlerts.totalUrgent})</h2>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #FDE68A;background:#FFFBEB;border-radius:8px;overflow:hidden;border-collapse:separate;">
+          <tbody>
+            ${vaultAlerts.items
+              .slice(0, 6)
+              .map(
+                (doc) => `
+              <tr>
+                <td style="padding:9px 12px;border-bottom:1px solid #FDE68A;font-size:12px;font-weight:600;color:#0F172A;">
+                  ${escapeHtml(doc.name)}
+                  <div style="font-size:11px;font-weight:400;color:#64748B;margin-top:2px;">${escapeHtml(doc.companyName)}${doc.issuer ? ` • ${escapeHtml(doc.issuer)}` : ''}</div>
+                </td>
+                <td align="right" style="padding:9px 12px;border-bottom:1px solid #FDE68A;white-space:nowrap;font-size:12px;font-weight:700;color:${doc.isExpired ? '#B91C1C' : '#B45309'};">
+                  ${escapeHtml(doc.statusLabel)}
+                  <div style="font-size:11px;font-weight:400;color:#64748B;">${escapeHtml(doc.expiryBr)}</div>
+                </td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </td>
+    </tr>` : ''}
+
     <tr>
       <td style="padding:14px 28px;">
         <h2 style="margin:0 0 10px;font-size:14px;font-weight:700;color:#B91C1C;text-transform:uppercase;letter-spacing:0.04em;">1. Prazos Críticos (Encerramento em até 72h)</h2>
@@ -452,7 +588,10 @@ export class MorningDigestService {
   }
 
   /**
-   * Envia o resumo para um Webhook corporativo (n8n, Make, Zapier, Evolution API, Slack, Teams)
+   * Envia o resumo para WhatsApp / Webhook corporativo com detecção automática de provedor:
+   * - Evolution API (/message/sendText/...)
+   * - Z-API (api.z-api.io/.../send-text)
+   * - n8n / Make / Zapier / Slack / Teams (payload JSON completo)
    */
   static async sendToWebhook(webhookUrl, digest, { apiKey = '', phone = '' } = {}) {
     const cleanUrl = String(webhookUrl || '').trim();
@@ -460,31 +599,64 @@ export class MorningDigestService {
 
     const text = this.buildWhatsAppText(digest);
     const html = this.buildEmailHtml(digest);
+    const rawDigits = String(phone || '').replace(/\D/g, '');
+    const normalizedPhone =
+      rawDigits.length >= 10 && rawDigits.length <= 11 && !rawDigits.startsWith('55')
+        ? `55${rawDigits}`
+        : rawDigits;
+
+    const lowerUrl = cleanUrl.toLowerCase();
+    const isEvolutionApi = lowerUrl.includes('/message/sendtext');
+    const isZApi = lowerUrl.includes('z-api.io') || lowerUrl.includes('/send-text');
 
     const headers = { 'Content-Type': 'application/json' };
     if (apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
       headers.apikey = apiKey;
+      headers['Client-Token'] = apiKey;
     }
 
-    const response = await fetch(cleanUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
+    let bodyPayload;
+    if (isEvolutionApi) {
+      if (!normalizedPhone) {
+        throw new Error('Para Evolution API, informe o telefone/grupo de destino (WHATSAPP_TARGET_PHONE).');
+      }
+      bodyPayload = {
+        number: normalizedPhone,
+        text
+      };
+    } else if (isZApi) {
+      if (!normalizedPhone) {
+        throw new Error('Para Z-API, informe o telefone/grupo de destino (WHATSAPP_TARGET_PHONE).');
+      }
+      bodyPayload = {
+        phone: normalizedPhone,
+        message: text
+      };
+    } else {
+      bodyPayload = {
         source: 'vellia-licitacoes',
         event: 'morning_digest',
         date: digest.dateBr,
         time: digest.timeBr,
         subject: digest.subject,
-        phone: String(phone || '').replace(/\D/g, '') || undefined,
+        phone: normalizedPhone || undefined,
+        number: normalizedPhone || undefined,
         text,
         message: text,
         html,
         metrics: digest.metrics,
+        vaultAlerts: digest.vaultAlerts || { expiredCount: 0, criticalCount: 0, totalUrgent: 0, items: [] },
         urgentCount: digest.metrics.urgentCount,
         newTodayCount: digest.metrics.newTodayCount,
         openTotal: digest.metrics.openTotal
-      })
+      };
+    }
+
+    const response = await fetch(cleanUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyPayload)
     });
 
     if (!response.ok) {
@@ -492,7 +664,7 @@ export class MorningDigestService {
       throw new Error(`Webhook retornou HTTP ${response.status}: ${errText.slice(0, 180)}`);
     }
 
-    return { ok: true, status: response.status };
+    return { ok: true, status: response.status, provider: isEvolutionApi ? 'evolution_api' : isZApi ? 'z_api' : 'generic_webhook' };
   }
 }
 
