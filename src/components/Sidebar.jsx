@@ -14,7 +14,8 @@ import {
   Moon,
   MessageSquare,
   FolderLock,
-  History
+  History,
+  CalendarDays
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
@@ -112,10 +113,20 @@ export default function Sidebar({
     ? internalChatService.getTotalUnreadCount(currentUser.id, lockedScope)
     : 0;
   const vaultStats = documentVaultCloudService.getAlertStats(lockedScope || 'ALL');
+  const urgentAgenda7dCount =
+    visibleOpportunities.filter((o) => typeof o.daysLeft === 'number' && o.daysLeft >= 0 && o.daysLeft <= 7).length +
+    vaultStats.critical;
 
   const primaryNav = [
     { id: 'radar', label: 'Radar de Serviços', icon: Compass },
     { id: 'oportunidades', label: 'Editais Abertos', icon: FileText, badge: String(totalEditais) },
+    {
+      id: 'agenda',
+      label: 'Agenda de Prazos',
+      icon: CalendarDays,
+      badge: urgentAgenda7dCount > 0 ? String(urgentAgenda7dCount) : undefined,
+      badgeTone: urgentAgenda7dCount > 0 ? 'warning' : undefined
+    },
     { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) },
     {
       id: 'cofre',

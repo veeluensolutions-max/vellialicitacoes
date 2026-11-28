@@ -9,6 +9,7 @@ import AccessManagementView from './components/AccessManagementView';
 import AuditLogsView from './components/AuditLogsView';
 import TeamChatView from './components/TeamChatView';
 import DocumentVaultView from './components/DocumentVaultView';
+import IntegratedCalendarView from './components/IntegratedCalendarView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
@@ -148,17 +149,19 @@ export default function App() {
         setActiveTab(
           tab === 'oportunidades'
             ? 'oportunidades'
-            : tab === 'vencidas'
-              ? 'vencidas'
-              : tab === 'cofre'
-                ? 'cofre'
-                : tab === 'chat'
-                  ? 'chat'
-                  : tab === 'portais'
-                    ? 'portais'
-                    : tab === 'acessos'
-                      ? 'acessos'
-                      : 'radar'
+            : tab === 'agenda'
+              ? 'agenda'
+              : tab === 'vencidas'
+                ? 'vencidas'
+                : tab === 'cofre'
+                  ? 'cofre'
+                  : tab === 'chat'
+                    ? 'chat'
+                    : tab === 'portais'
+                      ? 'portais'
+                      : tab === 'acessos'
+                        ? 'acessos'
+                        : 'radar'
         );
       }
       if (company || nextSearch !== undefined || decisionFilter) {
@@ -268,6 +271,12 @@ export default function App() {
             <OpportunitiesView
               selectedCompanyScope={effectiveCompanyScope}
               externalSearchQuery={searchQuery}
+              onSelectCompanyScope={handleSelectCompanyScope}
+              permissions={permissions}
+            />
+          ) : activeTab === 'agenda' ? (
+            <IntegratedCalendarView
+              selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
               permissions={permissions}
             />
