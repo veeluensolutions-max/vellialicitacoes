@@ -11,6 +11,7 @@ import TeamChatView from './components/TeamChatView';
 import DocumentVaultView from './components/DocumentVaultView';
 import IntegratedCalendarView from './components/IntegratedCalendarView';
 import FutureRadarView from './components/FutureRadarView';
+import PrivateProcurementView from './components/PrivateProcurementView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
@@ -178,7 +179,9 @@ export default function App() {
             ? 'oportunidades'
             : tab === 'futuras'
               ? 'futuras'
-              : tab === 'agenda'
+              : tab === 'privadas'
+                ? 'privadas'
+                : tab === 'agenda'
               ? 'agenda'
               : tab === 'vencidas'
                 ? 'vencidas'
@@ -306,6 +309,12 @@ export default function App() {
             />
           ) : activeTab === 'futuras' && isFeatureEnabled('v2FutureRadar') ? (
             <FutureRadarView
+              selectedCompanyScope={effectiveCompanyScope}
+              permissions={permissions}
+              currentUser={currentUser}
+            />
+          ) : activeTab === 'privadas' && isFeatureEnabled('v2PrivateProcurement') ? (
+            <PrivateProcurementView
               selectedCompanyScope={effectiveCompanyScope}
               permissions={permissions}
               currentUser={currentUser}

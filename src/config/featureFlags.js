@@ -27,8 +27,10 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   // Fase 4 — Radar de Contratações Futuras (PCA, Contratos Vigentes e Atas separados de editais)
   v2FutureRadar: true,
 
-  // Fases 5 a 6 — Desligadas até aprovação de cada fase
-  v2PrivateProcurement: false,
+  // Fase 5 — Compras Privadas, homologação de fornecedores e gestão autorizada de convites
+  v2PrivateProcurement: true,
+
+  // Fase 6 — Desligada até aprovação
   v2CommercialPipeline: false
 });
 

@@ -16,7 +16,8 @@ import {
   FolderLock,
   History,
   CalendarDays,
-  TrendingUp
+  TrendingUp,
+  Briefcase
 } from 'lucide-react';
 import { isFeatureEnabled } from '../config/featureFlags';
 import { OpportunityService } from '../services/opportunityService';
@@ -124,6 +125,9 @@ export default function Sidebar({
     { id: 'oportunidades', label: 'Editais Abertos', icon: FileText, badge: String(totalEditais) },
     ...(isFeatureEnabled('v2FutureRadar')
       ? [{ id: 'futuras', label: 'Contratações Futuras', icon: TrendingUp }]
+      : []),
+    ...(isFeatureEnabled('v2PrivateProcurement')
+      ? [{ id: 'privadas', label: 'Compras Privadas', icon: Briefcase }]
       : []),
     {
       id: 'agenda',
