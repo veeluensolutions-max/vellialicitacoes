@@ -76,12 +76,12 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-Fase 2: apenas PNCP e Compras.gov.br ativas; candidatos permanecem a_validar', () => {
+test('Seed idempotente pós-auditoria Onda 1: apenas PNCP e Compras.gov.br ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
   assert.deepEqual(active, ['source-comprasgov', 'source-pncp']);
 
-  const candidateIds = [
+  const auditedManualIds = [
     'source-pe-integrado',
     'source-portal-compras-publicas',
     'source-bll-compras',
@@ -89,15 +89,19 @@ test('Seed idempotente pós-Fase 2: apenas PNCP e Compras.gov.br ativas; candida
     'source-licitanet',
     'source-licitar-digital',
     'source-licitacoes-e-bb',
-    'source-petronect',
-    'source-websupply'
+    'source-petronect'
   ];
-  for (const cid of candidateIds) {
+  for (const cid of auditedManualIds) {
     const src = seed.sources.find((s) => s.id === cid);
-    assert.ok(src, `Fonte candidata ausente: ${cid}`);
-    assert.equal(src.status, SOURCE_STATUS.A_VALIDAR);
+    assert.ok(src, `Fonte auditada ausente: ${cid}`);
+    assert.equal(src.status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
     assert.equal(src.isActive, false);
+    assert.ok(src.termsCheckedAt, `Evidência termsCheckedAt ausente para ${cid}`);
   }
+
+  const websupply = seed.sources.find((s) => s.id === 'source-websupply');
+  assert.equal(websupply.status, SOURCE_STATUS.A_VALIDAR);
+  assert.equal(websupply.isActive, false);
 });
 
 // ============================================================================

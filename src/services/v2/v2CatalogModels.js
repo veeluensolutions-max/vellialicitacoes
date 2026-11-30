@@ -138,15 +138,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PORTAL_ESTADUAL',
     baseUrl: 'https://www.peintegrado.pe.gov.br/portal/',
     docsUrl: 'https://www.peintegrado.pe.gov.br/portal/Pages/CadastroFornecedor.aspx',
-    method: 'Consulta pública / cadastro de fornecedor separado (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Fluxo manual no portal + cobertura de editais Lei 14.133 via PNCP oficial (UF=PE)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'PE',
     esfera: 'E',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: '1ª onda V2 — validar método permitido e cruzamento com PNCP na Fase 2.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: portal web HTTP 200 com challenge/CAPTCHA e sem API REST pública para fornecedores. Proibido scraping/bypass; processos Lei 14.133 de PE são cobertos via PNCP oficial + acesso humano.'
   },
   {
     id: 'source-portal-compras-publicas',
@@ -157,15 +158,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PLATAFORMA_DISPUTA',
     baseUrl: 'https://www.portaldecompraspublicas.com.br',
     docsUrl: null,
-    method: 'PNCP e consulta autorizada (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Cobertura automatizada legal via PNCP oficial (linkSistemaOrigem) + consulta manual no portal',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'M',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Hoje identificado via link_sistema_origem no PNCP; consulta direta a validar na Fase 2.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: HTTP 200; integração ativa com PNCP comprovada ao vivo em linkSistemaOrigem (www.portaldecompraspublicas.com.br). Sem API pública aberta para scraping direto.'
   },
   {
     id: 'source-bll-compras',
@@ -176,15 +178,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PLATAFORMA_DISPUTA',
     baseUrl: 'https://bll.org.br',
     docsUrl: null,
-    method: 'PNCP / consulta pública (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Fluxo manual + cobertura de editais Lei 14.133 via PNCP oficial (robots.txt proíbe coleta direta)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'M',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Desmembrado do card legado agrupado (BLL/Licitanet/BNC).'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: HTTP 200, porém robots.txt declara explicitamente Disallow: / para *. Coleta direta proibida; monitorar exclusivamente via API oficial do PNCP e acesso humano.'
   },
   {
     id: 'source-bnc-compras',
@@ -195,15 +198,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PLATAFORMA_DISPUTA',
     baseUrl: 'https://bnccompras.com',
     docsUrl: null,
-    method: 'PNCP / consulta pública (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Fluxo manual (exige login humano) + cobertura Lei 14.133 via PNCP oficial',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'M',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: '1ª onda V2 — desmembrado do card legado agrupado.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: redireciona para /Home/Login com challenge/CAPTCHA. Proibido login automatizado ou bypass; acompanhar via PNCP oficial e acesso humano.'
   },
   {
     id: 'source-licitanet',
@@ -214,15 +218,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PLATAFORMA_DISPUTA',
     baseUrl: 'https://licitanet.com.br',
     docsUrl: null,
-    method: 'PNCP / consulta pública (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Fluxo manual + cobertura Lei 14.133 via PNCP oficial (acesso automatizado direto bloqueado HTTP 403)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'M',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: '1ª onda V2 — desmembrado do card legado agrupado.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: retorna HTTP 403 Forbidden na raiz e em robots.txt. Proibido contorno de WAF; monitorar via PNCP oficial e acesso humano.'
   },
   {
     id: 'source-licitar-digital',
@@ -233,15 +238,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PLATAFORMA_DISPUTA',
     baseUrl: 'https://licitardigital.com.br',
     docsUrl: null,
-    method: 'PNCP / consulta pública (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Fluxo manual + cobertura Lei 14.133 via PNCP oficial (WAF/HTTP 403 em coleta direta)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'M',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: '1ª onda V2 — validar método permitido na Fase 2.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: retorna HTTP 403 com challenge/WAF. Proibido contorno; monitorar via PNCP oficial e acesso humano.'
   },
   {
     id: 'source-licitacoes-e-bb',
@@ -252,15 +258,16 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PLATAFORMA_DISPUTA',
     baseUrl: 'https://www.licitacoes-e.com.br',
     docsUrl: null,
-    method: 'Consulta pública / PNCP (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Consulta manual no portal + cruzamento via PNCP oficial (sem API pública aberta documentada)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'ALL',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Canal frequente de grandes prefeituras, SUAPE e estatais de saneamento.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: SPA sem API REST pública aberta documentada (HTTP 200/404 intermitente na raiz). Usar consulta humana e cruzamento via PNCP para órgãos Lei 14.133.'
   },
   {
     id: 'source-petronect',
@@ -269,17 +276,18 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     shortName: 'Petronect',
     sourceType: 'public_portal',
     category: 'PLATAFORMA_ESTATAL',
-    baseUrl: 'https://www.petronect.com.br',
-    docsUrl: null,
-    method: 'Área pública / acesso autorizado (a validar)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    baseUrl: 'https://www.petronect.com.br/irj/portal/anonymous',
+    docsUrl: 'https://www.minhapetronect.com.br',
+    method: 'Área Pública manual; integração automática somente mediante credencial oficial da API Store Petronect',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'BR',
     esfera: 'E',
     scheduleCron: null,
-    scheduleIntervalMinutes: 360,
+    scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Validar área pública e permissões oficiais na Fase 2; sem login automatizado.'
+    termsCheckedAt: '2026-11-30T18:43:10Z',
+    termsNotes: 'Auditado em 30/11/2026: redireciona para /irj/portal/anonymous (HTTP 200). Existe API Store oficial em minhapetronect.com.br condicionada a conta fornecedor ativa e credenciais autorizadas.'
   },
   {
     id: 'source-ariba',
@@ -380,7 +388,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-saneago', slug: 'saneago', legalName: 'Saneamento de Goiás S.A.', tradeName: 'SANEAGO', groupName: 'Estado de Goiás', segment: 'SANEAMENTO_PUBLICO', city: 'Goiânia', uf: 'GO', esfera: 'E', priority: 'P3', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions'], linkedSourceIds: ['source-pncp'], notes: 'Herdado do agrupamento Sul/Centro.' },
   { id: 'buyer-caesb', slug: 'caesb', legalName: 'Companhia de Saneamento Ambiental do Distrito Federal', tradeName: 'CAESB', groupName: 'Distrito Federal', segment: 'SANEAMENTO_PUBLICO', city: 'Brasília', uf: 'DF', esfera: 'E', priority: 'P3', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions'], linkedSourceIds: ['source-pncp'], notes: 'Herdado do agrupamento Sul/Centro.' },
   { id: 'buyer-aegea', slug: 'aegea', legalName: 'Aegea Saneamento e Participações S.A.', tradeName: 'Aegea', groupName: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', city: 'Nacional', uf: 'BR', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://fornecedores.aegea.com.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 — homologação de fornecedor e convites autorizados.' },
-  { id: 'buyer-brk', slug: 'brk', legalName: 'BRK Ambiental Participações S.A.', tradeName: 'BRK Ambiental', groupName: 'Grupo BRK', segment: 'SANEAMENTO_PRIVADO', city: 'Recife / Nacional', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://fornecedoresbrk.com.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 — homologação de fornecedor e convites autorizados.' },
+  { id: 'buyer-brk', slug: 'brk', legalName: 'BRK Ambiental Participações S.A.', tradeName: 'BRK Ambiental', groupName: 'Grupo BRK', segment: 'SANEAMENTO_PRIVADO', city: 'Recife / Nacional', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://compradores.sertras.com/brk-ambiental/fornecedores-locais/', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 auditada em 30/11/2026: fornecedoresbrk.com.br redireciona (HTTP 200) para portal Sertras (compradores.sertras.com/brk-ambiental/fornecedores-locais/).' },
   { id: 'buyer-igua', slug: 'igua', legalName: 'Iguá Saneamento S.A.', tradeName: 'Iguá Saneamento', groupName: 'Grupo Iguá', segment: 'SANEAMENTO_PRIVADO', city: 'Nacional', uf: 'BR', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.igua.com.br/fornecedores', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 — homologação de fornecedor e convites autorizados.' },
   { id: 'buyer-transpetro', slug: 'transpetro', legalName: 'Petrobras Transporte S.A.', tradeName: 'Transpetro', groupName: 'Grupo Petrobras', segment: 'ENERGIA_GAS', city: 'Rio de Janeiro / Suape', uf: 'BR', esfera: 'E', priority: 'P1', officialUrl: 'https://transpetro.com.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-petronect'], notes: '1ª onda V2 — emissões, ruído, NR-13, NR-20 e efluentes.' },
   { id: 'buyer-neoenergia', slug: 'neoenergia', legalName: 'Neoenergia S.A.', tradeName: 'Neoenergia', groupName: 'Grupo Iberdrola', segment: 'ENERGIA_GAS', city: 'Recife / Salvador / Natal', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply'], notes: '1ª onda V2 — confirmar canal atual (referência inicial: Websupply).' },
@@ -404,11 +412,13 @@ export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
 export function buildIdempotentCatalogSeed({ allToValidate = false } = {}) {
   const sources = CANONICAL_V2_SOURCES.map((src) => {
     const isValidated = !allToValidate && VALIDATED_PUBLIC_SOURCE_IDS.includes(src.id);
-    const status = isValidated
-      ? SOURCE_STATUS.ATIVA
-      : src.sourceType === 'private_platform'
-        ? (src.status === SOURCE_STATUS.A_VALIDAR ? SOURCE_STATUS.A_VALIDAR : SOURCE_STATUS.DISPONIVEL_MANUALMENTE)
-        : SOURCE_STATUS.A_VALIDAR;
+    const status = allToValidate
+      ? (src.sourceType === 'private_platform' && src.status === SOURCE_STATUS.DISPONIVEL_MANUALMENTE
+          ? SOURCE_STATUS.DISPONIVEL_MANUALMENTE
+          : SOURCE_STATUS.A_VALIDAR)
+      : isValidated
+        ? SOURCE_STATUS.ATIVA
+        : src.status;
 
     return {
       ...src,

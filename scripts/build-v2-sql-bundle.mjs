@@ -22,10 +22,12 @@ const UP_FILES = [
   '004_v2_future_radar.sql',
   '005_v2_private_procurement.sql',
   '006_v2_commercial_pipeline.sql',
-  '007_v2_security_rls_hardening.sql'
+  '007_v2_security_rls_hardening.sql',
+  '008_v2_wave1_source_evidence.sql'
 ];
 
 const DOWN_FILES = [
+  '008_v2_wave1_source_evidence_down.sql',
   '007_v2_security_rls_hardening_down.sql',
   '006_v2_commercial_pipeline_down.sql',
   '005_v2_private_procurement_down.sql',
@@ -101,7 +103,7 @@ WHERE o.id = r.id
 
 function buildUpBundle() {
   const header = `-- ============================================================================
--- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 007)
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 008)
 -- Empresas: Excelência Ambiental & Veeluen Solutions
 --
 -- COMO USAR NO SUPABASE SQL EDITOR:
@@ -125,7 +127,7 @@ BEGIN;
     }
     return [
       `-- ############################################################################`,
-      `-- PARTE ${idx + 1}/7 — ${fileName}`,
+      `-- PARTE ${idx + 1}/${UP_FILES.length} — ${fileName}`,
       `-- ############################################################################`,
       body
     ].join('\n');
@@ -155,8 +157,8 @@ SELECT
 
 function buildDownBundle() {
   const header = `-- ============================================================================
--- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 007 A 001)
--- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 007).
+-- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 008 A 001)
+-- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 008).
 -- Preserva 100% intactas todas as tabelas e registros legados originais.
 -- ============================================================================
 
@@ -169,7 +171,7 @@ BEGIN;
       .trim();
     return [
       `-- ############################################################################`,
-      `-- ROLLBACK ${idx + 1}/7 — ${fileName}`,
+      `-- ROLLBACK ${idx + 1}/${DOWN_FILES.length} — ${fileName}`,
       `-- ############################################################################`,
       raw
     ].join('\n');

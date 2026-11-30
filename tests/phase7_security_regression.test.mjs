@@ -214,7 +214,7 @@ test('Auditoria de Acessibilidade e Segurança de Interface: zero dangerouslySet
   assert.ok(sidebarSrc.includes('<aside') && sidebarSrc.includes('<nav'));
 });
 
-test('Integridade de Migrações (001–007): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
+test('Integridade de Migrações (001–008): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
   const expectedPairs = [
     ['001_v2_foundation.sql', '001_v2_foundation_down.sql'],
     ['002_v2_validated_public_sources.sql', '002_v2_validated_public_sources_down.sql'],
@@ -222,7 +222,8 @@ test('Integridade de Migrações (001–007): cada migração aditiva possui rol
     ['004_v2_future_radar.sql', '004_v2_future_radar_down.sql'],
     ['005_v2_private_procurement.sql', '005_v2_private_procurement_down.sql'],
     ['006_v2_commercial_pipeline.sql', '006_v2_commercial_pipeline_down.sql'],
-    ['007_v2_security_rls_hardening.sql', '007_v2_security_rls_hardening_down.sql']
+    ['007_v2_security_rls_hardening.sql', '007_v2_security_rls_hardening_down.sql'],
+    ['008_v2_wave1_source_evidence.sql', '008_v2_wave1_source_evidence_down.sql']
   ];
 
   const legacyTables = ['opportunities', 'access_users', 'audit_logs', 'document_vault', 'internal_chat'];
