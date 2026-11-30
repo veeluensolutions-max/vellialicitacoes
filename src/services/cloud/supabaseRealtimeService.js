@@ -33,6 +33,7 @@ class SupabaseRealtimeService {
     this.listeners = new Set();
     this.lastEventTime = null;
     this.totalEventsReceived = 0;
+    this.pendingPresencePayload = null;
   }
 
   /**
@@ -129,6 +130,7 @@ class SupabaseRealtimeService {
     this.send(this.joinedTopic, 'phx_join', {
       config: {
         broadcast: { ack: true, self: false },
+        presence: { key: this.pendingPresencePayload?.userId || '' },
         postgres_changes: [
           {
             event: '*',
@@ -160,6 +162,9 @@ class SupabaseRealtimeService {
     });
     this.status = REALTIME_STATUS.SUBSCRIBED;
     this.emitStatus();
+    if (this.pendingPresencePayload) {
+      this.trackPresence(this.pendingPresencePayload);
+    }
   }
 
   /**
@@ -211,11 +216,15 @@ class SupabaseRealtimeService {
       // Resposta ao heartbeat ou join
       if (msg.event === 'phx_reply' || msg.event === 'phx_close') return;
 
-      // Mudanças de banco de dados PostgreSQL
+      // Mudanças de banco de dados PostgreSQL, Broadcast ou Presença online
       if (msg.event === 'postgres_changes') {
         this.handlePostgresChange(msg.payload);
       } else if (msg.event === 'broadcast') {
         this.handleBroadcast(msg.payload);
+      } else if (msg.event === 'presence_state') {
+        EventBus.emit('vellia-realtime-presence-state', msg.payload || {});
+      } else if (msg.event === 'presence_diff') {
+        EventBus.emit('vellia-realtime-presence-diff', msg.payload || {});
       }
     } catch (e) {
       console.warn('[SupabaseRealtime] Falha ao processar mensagem do socket:', e);
@@ -316,6 +325,31 @@ class SupabaseRealtimeService {
         ...data,
         senderAt: new Date().toISOString()
       }
+    });
+  }
+
+  /**
+   * Publica estado de presença do usuário conectado no canal Realtime
+   */
+  trackPresence(userPayload = {}) {
+    this.pendingPresencePayload = userPayload || null;
+    if (this.status !== REALTIME_STATUS.SUBSCRIBED || !userPayload) return;
+    this.send(this.joinedTopic, 'presence', {
+      type: 'presence',
+      event: 'track',
+      payload: userPayload
+    });
+  }
+
+  /**
+   * Remove estado de presença ao desconectar ou sair da conta
+   */
+  untrackPresence() {
+    this.pendingPresencePayload = null;
+    if (this.status !== REALTIME_STATUS.SUBSCRIBED) return;
+    this.send(this.joinedTopic, 'presence', {
+      type: 'presence',
+      event: 'untrack'
     });
   }
 

@@ -20,6 +20,10 @@ import {
 } from '../services/authAccessService';
 import { isPasswordHash } from '../services/passwordCrypto';
 import { EventBus } from '../services/eventBus';
+import {
+  userPresenceService,
+  PRESENCE_UPDATED_EVENT
+} from '../services/userPresenceService';
 
 const EMPTY_FORM = {
   name: '',
@@ -32,6 +36,7 @@ const EMPTY_FORM = {
 
 export default function AccessManagementView({ currentUser, onLogout }) {
   const [users, setUsers] = useState(() => authAccessService.getUsers());
+  const [presenceSnapshot, setPresenceSnapshot] = useState(() => userPresenceService.getSnapshot());
   const [visiblePasswords, setVisiblePasswords] = useState({});
   const [feedback, setFeedback] = useState(null);
   const [recentCredential, setRecentCredential] = useState(null);
@@ -47,9 +52,14 @@ export default function AccessManagementView({ currentUser, onLogout }) {
   };
 
   useEffect(() => {
-    const unsub = EventBus.subscribe('vellia-access-users-updated', reloadUsers);
+    const unsubUsers = EventBus.subscribe('vellia-access-users-updated', reloadUsers);
+    const unsubPresence = EventBus.subscribe(PRESENCE_UPDATED_EVENT, (snap) => {
+      setPresenceSnapshot(snap || userPresenceService.getSnapshot());
+    });
+    setPresenceSnapshot(userPresenceService.getSnapshot());
     return () => {
-      if (typeof unsub === 'function') unsub();
+      if (typeof unsubUsers === 'function') unsubUsers();
+      if (typeof unsubPresence === 'function') unsubPresence();
     };
   }, []);
 
@@ -179,6 +189,17 @@ export default function AccessManagementView({ currentUser, onLogout }) {
   };
 
   const activeUsersCount = users.filter(u => u.status === 'ATIVO').length;
+  const onlineIdsSet = new Set(presenceSnapshot?.onlineUserIds || []);
+  if (currentUser?.id) onlineIdsSet.add(String(currentUser.id));
+
+  const onlineUsersList = users.filter(u => onlineIdsSet.has(String(u.id)));
+  const onlineNamesPreview = onlineUsersList.map(u => u.name).join(', ');
+  const sortedUsers = [...users].sort((a, b) => {
+    const aOn = onlineIdsSet.has(String(a.id)) ? 1 : 0;
+    const bOn = onlineIdsSet.has(String(b.id)) ? 1 : 0;
+    if (aOn !== bOn) return bOn - aOn;
+    return 0;
+  });
 
   return (
     <div className="v-page">
@@ -247,6 +268,32 @@ export default function AccessManagementView({ currentUser, onLogout }) {
 
       <div className="v-kpi-grid">
         <div className="v-kpi-card">
+          <span className="v-kpi-label">Online agora</span>
+          <span
+            className="v-kpi-value"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--status-success)' }}
+          >
+            <span
+              className="v-dot"
+              style={{
+                width: '9px',
+                height: '9px',
+                background: 'var(--status-success)',
+                boxShadow: '0 0 0 3px rgba(16, 185, 129, 0.2)'
+              }}
+            />
+            {onlineUsersList.length}
+          </span>
+          <span
+            className="v-kpi-sub"
+            style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+            title={onlineNamesPreview || 'Nenhum usuário conectado'}
+          >
+            {onlineNamesPreview || 'Nenhum usuário conectado'}
+          </span>
+        </div>
+
+        <div className="v-kpi-card">
           <span className="v-kpi-label">Usuários ativos</span>
           <span className="v-kpi-value">{activeUsersCount}</span>
           <span className="v-kpi-sub">de {users.length} logins cadastrados</span>
@@ -289,20 +336,47 @@ export default function AccessManagementView({ currentUser, onLogout }) {
                 <th>Senha</th>
                 <th>Perfil</th>
                 <th>Empresa autorizada</th>
+                <th>Presença</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
             </thead>
             <tbody>
-              {users.map(u => {
+              {sortedUsers.map(u => {
                 const isPassShown = Boolean(visiblePasswords[u.id]);
                 const isActive = u.status === 'ATIVO';
+                const isOnline = onlineIdsSet.has(String(u.id));
+                const isCurrent = Boolean(currentUser?.id && String(currentUser.id) === String(u.id));
+                const lastSeenIso = userPresenceService.getLastSeen(u.id) || u.lastLogin;
+                const lastSeenTitle = isOnline
+                  ? 'Conectado agora em tempo real'
+                  : lastSeenIso
+                    ? `Último acesso: ${new Date(lastSeenIso).toLocaleString('pt-BR')}`
+                    : 'Sem atividade recente registrada';
 
                 return (
                   <tr key={u.id} style={{ opacity: isActive ? 1 : 0.6 }}>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{u.name}</div>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 600 }}>
+                        <span
+                          className="v-dot"
+                          title={lastSeenTitle}
+                          style={{
+                            width: '8px',
+                            height: '8px',
+                            flexShrink: 0,
+                            background: isOnline ? 'var(--status-success)' : 'var(--border-strong)',
+                            boxShadow: isOnline ? '0 0 0 3px rgba(16, 185, 129, 0.18)' : 'none'
+                          }}
+                        />
+                        <span>{u.name}</span>
+                        {isCurrent && (
+                          <span className="v-tag v-tag-info" style={{ fontSize: '0.66rem', padding: '1px 6px' }}>
+                            Você
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', paddingLeft: '15px' }}>
                         {u.department || 'Licitações & Comercial'}
                       </div>
                     </td>
@@ -355,6 +429,22 @@ export default function AccessManagementView({ currentUser, onLogout }) {
 
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                       {u.companyScopeLabel}
+                    </td>
+
+                    <td>
+                      <span
+                        className={`v-tag ${isOnline ? 'v-tag-success' : ''}`}
+                        title={lastSeenTitle}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <span
+                          className="v-dot"
+                          style={{
+                            background: isOnline ? 'var(--status-success)' : 'var(--text-light)'
+                          }}
+                        />
+                        {isOnline ? 'Online agora' : 'Offline'}
+                      </span>
                     </td>
 
                     <td>

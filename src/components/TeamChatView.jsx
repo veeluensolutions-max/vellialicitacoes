@@ -21,6 +21,10 @@ import { authAccessService, matchesCompanyScope } from '../services/authAccessSe
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
+import {
+  userPresenceService,
+  PRESENCE_UPDATED_EVENT
+} from '../services/userPresenceService';
 import OpportunityDetailModal from './OpportunityDetailModal';
 import './TeamChatView.css';
 
@@ -65,6 +69,7 @@ export default function TeamChatView({ currentUser, permissions = null }) {
   }, [lockedScope]);
 
   const [users, setUsers] = useState(() => authAccessService.getUsers());
+  const [presenceSnapshot, setPresenceSnapshot] = useState(() => userPresenceService.getSnapshot());
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [activeRoomId, setActiveRoomId] = useState(() => availableChannels[0]?.id || 'channel:geral');
   const [messagesTick, setMessagesTick] = useState(0);
@@ -109,27 +114,79 @@ export default function TeamChatView({ currentUser, permissions = null }) {
     const unsubUsers = EventBus.subscribe('vellia-access-users-updated', () => {
       setUsers(authAccessService.getUsers());
     });
+    const unsubPresence = EventBus.subscribe(PRESENCE_UPDATED_EVENT, (snap) => {
+      setPresenceSnapshot(snap || userPresenceService.getSnapshot());
+    });
     const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, () => {
       setOpportunities(OpportunityService.listAll());
     });
 
+    setPresenceSnapshot(userPresenceService.getSnapshot());
     internalChatService.syncWithCloud().catch(() => {});
 
     return () => {
       if (typeof unsubChat === 'function') unsubChat();
       if (typeof unsubUnread === 'function') unsubUnread();
       if (typeof unsubUsers === 'function') unsubUsers();
+      if (typeof unsubPresence === 'function') unsubPresence();
       if (typeof unsubOpps === 'function') unsubOpps();
     };
   }, []);
 
-  const colleagues = useMemo(() => {
-    return users.filter((u) => {
-      if (!u || u.status !== 'ATIVO') return false;
-      if (currentUser?.id && u.id === currentUser.id) return false;
-      return true;
+  const onlineIdsSet = useMemo(() => {
+    const ids = new Set(presenceSnapshot?.onlineUserIds || []);
+    if (currentUser?.id) ids.add(String(currentUser.id));
+    return ids;
+  }, [presenceSnapshot, currentUser?.id]);
+
+  const onlineUsersNow = useMemo(() => {
+    const byId = new Map();
+    for (const u of users) {
+      if (u && u.status === 'ATIVO' && onlineIdsSet.has(String(u.id))) {
+        byId.set(String(u.id), {
+          id: String(u.id),
+          name: u.name,
+          roleLabel: u.roleLabel || u.role,
+          isMe: Boolean(currentUser?.id && String(u.id) === String(currentUser.id))
+        });
+      }
+    }
+    for (const p of presenceSnapshot?.onlineUsers || []) {
+      if (p?.userId && !byId.has(String(p.userId))) {
+        byId.set(String(p.userId), {
+          id: String(p.userId),
+          name: p.name,
+          roleLabel: p.roleLabel || p.role,
+          isMe: Boolean(currentUser?.id && String(p.userId) === String(currentUser.id))
+        });
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => {
+      if (a.isMe && !b.isMe) return -1;
+      if (!a.isMe && b.isMe) return 1;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
     });
-  }, [users, currentUser?.id]);
+  }, [users, onlineIdsSet, presenceSnapshot, currentUser?.id]);
+
+  const colleagues = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (!u || u.status !== 'ATIVO') return false;
+        if (currentUser?.id && u.id === currentUser.id) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aOn = onlineIdsSet.has(String(a.id)) ? 1 : 0;
+        const bOn = onlineIdsSet.has(String(b.id)) ? 1 : 0;
+        if (aOn !== bOn) return bOn - aOn;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+      });
+  }, [users, currentUser?.id, onlineIdsSet]);
+
+  const onlineColleaguesCount = useMemo(
+    () => colleagues.filter((c) => onlineIdsSet.has(String(c.id))).length,
+    [colleagues, onlineIdsSet]
+  );
 
   const filteredChannels = useMemo(() => {
     const q = sidebarSearch.trim().toLowerCase();
@@ -282,6 +339,20 @@ export default function TeamChatView({ currentUser, permissions = null }) {
         </div>
 
         <div className="v-actions">
+          <span
+            className="chat-cloud-pill chat-online-pill"
+            title={
+              onlineUsersNow.length > 0
+                ? `Online agora: ${onlineUsersNow.map((u) => (u.isMe ? `${u.name} (Você)` : u.name)).join(', ')}`
+                : 'Nenhum usuário online detectado'
+            }
+          >
+            <span className="chat-presence-pulse" />
+            <span>
+              {onlineUsersNow.length} {onlineUsersNow.length === 1 ? 'online agora' : 'online agora'}
+            </span>
+          </span>
+
           <span className="chat-cloud-pill" title="Sincronização em nuvem via Supabase Realtime">
             <span className="v-dot" style={{ background: 'var(--status-success)' }} />
             <span>Tempo real ativo</span>
@@ -341,8 +412,11 @@ export default function TeamChatView({ currentUser, permissions = null }) {
             </div>
 
             <div className="chat-group">
-              <div className="chat-group-label">
+              <div className="chat-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span>Mensagens Diretas ({colleagues.length})</span>
+                <span style={{ color: onlineColleaguesCount > 0 ? 'var(--status-success)' : 'var(--text-light)' }}>
+                  {onlineColleaguesCount} online
+                </span>
               </div>
 
               {filteredColleagues.length === 0 ? (
@@ -360,6 +434,7 @@ export default function TeamChatView({ currentUser, permissions = null }) {
                   const isActive = activeRoomId === dmRoomId;
                   const unread = internalChatService.getUnreadCountForRoom(dmRoomId, currentUser?.id);
                   const lastMsg = internalChatService.getLastMessageForRoom(dmRoomId);
+                  const isOnline = onlineIdsSet.has(String(colleague.id));
 
                   return (
                     <button
@@ -369,11 +444,21 @@ export default function TeamChatView({ currentUser, permissions = null }) {
                       onClick={() => setActiveRoomId(dmRoomId)}
                     >
                       <div className="chat-room-left">
-                        <span className="chat-user-avatar">{getInitials(colleague.name)}</span>
+                        <span className="chat-avatar-wrap" title={isOnline ? 'Online agora' : 'Offline'}>
+                          <span className="chat-user-avatar">{getInitials(colleague.name)}</span>
+                          <span className={`chat-presence-dot ${isOnline ? 'online' : 'offline'}`} />
+                        </span>
                         <div className="chat-room-text">
-                          <span className="chat-room-name">{colleague.name}</span>
+                          <span className="chat-room-name-row">
+                            <span className="chat-room-name">{colleague.name}</span>
+                            {isOnline && <span className="chat-online-mini">Online</span>}
+                          </span>
                           <span className="chat-room-sub">
-                            {lastMsg ? lastMsg.content.slice(0, 28) : (colleague.roleLabel || colleague.role)}
+                            {lastMsg
+                              ? lastMsg.content.slice(0, 28)
+                              : isOnline
+                                ? `Online • ${colleague.roleLabel || colleague.role}`
+                                : `Offline • ${colleague.roleLabel || colleague.role}`}
                           </span>
                         </div>
                       </div>
@@ -395,15 +480,45 @@ export default function TeamChatView({ currentUser, permissions = null }) {
           <header className="chat-main-header">
             <div className="chat-main-title-wrap">
               {roomMeta.type === 'dm' ? (
-                <span className="chat-user-avatar lg">{getInitials(roomMeta.displayName)}</span>
+                <span className="chat-avatar-wrap">
+                  <span className="chat-user-avatar lg">{getInitials(roomMeta.displayName)}</span>
+                  <span
+                    className={`chat-presence-dot lg ${onlineIdsSet.has(String(roomMeta.recipientId)) ? 'online' : 'offline'}`}
+                  />
+                </span>
               ) : (
                 <span className="chat-hash-box lg">
                   <Hash size={16} strokeWidth={2} />
                 </span>
               )}
               <div style={{ minWidth: 0 }}>
-                <h2 className="chat-main-title">{roomMeta.displayName}</h2>
-                <p className="chat-main-sub">{roomMeta.subtitle}</p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h2 className="chat-main-title">{roomMeta.displayName}</h2>
+                  {roomMeta.type === 'dm' && (
+                    <span
+                      className={`chat-header-presence ${onlineIdsSet.has(String(roomMeta.recipientId)) ? 'online' : 'offline'}`}
+                    >
+                      <span className="v-dot" />
+                      {onlineIdsSet.has(String(roomMeta.recipientId)) ? 'Online agora' : 'Offline'}
+                    </span>
+                  )}
+                </div>
+                <p className="chat-main-sub">
+                  {roomMeta.type === 'channel' && onlineUsersNow.length > 0 ? (
+                    <span className="chat-online-strip">
+                      <span className="chat-online-strip-label">Online agora:</span>
+                      {onlineUsersNow.map((u) => (
+                        <span key={u.id} className="chat-online-user-chip">
+                          <span className="v-dot" />
+                          {u.name}
+                          {u.isMe ? ' (Você)' : ''}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    roomMeta.subtitle
+                  )}
+                </p>
               </div>
             </div>
 
@@ -484,7 +599,15 @@ export default function TeamChatView({ currentUser, permissions = null }) {
 
                     <div className={`chat-msg-row ${isMe ? 'is-me' : 'is-other'} ${isGrouped ? 'is-grouped' : ''}`}>
                       {!isMe && !isGrouped && (
-                        <span className="chat-msg-avatar">{getInitials(msg.senderName)}</span>
+                        <span
+                          className="chat-avatar-wrap"
+                          title={onlineIdsSet.has(String(msg.senderId)) ? `${msg.senderName} está online agora` : `${msg.senderName} está offline`}
+                        >
+                          <span className="chat-msg-avatar">{getInitials(msg.senderName)}</span>
+                          <span
+                            className={`chat-presence-dot ${onlineIdsSet.has(String(msg.senderId)) ? 'online' : 'offline'}`}
+                          />
+                        </span>
                       )}
                       {!isMe && isGrouped && <span className="chat-msg-avatar-spacer" />}
 

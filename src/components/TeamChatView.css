@@ -17,6 +17,125 @@
   color: var(--text-secondary);
 }
 
+.chat-online-pill {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+  color: var(--status-success);
+}
+
+.chat-presence-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--status-success);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+  flex-shrink: 0;
+}
+
+.chat-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.chat-presence-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 2px solid var(--bg-surface);
+}
+
+.chat-presence-dot.lg {
+  width: 11px;
+  height: 11px;
+}
+
+.chat-presence-dot.online {
+  background: var(--status-success);
+}
+
+.chat-presence-dot.offline {
+  background: var(--border-strong);
+}
+
+.chat-room-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-online-mini {
+  font-size: 0.63rem;
+  font-weight: 700;
+  color: var(--status-success);
+  background: rgba(16, 185, 129, 0.12);
+  padding: 1px 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.chat-header-presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.chat-header-presence.online {
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--status-success);
+}
+
+.chat-header-presence.online .v-dot {
+  background: var(--status-success);
+}
+
+.chat-header-presence.offline {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.chat-header-presence.offline .v-dot {
+  background: var(--text-light);
+}
+
+.chat-online-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat-online-strip-label {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.chat-online-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.1);
+  color: var(--text-primary);
+  font-size: 0.71rem;
+  font-weight: 600;
+}
+
+.chat-online-user-chip .v-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--status-success);
+}
+
 .chat-workspace {
   display: grid;
   grid-template-columns: 280px 1fr;

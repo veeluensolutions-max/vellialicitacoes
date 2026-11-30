@@ -13,6 +13,7 @@ import IntegratedCalendarView from './components/IntegratedCalendarView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
+import { userPresenceService } from './services/userPresenceService';
 import { OpportunityService } from './services/opportunityService';
 import { opportunityRepository } from './services/opportunityRepository';
 import { MultiSourceSyncManager } from './services/multisource/multiSourceSyncManager';
@@ -101,6 +102,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    userPresenceService.stop();
     authAccessService.logout();
     setCurrentUser(null);
     setActiveTab('radar');
@@ -138,6 +140,7 @@ export default function App() {
 
     internalChatService.setActiveContext({ userId: currentUser.id });
     internalChatService.startPolling(12);
+    userPresenceService.start(currentUser);
 
     return () => {
       if (runBrowserWorkers) {
@@ -145,6 +148,7 @@ export default function App() {
         petronectContinuousIngestionWorker.pause();
         comprasGovContinuousIngestionWorker.pause();
       }
+      userPresenceService.stop();
       cloudSyncService.stop();
       internalChatService.stopPolling();
     };
