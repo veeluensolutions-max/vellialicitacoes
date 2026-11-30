@@ -56,8 +56,10 @@ Consultar `.env.example` — **nunca commitar `.env` nem inserir valores no cód
    ```
 2. Testar a restauração do dump em um projeto/branch Supabase de homologação (`pg_restore`) e confirmar que a contagem de `public.opportunities` (atualmente **78 registros**) permanece íntegra.
 
-### 4.2. Aplicação Ordenada das 7 Migrações Aditivas (Idempotentes)
-Executar no SQL Editor do Supabase (ou via plugin Supabase após autenticar), exatamente nesta ordem:
+### 4.2. Aplicação das 7 Migrações Aditivas (Idempotentes)
+Você pode escolher entre:
+- **Opção rápida (recomendada — script único):** abrir `migrations/000_all_v2_migrations_bundle.sql`, colar integralmente no SQL Editor do Supabase e clicar em **RUN** (executa `001`→`007` em transação única `BEGIN; ... COMMIT;`, com backfill à prova de duplicatas e consulta de verificação consolidada ao final). Para reverter todas de uma vez, usar `migrations/rollback/000_all_v2_migrations_rollback_bundle.sql`.
+- **Opção granular (arquivo por arquivo):** executar nesta ordem exata:
 1. `migrations/001_v2_foundation.sql`
 2. `migrations/002_v2_validated_public_sources.sql`
 3. `migrations/003_v2_qualification_taxonomy.sql`

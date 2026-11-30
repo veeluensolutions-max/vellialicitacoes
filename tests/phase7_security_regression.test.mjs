@@ -242,6 +242,39 @@ test('Integridade de Migrações (001–007): cada migração aditiva possui rol
       );
     }
   }
+
+  // Valida também o pacote SQL consolidado único (001–007) e o rollback consolidado (007–001)
+  const bundleUpPath = path.join(ROOT_DIR, 'migrations', '000_all_v2_migrations_bundle.sql');
+  const bundleDownPath = path.join(ROOT_DIR, 'migrations', 'rollback', '000_all_v2_migrations_rollback_bundle.sql');
+  assert.ok(fs.existsSync(bundleUpPath), 'Pacote SQL consolidado 000_all_v2_migrations_bundle.sql ausente');
+  assert.ok(fs.existsSync(bundleDownPath), 'Rollback SQL consolidado ausente');
+
+  const bundleUp = fs.readFileSync(bundleUpPath, 'utf8');
+  const bundleDown = fs.readFileSync(bundleDownPath, 'utf8');
+  assert.ok(bundleUp.includes('BEGIN;') && bundleUp.includes('COMMIT;'));
+  assert.ok(bundleUp.includes('ROW_NUMBER() OVER'));
+  assert.ok(bundleDown.includes('BEGIN;') && bundleDown.includes('COMMIT;'));
+
+  let prevIdx = -1;
+  for (const [upFile] of expectedPairs) {
+    const idx = bundleUp.indexOf(upFile);
+    assert.ok(idx > prevIdx, `Pacote consolidado fora de ordem ou sem ${upFile}`);
+    prevIdx = idx;
+  }
+
+  let prevDownIdx = -1;
+  for (const [, downFile] of [...expectedPairs].reverse()) {
+    const idx = bundleDown.indexOf(downFile);
+    assert.ok(idx > prevDownIdx, `Rollback consolidado fora de ordem ou sem ${downFile}`);
+    prevDownIdx = idx;
+  }
+
+  const bundleUpLower = bundleUp.toLowerCase();
+  const bundleDownLower = bundleDown.toLowerCase();
+  for (const legacy of legacyTables) {
+    assert.equal(bundleUpLower.includes(`drop table if exists public.${legacy}`), false);
+    assert.equal(bundleDownLower.includes(`drop table if exists public.${legacy}`), false);
+  }
 });
 
 test('Regressão de Exportações Legadas: CSV e PDF de editais abertos permanecem íntegros', () => {

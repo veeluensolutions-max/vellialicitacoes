@@ -1,0 +1,1594 @@
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 007)
+-- Empresas: Excelência Ambiental & Veeluen Solutions
+--
+-- COMO USAR NO SUPABASE SQL EDITOR:
+--   1. Faça backup/snapshot prévio em Database -> Backups no painel do Supabase.
+--   2. Cole todo o conteúdo deste arquivo em SQL Editor -> New Query e clique em RUN.
+--   3. 100% ADITIVO E IDEMPOTENTE: seguro para reexecução; preserva 100% das tabelas
+--      e registros legados (opportunities, access_users, audit_logs, document_vault,
+--      connected_portals, internal_chat_messages).
+--   4. Rollback único correspondente:
+--      migrations/rollback/000_all_v2_migrations_rollback_bundle.sql
+-- ============================================================================
+
+BEGIN;
+
+-- ############################################################################
+-- PARTE 1/7 — 001_v2_foundation.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 001: FUNDAÇÃO (CATÁLOGO, COMPRADORES E PROVENIÊNCIA)
+-- Estratégia: Expandir -> Migrar -> Contrair (100% aditiva e idempotente)
+-- Preserva integralmente todas as tabelas e registros existentes.
+-- Rollback correspondente: migrations/rollback/001_v2_foundation_down.sql
+-- ============================================================================
+
+-- 1. GARANTIR FUNÇÃO DE updated_at SEGURA (search_path travado)
+CREATE OR REPLACE FUNCTION public.vellia_set_updated_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  NEW.updated_at := NOW();
+  RETURN NEW;
+END;
+$$;
+
+-- ============================================================================
+-- 2. TABELA: public.sources (Fontes, APIs e Plataformas de Disputa)
+--    Separada estritamente de buyers (compradores/órgãos/empresas-alvo).
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.sources (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  short_name TEXT NOT NULL,
+  source_type TEXT NOT NULL DEFAULT 'public_portal'
+    CHECK (source_type IN ('public_api', 'public_portal', 'private_platform', 'manual')),
+  category TEXT NOT NULL DEFAULT 'PLATAFORMA_PUBLICA',
+  base_url TEXT,
+  docs_url TEXT,
+  method TEXT NOT NULL DEFAULT 'a_validar',
+  status TEXT NOT NULL DEFAULT 'a_validar'
+    CHECK (status IN (
+      'a_validar',
+      'disponivel_manualmente',
+      'autorizada',
+      'em_teste',
+      'ativa',
+      'degradada',
+      'bloqueada',
+      'pausada',
+      'descontinuada'
+    )),
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P1', 'P2', 'P3')),
+  uf VARCHAR(2) DEFAULT 'BR',
+  esfera TEXT DEFAULT 'ALL',
+  schedule_cron TEXT,
+  schedule_interval_minutes INTEGER DEFAULT 300,
+  last_success_at TIMESTAMPTZ,
+  last_error_at TIMESTAMPTZ,
+  last_error_message TEXT,
+  terms_checked_at TIMESTAMPTZ,
+  terms_notes TEXT,
+  credential_ref TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT false,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sources_status ON public.sources (status);
+CREATE INDEX IF NOT EXISTS idx_sources_priority_type ON public.sources (priority, source_type);
+
+-- ============================================================================
+-- 3. TABELA: public.buyers (Compradores Públicos, Estatais, Saneamento e Alvos Privados)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.buyers (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  legal_name TEXT NOT NULL,
+  trade_name TEXT,
+  cnpj TEXT,
+  group_name TEXT,
+  segment TEXT NOT NULL DEFAULT 'ORGAO_PUBLICO'
+    CHECK (segment IN (
+      'SANEAMENTO_PUBLICO',
+      'SANEAMENTO_PRIVADO',
+      'PREFEITURA_SAAE',
+      'ENERGIA_GAS',
+      'INDUSTRIA',
+      'PORTOS_INFRA',
+      'SUCROENERGIA',
+      'ORGAO_PUBLICO'
+    )),
+  city TEXT,
+  uf VARCHAR(2) DEFAULT 'BR',
+  esfera TEXT DEFAULT 'ALL',
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P1', 'P2', 'P3')),
+  official_url TEXT,
+  supplier_status TEXT NOT NULL DEFAULT 'alvo_identificado'
+    CHECK (supplier_status IN (
+      'alvo_identificado',
+      'cadastro_solicitado',
+      'documentos_enviados',
+      'homologacao_pendente',
+      'homologado',
+      'nao_aplicavel',
+      'bloqueado'
+    )),
+  company_affinity JSONB NOT NULL DEFAULT '[]'::jsonb,
+  contact_info JSONB NOT NULL DEFAULT '{}'::jsonb,
+  notes TEXT,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_buyers_segment_uf ON public.buyers (segment, uf);
+CREATE INDEX IF NOT EXISTS idx_buyers_cnpj ON public.buyers (cnpj) WHERE cnpj IS NOT NULL AND cnpj <> '';
+CREATE INDEX IF NOT EXISTS idx_buyers_supplier_status ON public.buyers (supplier_status);
+
+-- ============================================================================
+-- 4. TABELA DE RELACIONAMENTO N:N: public.buyer_sources
+--    Vincula cada comprador às fontes/plataformas onde efetivamente publica.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.buyer_sources (
+  buyer_id TEXT NOT NULL REFERENCES public.buyers(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES public.sources(id) ON DELETE CASCADE,
+  relation_type TEXT NOT NULL DEFAULT 'candidate_channel'
+    CHECK (relation_type IN ('publishes_on', 'candidate_channel', 'manual_portal')),
+  verified BOOLEAN NOT NULL DEFAULT false,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (buyer_id, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_buyer_sources_source_id ON public.buyer_sources (source_id);
+
+-- ============================================================================
+-- 5. TABELA: public.source_runs (Observabilidade e Fila/Cursor de Execuções)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.source_runs (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_key TEXT UNIQUE,
+  source_id TEXT NOT NULL REFERENCES public.sources(id) ON DELETE CASCADE,
+  trigger_type TEXT NOT NULL DEFAULT 'scheduled'
+    CHECK (trigger_type IN ('scheduled', 'manual', 'test')),
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ,
+  duration_ms INTEGER,
+  status TEXT NOT NULL DEFAULT 'running'
+    CHECK (status IN ('running', 'success', 'partial', 'failed', 'skipped')),
+  cursor_in TEXT,
+  cursor_out TEXT,
+  total_read INTEGER NOT NULL DEFAULT 0,
+  new_count INTEGER NOT NULL DEFAULT 0,
+  updated_count INTEGER NOT NULL DEFAULT 0,
+  duplicate_count INTEGER NOT NULL DEFAULT 0,
+  rejected_count INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  warnings JSONB NOT NULL DEFAULT '[]'::jsonb,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_runs_source_started
+  ON public.source_runs (source_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_source_runs_status_started
+  ON public.source_runs (status, started_at DESC);
+
+-- ============================================================================
+-- 6. EXPANSÃO ADITIVA DE public.opportunities (sem alterar nem apagar dados)
+-- ============================================================================
+ALTER TABLE public.opportunities
+  ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'EDITAL'
+    CHECK (kind IN ('EDITAL', 'DISPENSA', 'COTACAO', 'CONVITE', 'PCA', 'CONTRATO', 'ALVO')),
+  ADD COLUMN IF NOT EXISTS buyer_id TEXT REFERENCES public.buyers(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS canonical_key TEXT,
+  ADD COLUMN IF NOT EXISTS value_status TEXT NOT NULL DEFAULT 'nao_informado'
+    CHECK (value_status IN ('sigiloso', 'nao_informado', 'estimado', 'contratado', 'proposto')),
+  ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS source_verified_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_opportunities_buyer_id
+  ON public.opportunities (buyer_id) WHERE buyer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_opportunities_kind
+  ON public.opportunities (kind);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_opportunities_canonical_key
+  ON public.opportunities (canonical_key) WHERE canonical_key IS NOT NULL;
+
+-- ============================================================================
+-- 7. TABELA: public.opportunity_sources (Proveniência Múltipla por Oportunidade)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.opportunity_sources (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  opportunity_id TEXT NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES public.sources(id) ON DELETE RESTRICT,
+  external_id TEXT NOT NULL,
+  official_url TEXT,
+  published_at TIMESTAMPTZ,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  version_number INTEGER NOT NULL DEFAULT 1,
+  payload_hash TEXT,
+  raw_excerpt JSONB NOT NULL DEFAULT '{}'::jsonb,
+  UNIQUE (source_id, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_opportunity_sources_opportunity_id
+  ON public.opportunity_sources (opportunity_id);
+CREATE INDEX IF NOT EXISTS idx_opportunity_sources_source_fetched
+  ON public.opportunity_sources (source_id, fetched_at DESC);
+
+-- ============================================================================
+-- 8. TABELA: public.opportunity_documents (Anexos / Editais / TRs com Hash)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.opportunity_documents (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  opportunity_id TEXT NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
+  source_id TEXT REFERENCES public.sources(id) ON DELETE SET NULL,
+  external_doc_id TEXT,
+  title TEXT NOT NULL,
+  doc_type TEXT,
+  official_url TEXT NOT NULL,
+  mime_type TEXT,
+  file_size_bytes BIGINT,
+  sha256_hash TEXT,
+  extraction_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (extraction_status IN ('pending', 'extracted', 'failed', 'skipped')),
+  extracted_text_ref TEXT,
+  published_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (opportunity_id, official_url)
+);
+
+CREATE INDEX IF NOT EXISTS idx_opportunity_documents_opportunity_id
+  ON public.opportunity_documents (opportunity_id);
+CREATE INDEX IF NOT EXISTS idx_opportunity_documents_source_id
+  ON public.opportunity_documents (source_id) WHERE source_id IS NOT NULL;
+
+-- ============================================================================
+-- 9. TRIGGERS DE updated_at
+-- ============================================================================
+DROP TRIGGER IF EXISTS trg_sources_updated_at ON public.sources;
+CREATE TRIGGER trg_sources_updated_at
+  BEFORE UPDATE ON public.sources
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_buyers_updated_at ON public.buyers;
+CREATE TRIGGER trg_buyers_updated_at
+  BEFORE UPDATE ON public.buyers
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- ============================================================================
+-- 10. SEED IDEMPOTENTE: FONTES (APENAS PNCP ATIVA; DEMAIS A_VALIDAR / MANUAL)
+-- ============================================================================
+INSERT INTO public.sources (
+  id, slug, name, short_name, source_type, category, base_url, docs_url,
+  method, status, priority, uf, esfera, schedule_cron, schedule_interval_minutes,
+  is_active, terms_notes
+) VALUES
+  ('source-pncp', 'pncp', 'PNCP — Portal Nacional de Contratações Públicas', 'PNCP',
+   'public_api', 'API_PUBLICA_NACIONAL', 'https://pncp.gov.br', 'https://www.gov.br/pncp/pt-br/acesso-a-informacao/dados-abertos',
+   'API pública oficial REST (CORS liberado)', 'ativa', 'P1', 'BR', 'ALL', '0 10,15,20 * * *', 300,
+   true, 'Única fonte com coleta automatizada validada na Fase 0 (api/search, api/consulta/v1 e api/pncp/v1).'),
+
+  ('source-comprasgov', 'comprasgov', 'Compras.gov.br (Dados Abertos)', 'Compras.gov.br',
+   'public_api', 'API_PUBLICA_FEDERAL', 'https://www.gov.br/compras/pt-br', 'https://www.gov.br/compras/pt-br/cidadao/portal-de-dados-abertos/documentacao-interativa-da-api-de-dados-abertos',
+   'API Dados Abertos (a validar conector direto na Fase 2; hoje coberto via PNCP)', 'a_validar', 'P1', 'BR', 'F', '0 10,15,20 * * *', 300,
+   false, 'Fase 0 identificou que o coletor atual consulta PNCP; endpoint direto Dados Abertos será validado na Fase 2.'),
+
+  ('source-pe-integrado', 'pe-integrado', 'PE-Integrado (Governo de Pernambuco)', 'PE-Integrado',
+   'public_portal', 'PORTAL_ESTADUAL', 'https://www.peintegrado.pe.gov.br/portal/', 'https://www.peintegrado.pe.gov.br/portal/Pages/CadastroFornecedor.aspx',
+   'Consulta pública / cadastro de fornecedor separado (a validar)', 'a_validar', 'P1', 'PE', 'E', NULL, 360,
+   false, '1ª onda V2 — validar método permitido e cobertura via PNCP na Fase 2.'),
+
+  ('source-portal-compras-publicas', 'portal-compras-publicas', 'Portal de Compras Públicas', 'Compras Públicas',
+   'public_portal', 'PLATAFORMA_DISPUTA', 'https://www.portaldecompraspublicas.com.br', NULL,
+   'PNCP e consulta autorizada (a validar)', 'a_validar', 'P1', 'BR', 'M', NULL, 360,
+   false, 'Hoje classificado via link_sistema_origem do PNCP; consulta direta a validar na Fase 2.'),
+
+  ('source-bll-compras', 'bll-compras', 'BLL Compras (Bolsa de Licitações e Leilões)', 'BLL Compras',
+   'public_portal', 'PLATAFORMA_DISPUTA', 'https://bll.org.br', NULL,
+   'PNCP / consulta pública (a validar)', 'a_validar', 'P1', 'BR', 'M', NULL, 360,
+   false, 'Desmembrado do card legado agrupado (BLL/Licitanet/BNC).'),
+
+  ('source-bnc-compras', 'bnc-compras', 'BNC — Bolsa Nacional de Compras', 'BNC Compras',
+   'public_portal', 'PLATAFORMA_DISPUTA', 'https://bnccompras.com', NULL,
+   'PNCP / consulta pública (a validar)', 'a_validar', 'P1', 'BR', 'M', NULL, 360,
+   false, '1ª onda V2 — desmembrado do card legado agrupado.'),
+
+  ('source-licitanet', 'licitanet', 'Licitanet — Licitações Eletrônicas', 'Licitanet',
+   'public_portal', 'PLATAFORMA_DISPUTA', 'https://licitanet.com.br', NULL,
+   'PNCP / consulta pública (a validar)', 'a_validar', 'P1', 'BR', 'M', NULL, 360,
+   false, '1ª onda V2 — desmembrado do card legado agrupado.'),
+
+  ('source-licitar-digital', 'licitar-digital', 'Licitar Digital', 'Licitar Digital',
+   'public_portal', 'PLATAFORMA_DISPUTA', 'https://licitardigital.com.br', NULL,
+   'PNCP / consulta pública (a validar)', 'a_validar', 'P1', 'BR', 'M', NULL, 360,
+   false, '1ª onda V2 — plataforma municipal/estadual a validar na Fase 2.'),
+
+  ('source-licitacoes-e-bb', 'licitacoes-e-bb', 'Licitações-e (Banco do Brasil)', 'Licitações-e (BB)',
+   'public_portal', 'PLATAFORMA_DISPUTA', 'https://www.licitacoes-e.com.br', NULL,
+   'Consulta pública / PNCP (a validar)', 'a_validar', 'P1', 'BR', 'ALL', NULL, 360,
+   false, 'Utilizado por grandes prefeituras, SUAPE e estatais de saneamento.'),
+
+  ('source-petronect', 'petronect', 'Petronect (Grupo Petrobras)', 'Petronect',
+   'public_portal', 'PLATAFORMA_ESTATAL', 'https://www.petronect.com.br', NULL,
+   'Área pública / acesso autorizado (a validar)', 'a_validar', 'P1', 'BR', 'E', NULL, 360,
+   false, 'Fase 0 confirmou que hoje consulta apenas PNCP; validar área pública e termos na Fase 2.'),
+
+  ('source-ariba', 'sap-ariba', 'SAP Business Network / Ariba', 'SAP Ariba',
+   'private_platform', 'PLATAFORMA_PRIVADA', 'https://www.ariba.com', NULL,
+   'Conta fornecedor / relacionamento comprador (fluxo manual)', 'disponivel_manualmente', 'P1', 'BR', 'PRIV', NULL, NULL,
+   false, '1ª onda V2 — plataforma privada (ex.: Gerdau). Proibido login automatizado sem autorização.'),
+
+  ('source-mercado-eletronico', 'mercado-eletronico', 'Mercado Eletrônico', 'Mercado Eletrônico',
+   'private_platform', 'PLATAFORMA_PRIVADA', 'https://www.me.com.br', NULL,
+   'Cadastro de fornecedor e convites autorizados (fluxo manual)', 'disponivel_manualmente', 'P1', 'BR', 'PRIV', NULL, NULL,
+   false, '1ª onda V2 — plataforma privada B2B.'),
+
+  ('source-coupa', 'coupa', 'Coupa Supplier Portal', 'Coupa',
+   'private_platform', 'PLATAFORMA_PRIVADA', 'https://supplier.coupa.com', NULL,
+   'Convite do comprador / relacionamento (fluxo manual)', 'disponivel_manualmente', 'P1', 'BR', 'PRIV', NULL, NULL,
+   false, '1ª onda V2 — plataforma privada (ex.: Braskem).'),
+
+  ('source-websupply', 'websupply', 'Websupply', 'Websupply',
+   'private_platform', 'PLATAFORMA_PRIVADA', 'https://www.websupply.com.br', NULL,
+   'Confirmar canal atual do comprador (fluxo manual)', 'a_validar', 'P2', 'BR', 'PRIV', NULL, NULL,
+   false, '1ª onda V2 — referência inicial Neoenergia; confirmar vigência na Fase 5.')
+ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- 11. SEED IDEMPOTENTE: COMPRADORES & ALVOS (SEPARADOS DE FONTES/CONECTORES)
+-- ============================================================================
+INSERT INTO public.buyers (
+  id, slug, legal_name, trade_name, group_name, segment, city, uf, esfera,
+  priority, official_url, supplier_status, company_affinity, notes
+) VALUES
+  -- Saneamento Público P1 (Nordeste)
+  ('buyer-compesa', 'compesa', 'Companhia Pernambucana de Saneamento', 'COMPESA', 'Estado de Pernambuco', 'SANEAMENTO_PUBLICO', 'Recife', 'PE', 'E', 'P1', 'https://servicos.compesa.com.br/licitacoes-e-contratos/', 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '1ª onda V2 — validar URL oficial, cadastro e cruzamento PNCP.'),
+  ('buyer-embasa', 'embasa', 'Empresa Baiana de Águas e Saneamento S.A.', 'EMBASA', 'Estado da Bahia', 'SANEAMENTO_PUBLICO', 'Salvador', 'BA', 'E', 'P1', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Saneamento P1 Nordeste.'),
+  ('buyer-cagece', 'cagece', 'Companhia de Água e Esgoto do Ceará', 'CAGECE', 'Estado do Ceará', 'SANEAMENTO_PUBLICO', 'Fortaleza', 'CE', 'E', 'P1', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Saneamento P1 Nordeste.'),
+  ('buyer-casal', 'casal', 'Companhia de Saneamento de Alagoas', 'CASAL', 'Estado de Alagoas', 'SANEAMENTO_PUBLICO', 'Maceió', 'AL', 'E', 'P1', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Saneamento P1 Nordeste.'),
+  ('buyer-caern', 'caern', 'Companhia de Águas e Esgotos do Rio Grande do Norte', 'CAERN', 'Estado do Rio Grande do Norte', 'SANEAMENTO_PUBLICO', 'Natal', 'RN', 'E', 'P1', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Saneamento P1 Nordeste.'),
+  ('buyer-cagepa', 'cagepa', 'Companhia de Água e Esgotos da Paraíba', 'CAGEPA', 'Estado da Paraíba', 'SANEAMENTO_PUBLICO', 'João Pessoa', 'PB', 'E', 'P1', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Saneamento P1 Nordeste.'),
+
+  -- Saneamento Público P2/P3 (Demais Estados herdados dos cards antigos)
+  ('buyer-deso', 'deso', 'Companhia de Saneamento de Sergipe', 'DESO', 'Estado de Sergipe', 'SANEAMENTO_PUBLICO', 'Aracaju', 'SE', 'E', 'P2', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Validar entidade contratante atual e concessões.'),
+  ('buyer-sabesp', 'sabesp', 'Companhia de Saneamento Básico do Estado de São Paulo', 'SABESP', 'SABESP', 'SANEAMENTO_PUBLICO', 'São Paulo', 'SP', 'E', 'P2', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Monitorar contratos de maior porte.'),
+  ('buyer-copasa', 'copasa', 'Companhia de Saneamento de Minas Gerais', 'COPASA', 'Estado de Minas Gerais', 'SANEAMENTO_PUBLICO', 'Belo Horizonte', 'MG', 'E', 'P2', NULL, 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Monitorar contratos de maior porte.'),
+  ('buyer-cesan', 'cesan', 'Companhia Espírito Santense de Saneamento', 'CESAN', 'Estado do Espírito Santo', 'SANEAMENTO_PUBLICO', 'Vitória', 'ES', 'E', 'P2', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Herdado do card Sudeste.'),
+  ('buyer-cedae', 'cedae', 'Companhia Estadual de Águas e Esgotos do Rio de Janeiro', 'CEDAE', 'Estado do Rio de Janeiro', 'SANEAMENTO_PUBLICO', 'Rio de Janeiro', 'RJ', 'E', 'P2', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Herdado do card Sudeste.'),
+  ('buyer-sanepar', 'sanepar', 'Companhia de Saneamento do Paraná', 'SANEPAR', 'Estado do Paraná', 'SANEAMENTO_PUBLICO', 'Curitiba', 'PR', 'E', 'P2', 'https://www.sanepar.com.br/licitacoes', 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Monitorar contratos de maior porte.'),
+  ('buyer-casan', 'casan', 'Companhia Catarinense de Águas e Saneamento', 'CASAN', 'Estado de Santa Catarina', 'SANEAMENTO_PUBLICO', 'Florianópolis', 'SC', 'E', 'P3', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Herdado do card Sul/Centro.'),
+  ('buyer-corsan', 'corsan', 'Companhia Riograndense de Saneamento', 'CORSAN / Aegea', 'Aegea', 'SANEAMENTO_PRIVADO', 'Porto Alegre', 'RS', 'PRIV', 'P3', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Confirmar canal de compras do grupo Aegea.'),
+  ('buyer-saneago', 'saneago', 'Saneamento de Goiás S.A.', 'SANEAGO', 'Estado de Goiás', 'SANEAMENTO_PUBLICO', 'Goiânia', 'GO', 'E', 'P3', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Herdado do card Sul/Centro.'),
+  ('buyer-caesb', 'caesb', 'Companhia de Saneamento Ambiental do Distrito Federal', 'CAESB', 'Distrito Federal', 'SANEAMENTO_PUBLICO', 'Brasília', 'DF', 'E', 'P3', NULL, 'alvo_identificado', '["veeluen-solutions"]'::jsonb, 'Herdado do card Sul/Centro.'),
+
+  -- Saneamento Privado P1 (1ª onda V2)
+  ('buyer-aegea', 'aegea', 'Aegea Saneamento e Participações S.A.', 'Aegea', 'Grupo Aegea', 'SANEAMENTO_PRIVADO', 'São Paulo', 'BR', 'PRIV', 'P1', 'https://fornecedores.aegea.com.br/', 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '1ª onda V2 — homologação de fornecedor e convites autorizados.'),
+  ('buyer-brk', 'brk', 'BRK Ambiental Participações S.A.', 'BRK Ambiental', 'Grupo BRK', 'SANEAMENTO_PRIVADO', 'Recife / Nacional', 'PE', 'PRIV', 'P1', 'https://fornecedoresbrk.com.br/', 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '1ª onda V2 — homologação de fornecedor e convites autorizados.'),
+  ('buyer-igua', 'igua', 'Iguá Saneamento S.A.', 'Iguá Saneamento', 'Grupo Iguá', 'SANEAMENTO_PRIVADO', 'Nacional', 'BR', 'PRIV', 'P1', 'https://www.igua.com.br/fornecedores', 'alvo_identificado', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '1ª onda V2 — homologação de fornecedor e convites autorizados.'),
+
+  -- Energia, Portos & Infraestrutura (1ª onda V2)
+  ('buyer-transpetro', 'transpetro', 'Petrobras Transporte S.A.', 'Transpetro', 'Grupo Petrobras', 'ENERGIA_GAS', 'Rio de Janeiro / Suape', 'BR', 'E', 'P1', 'https://transpetro.com.br/', 'alvo_identificado', '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '1ª onda V2 — emissões, ruído, NR-13, NR-20 e efluentes.'),
+  ('buyer-neoenergia', 'neoenergia', 'Neoenergia S.A.', 'Neoenergia', 'Grupo Iberdrola', 'ENERGIA_GAS', 'Recife / Salvador / Natal', 'PE', 'PRIV', 'P1', 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', 'alvo_identificado', '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '1ª onda V2 — confirmar canal atual (referência inicial: Websupply).'),
+  ('buyer-suape', 'suape', 'Suape — Complexo Industrial Portuário Governador Eraldo Gueiros', 'SUAPE', 'Estado de Pernambuco', 'PORTOS_INFRA', 'Ipojuca', 'PE', 'E', 'P1', 'https://www.suape.pe.gov.br/pt/transparencia/licitacoes-contratos-e-fornecedores', 'alvo_identificado', '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '1ª onda V2 — licitações próprias, PE-Integrado e Licitações-e BB.'),
+  ('buyer-porto-recife', 'porto-do-recife', 'Porto do Recife S.A.', 'Porto do Recife', 'Estado de Pernambuco', 'PORTOS_INFRA', 'Recife', 'PE', 'E', 'P1', 'https://www.portodorecife.pe.gov.br/', 'alvo_identificado', '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '1ª onda V2 — monitoramento ambiental, ruído e efluentes.'),
+
+  -- Escopo Municipal Consolidado (herdado)
+  ('buyer-prefeituras-saaes', 'prefeituras-saaes', 'Prefeituras Municipais & SAAEs (Cobertura PNCP)', 'Prefeituras & SAAEs', 'Municípios Brasileiros', 'PREFEITURA_SAAE', 'Nacional (5.570 municípios)', 'BR', 'M', 'P1', 'https://pncp.gov.br/app/editais', 'nao_aplicavel', '["veeluen-solutions","excelencia-ambiental"]'::jsonb, 'Municípios específicos podem ser cadastrados como compradores individuais vinculados ao PNCP e plataformas municipais.')
+ON CONFLICT (id) DO NOTHING;
+
+-- Vínculos iniciais Comprador <-> Fonte (todos candidatos até validação oficial na Fase 2/5)
+INSERT INTO public.buyer_sources (buyer_id, source_id, relation_type, verified, notes) VALUES
+  ('buyer-compesa', 'source-pncp', 'candidate_channel', false, 'Cruzar editais no PNCP e portal próprio COMPESA.'),
+  ('buyer-compesa', 'source-pe-integrado', 'candidate_channel', false, 'Verificar publicações via PE-Integrado.'),
+  ('buyer-compesa', 'source-licitacoes-e-bb', 'candidate_channel', false, 'Verificar uso de Licitações-e BB.'),
+  ('buyer-suape', 'source-pncp', 'candidate_channel', false, 'Cruzar editais no PNCP.'),
+  ('buyer-suape', 'source-pe-integrado', 'candidate_channel', false, 'Verificar publicações via PE-Integrado.'),
+  ('buyer-suape', 'source-licitacoes-e-bb', 'candidate_channel', false, 'Verificar uso de Licitações-e BB.'),
+  ('buyer-porto-recife', 'source-pncp', 'candidate_channel', false, 'Cruzar editais no PNCP.'),
+  ('buyer-porto-recife', 'source-pe-integrado', 'candidate_channel', false, 'Verificar publicações via PE-Integrado.'),
+  ('buyer-transpetro', 'source-petronect', 'candidate_channel', false, 'Canal principal do Grupo Petrobras (validar acesso público/autorizado).'),
+  ('buyer-neoenergia', 'source-websupply', 'candidate_channel', false, 'Referência inicial V2; confirmar vigência na Fase 5.'),
+  ('buyer-prefeituras-saaes', 'source-pncp', 'publishes_on', true, 'Cobertura nacional ativa via API oficial PNCP.'),
+  ('buyer-prefeituras-saaes', 'source-portal-compras-publicas', 'candidate_channel', false, 'Plataforma municipal frequente.'),
+  ('buyer-prefeituras-saaes', 'source-bll-compras', 'candidate_channel', false, 'Plataforma municipal frequente.'),
+  ('buyer-prefeituras-saaes', 'source-bnc-compras', 'candidate_channel', false, 'Plataforma municipal frequente.'),
+  ('buyer-prefeituras-saaes', 'source-licitanet', 'candidate_channel', false, 'Plataforma municipal frequente.'),
+  ('buyer-prefeituras-saaes', 'source-licitar-digital', 'candidate_channel', false, 'Plataforma municipal frequente.')
+ON CONFLICT (buyer_id, source_id) DO NOTHING;
+
+-- ============================================================================
+-- 12. BACKFILL IDEMPOTENTE DE PROVENIÊNCIA PARA OPORTUNIDADES EXISTENTES
+-- ============================================================================
+WITH ranked_legacy AS (
+  SELECT
+    id,
+    COALESCE(NULLIF(id_pncp, ''), id) AS base_key,
+    ROW_NUMBER() OVER (
+      PARTITION BY COALESCE(NULLIF(id_pncp, ''), id)
+      ORDER BY COALESCE(capture_date, last_updated, NOW()) ASC, id ASC
+    ) AS rn
+  FROM public.opportunities
+  WHERE canonical_key IS NULL
+)
+UPDATE public.opportunities o
+SET
+  canonical_key = CASE
+    WHEN r.rn = 1 AND NOT EXISTS (
+      SELECT 1 FROM public.opportunities existing WHERE existing.canonical_key = r.base_key
+    ) THEN r.base_key
+    ELSE r.base_key || '::legacy-dup::' || o.id
+  END,
+  value_status = CASE
+    WHEN COALESCE(o.estimated_value, '') ILIKE '%sigiloso%' THEN 'sigiloso'
+    WHEN COALESCE(o.estimated_value, '') ~ '^R\$\s*[0-9]' THEN 'estimado'
+    ELSE 'nao_informado'
+  END
+FROM ranked_legacy r
+WHERE o.id = r.id
+  AND o.canonical_key IS NULL;
+
+INSERT INTO public.opportunity_sources (
+  opportunity_id, source_id, external_id, official_url, fetched_at
+)
+SELECT
+  o.id,
+  'source-pncp',
+  COALESCE(NULLIF(o.id_pncp, ''), o.id),
+  COALESCE(NULLIF(o.pncp_url, ''), NULLIF(o.url, '')),
+  COALESCE(o.capture_date, o.last_updated, NOW())
+FROM public.opportunities o
+ON CONFLICT (source_id, external_id) DO NOTHING;
+
+-- ============================================================================
+-- 13. PERMISSÕES, RLS E REALTIME PARA AS NOVAS TABELAS DA FASE 1
+-- ============================================================================
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.sources TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.buyers TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.buyer_sources TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.source_runs TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.opportunity_sources TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.opportunity_documents TO anon, authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+
+ALTER TABLE public.sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.buyers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.buyer_sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.source_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.opportunity_sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.opportunity_documents ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_sources_all" ON public.sources;
+CREATE POLICY "vellia_sources_all" ON public.sources FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_buyers_all" ON public.buyers;
+CREATE POLICY "vellia_buyers_all" ON public.buyers FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_buyer_sources_all" ON public.buyer_sources;
+CREATE POLICY "vellia_buyer_sources_all" ON public.buyer_sources FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_source_runs_rw" ON public.source_runs;
+CREATE POLICY "vellia_source_runs_rw" ON public.source_runs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_opportunity_sources_rw" ON public.opportunity_sources;
+CREATE POLICY "vellia_opportunity_sources_rw" ON public.opportunity_sources FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_opportunity_documents_rw" ON public.opportunity_documents;
+CREATE POLICY "vellia_opportunity_documents_rw" ON public.opportunity_documents FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+ALTER TABLE public.sources REPLICA IDENTITY FULL;
+ALTER TABLE public.buyers REPLICA IDENTITY FULL;
+ALTER TABLE public.source_runs REPLICA IDENTITY FULL;
+
+DO $$ BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.sources;
+EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.buyers;
+EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.source_runs;
+EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL; END $$;
+
+-- ############################################################################
+-- PARTE 2/7 — 002_v2_validated_public_sources.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 002: FONTES PÚBLICAS VALIDADAS & CURSORES (FASE 2)
+-- Pré-requisito: migrations/001_v2_foundation.sql
+-- Estratégia: 100% aditiva e idempotente.
+-- Regra de honestidade técnica:
+--   - Registra evidências oficiais validadas em 2026-11-28 SOMENTE para:
+--       1) PNCP (https://pncp.gov.br/api/consulta/v1 + /api/pncp/v1)
+--       2) Compras.gov.br Dados Abertos (https://dadosabertos.compras.gov.br — server-side)
+--   - NENHUMA fonte candidata (PE-Integrado, BLL, BNC, Licitanet, Licitar Digital,
+--     Portal de Compras Públicas, Licitações-e BB, Petronect, Websupply) é marcada ativa.
+-- Rollback correspondente: migrations/rollback/002_v2_validated_public_sources_down.sql
+-- ============================================================================
+
+-- 1. TABELA DE CURSORES PERSISTIDOS POR FONTE/ESCOPO
+CREATE TABLE IF NOT EXISTS public.source_cursors (
+  source_id TEXT NOT NULL REFERENCES public.sources(id) ON DELETE CASCADE,
+  scope_key TEXT NOT NULL DEFAULT 'default',
+  cursor_value TEXT,
+  cursor_state JSONB NOT NULL DEFAULT '{}'::jsonb,
+  last_run_key TEXT,
+  last_status TEXT CHECK (last_status IN ('success', 'partial', 'failed', 'skipped')),
+  last_error_code TEXT,
+  last_error_message TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (source_id, scope_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_cursors_updated_at
+  ON public.source_cursors (updated_at DESC);
+
+DROP TRIGGER IF EXISTS trg_source_cursors_updated_at ON public.source_cursors;
+CREATE TRIGGER trg_source_cursors_updated_at
+  BEFORE UPDATE ON public.source_cursors
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 2. ATUALIZAÇÃO IDEMPOTENTE DAS EVIDÊNCIAS OFICIAIS VALIDADAS (PNCP & COMPRAS.GOV.BR)
+UPDATE public.sources
+SET
+  base_url = 'https://pncp.gov.br/api/consulta/v1',
+  docs_url = 'https://pncp.gov.br/api/consulta/swagger-ui/index.html',
+  method = 'API pública oficial REST v1 (OpenAPI 3.1.0, CORS liberado, sem API Key)',
+  status = 'ativa',
+  is_active = true,
+  terms_checked_at = '2026-11-28T14:22:37Z'::timestamptz,
+  terms_notes = 'Validado em 2026-11-28 via OpenAPI oficial (v3/api-docs, HTTP 200), GET /api/consulta/v1/contratacoes/publicacao (HTTP 200, 4.960 registros na janela), GET /api/consulta/v1/contratacoes/proposta (HTTP 204 tratado como vazio) e GET /api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/arquivos (HTTP 200).',
+  metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+    'executionMode', 'browser_and_server',
+    'corsAllowed', true,
+    'openApiUrl', 'https://pncp.gov.br/api/consulta/v3/api-docs',
+    'validatedEndpoints', jsonb_build_array(
+      'GET /api/consulta/v1/contratacoes/publicacao',
+      'GET /api/consulta/v1/contratacoes/proposta',
+      'GET /api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/arquivos'
+    ),
+    'validationDate', '2026-11-28T14:22:37Z'
+  )
+WHERE id = 'source-pncp';
+
+UPDATE public.sources
+SET
+  base_url = 'https://dadosabertos.compras.gov.br',
+  docs_url = 'https://dadosabertos.compras.gov.br/swagger-ui/index.html',
+  method = 'API Dados Abertos MGI REST (OpenAPI 3.1.0, sem API Key, execução server-side obrigatória por CORS)',
+  status = 'ativa',
+  is_active = true,
+  terms_checked_at = '2026-11-28T14:22:39Z'::timestamptz,
+  terms_notes = 'Validado em 2026-11-28 via OpenAPI oficial (v3/api-docs, HTTP 200), GET /modulo-contratacoes/1_consultarContratacoes_PNCP_14133 (HTTP 200, 1.869 registros na janela) e GET /modulo-contratacoes/1.1_consultarContratacoes_PNCP_14133_Id (HTTP 200). CORS ausente: consumo exclusivo via worker server-side.',
+  metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+    'executionMode', 'server_only',
+    'corsAllowed', false,
+    'openApiUrl', 'https://dadosabertos.compras.gov.br/v3/api-docs',
+    'validatedEndpoints', jsonb_build_array(
+      'GET /modulo-contratacoes/1_consultarContratacoes_PNCP_14133',
+      'GET /modulo-contratacoes/1.1_consultarContratacoes_PNCP_14133_Id',
+      'GET /modulo-contratacoes/2.1_consultarItensContratacoes_PNCP_14133_Id'
+    ),
+    'validationDate', '2026-11-28T14:22:39Z'
+  )
+WHERE id = 'source-comprasgov';
+
+-- 3. GARANTIA EXPLÍCITA: CANDIDATOS NÃO VALIDADOS NUNCA FICAM ATIVOS
+UPDATE public.sources
+SET is_active = false
+WHERE id NOT IN ('source-pncp', 'source-comprasgov')
+  AND status IN ('a_validar', 'disponivel_manualmente');
+
+-- 4. PERMISSÕES E RLS PARA public.source_cursors
+GRANT SELECT, INSERT, UPDATE ON public.source_cursors TO anon, authenticated;
+ALTER TABLE public.source_cursors ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_source_cursors_rw" ON public.source_cursors;
+CREATE POLICY "vellia_source_cursors_rw"
+  ON public.source_cursors FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- ############################################################################
+-- PARTE 3/7 — 003_v2_qualification_taxonomy.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 003: TAXONOMIA, QUALIFICAÇÃO E REVISÃO (FASE 3)
+-- Pré-requisito: migrations/001_v2_foundation.sql
+-- Estratégia: 100% aditiva e idempotente; não altera nem apaga registros existentes.
+-- Rollback correspondente: migrations/rollback/003_v2_qualification_taxonomy_down.sql
+-- ============================================================================
+
+-- 1. TAXONOMIA EDITÁVEL DE SERVIÇOS POR EMPRESA (V2 Seção 8)
+CREATE TABLE IF NOT EXISTS public.service_taxonomy (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  company_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  terms JSONB NOT NULL DEFAULT '[]'::jsonb,
+  synonyms JSONB NOT NULL DEFAULT '[]'::jsonb,
+  catmat_catser_codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  contextual_negatives JSONB NOT NULL DEFAULT '[]'::jsonb,
+  requires_capability_check BOOLEAN NOT NULL DEFAULT true,
+  default_weight NUMERIC(5,2) NOT NULL DEFAULT 1.00,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  notes TEXT,
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_service_taxonomy_enabled ON public.service_taxonomy (enabled);
+
+DROP TRIGGER IF EXISTS trg_service_taxonomy_updated_at ON public.service_taxonomy;
+CREATE TRIGGER trg_service_taxonomy_updated_at
+  BEFORE UPDATE ON public.service_taxonomy
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 2. MATCHES & QUALIFICAÇÃO ESTRUTURADA COM EVIDÊNCIA (V2 Seção 7 & 9)
+CREATE TABLE IF NOT EXISTS public.opportunity_matches (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  opportunity_id TEXT NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
+  company_id TEXT NOT NULL CHECK (company_id IN ('excelencia-ambiental', 'veeluen-solutions')),
+  model_version TEXT NOT NULL DEFAULT 'v2-lexical-1.0',
+  input_hash TEXT NOT NULL,
+  service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  score NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK (score >= 0 AND score <= 100),
+  score_band TEXT NOT NULL DEFAULT 'baixa_aderencia'
+    CHECK (score_band IN ('prioridade_alta', 'analise_comercial', 'revisao', 'baixa_aderencia')),
+  score_components JSONB NOT NULL DEFAULT '{}'::jsonb,
+  confidence TEXT NOT NULL DEFAULT 'baixa' CHECK (confidence IN ('baixa', 'media', 'alta')),
+  evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+  requirements JSONB NOT NULL DEFAULT '[]'::jsonb,
+  risks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  missing_data JSONB NOT NULL DEFAULT '[]'::jsonb,
+  suggested_action TEXT NOT NULL DEFAULT 'REVISAO_HUMANA_NECESSARIA',
+  blocked_reason TEXT,
+  needs_human_review BOOLEAN NOT NULL DEFAULT true,
+  prompt_injection_flags JSONB NOT NULL DEFAULT '[]'::jsonb,
+  provider_used TEXT NOT NULL DEFAULT 'lexical_deterministic',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (opportunity_id, company_id, model_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_opportunity_matches_opp_id ON public.opportunity_matches (opportunity_id);
+CREATE INDEX IF NOT EXISTS idx_opportunity_matches_company_score
+  ON public.opportunity_matches (company_id, score DESC);
+CREATE INDEX IF NOT EXISTS idx_opportunity_matches_input_hash
+  ON public.opportunity_matches (input_hash, model_version);
+
+DROP TRIGGER IF EXISTS trg_opportunity_matches_updated_at ON public.opportunity_matches;
+CREATE TRIGGER trg_opportunity_matches_updated_at
+  BEFORE UPDATE ON public.opportunity_matches
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 3. FILA DE REVISÃO HUMANA & JUSTIFICATIVAS
+CREATE TABLE IF NOT EXISTS public.opportunity_review_queue (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  opportunity_id TEXT NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
+  company_id TEXT CHECK (company_id IN ('excelencia-ambiental', 'veeluen-solutions', 'ALL')),
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'approved', 'adjusted', 'rejected')),
+  reason_code TEXT,
+  justification TEXT,
+  adjusted_company_id TEXT,
+  adjusted_service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  reviewer_name TEXT,
+  reviewed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (opportunity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_queue_status_updated
+  ON public.opportunity_review_queue (status, updated_at DESC);
+
+DROP TRIGGER IF EXISTS trg_opportunity_review_queue_updated_at ON public.opportunity_review_queue;
+CREATE TRIGGER trg_opportunity_review_queue_updated_at
+  BEFORE UPDATE ON public.opportunity_review_queue
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 4. SUGESTÕES CONSERVADORAS DE FUSÃO (NUNCA FUNDE AUTOMATICAMENTE POR TEXTO SEMELHANTE)
+CREATE TABLE IF NOT EXISTS public.merge_suggestions (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  opportunity_id_a TEXT NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
+  opportunity_id_b TEXT NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
+  similarity_score NUMERIC(4,3) NOT NULL DEFAULT 0,
+  match_signals JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'confirmed', 'dismissed')),
+  reviewed_by TEXT,
+  reviewed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (opportunity_id_a, opportunity_id_b)
+);
+
+CREATE INDEX IF NOT EXISTS idx_merge_suggestions_opp_a ON public.merge_suggestions (opportunity_id_a);
+CREATE INDEX IF NOT EXISTS idx_merge_suggestions_opp_b ON public.merge_suggestions (opportunity_id_b);
+CREATE INDEX IF NOT EXISTS idx_merge_suggestions_status ON public.merge_suggestions (status);
+
+-- 5. SEED IDEMPOTENTE DOS 11 SERVIÇOS CANÔNICOS DA V2 (SEÇÃO 8)
+INSERT INTO public.service_taxonomy (
+  id, slug, name, company_ids, terms, synonyms, catmat_catser_codes,
+  contextual_negatives, requires_capability_check, notes
+) VALUES
+  ('srv-emissoes-atmosfericas', 'emissoes-atmosfericas', 'Emissões atmosféricas',
+   '["excelencia-ambiental"]'::jsonb,
+   '["emissoes atmosfericas","amostragem isocinetica","fontes fixas","chamines"]'::jsonb,
+   '["gases de combustao","material particulado","opacidade","ringelmann","medicao de chamine","monitoramento de emissoes"]'::jsonb,
+   '[]'::jsonb,
+   '["emissao de nota fiscal","emissao de notas fiscais","emissao de passagem","emissao de boleto","emissao de carteira","emissao de certidao","emissao de diploma"]'::jsonb,
+   true, 'Atribuição inicial Excelência Ambiental; validar acreditação ISO 17025 quando exigida.'),
+
+  ('srv-qualidade-ar', 'qualidade-do-ar', 'Qualidade do ar',
+   '["excelencia-ambiental"]'::jsonb,
+   '["qualidade do ar","monitoramento atmosferico","estacoes de ar","monitoramento do ar"]'::jsonb,
+   '["pts","mp10","mp2,5","mp2.5","so2","no2","particulas totais em suspensao","ar ambiente"]'::jsonb,
+   '[]'::jsonb,
+   '["ar condicionado","climatizacao","manutencao de split","aquisicao de purificador de ar","qualidade do ar interior de escritorio"]'::jsonb,
+   true, 'Atribuição inicial Excelência Ambiental.'),
+
+  ('srv-dispersao', 'dispersao-atmosferica', 'Dispersão atmosférica',
+   '["excelencia-ambiental"]'::jsonb,
+   '["aermod","dispersao atmosferica","modelagem de poluentes","inventario de emissoes"]'::jsonb,
+   '["pluma atmosferica","modelagem atmosferica","estudo de dispersao","inventario de gases de efeito estufa"]'::jsonb,
+   '[]'::jsonb,
+   '["dispersao de sementes","dispersao escolar","dispersao de medicamentos"]'::jsonb,
+   true, 'Atribuição inicial Excelência Ambiental.'),
+
+  ('srv-ruido', 'ruido-ambiental', 'Ruído ambiental',
+   '["excelencia-ambiental"]'::jsonb,
+   '["ruido ambiental","sonometria","avaliacao acustica","pressao sonora"]'::jsonb,
+   '["nbr 10151","monitoramento de ruido","mapa acustico","laudo acustico","medicao de ruido ambiental"]'::jsonb,
+   '[]'::jsonb,
+   '["protetor auricular","aquisicao de decibelimetro","cancelamento de ruido","fone com reducao de ruido"]'::jsonb,
+   true, 'Atribuição inicial Excelência Ambiental.'),
+
+  ('srv-saneamento', 'saneamento-ete-eta', 'Saneamento (ETE / ETA / Efluentes)',
+   '["veeluen-solutions"]'::jsonb,
+   '["estacao de tratamento de esgoto","estacao de tratamento de agua","tratamento de efluentes","operacao de ete","operacao de eta"]'::jsonb,
+   '["ete","eta","etei","tratamento de esgoto","tratamento de agua","efluentes industriais","efluentes sanitarios","manutencao de ete","manutencao de eta"]'::jsonb,
+   '[]'::jsonb,
+   '["aquisicao de agua mineral","fornecimento de garrafao de agua","bebedouro","saneamento de dados","saneamento processual"]'::jsonb,
+   true, 'Atribuição inicial Veeluen Solutions.'),
+
+  ('srv-redes-esgoto', 'redes-de-esgoto', 'Redes de esgoto e hidrojateamento',
+   '["veeluen-solutions"]'::jsonb,
+   '["redes de esgoto","hidrojateamento","desobstrucao","limpeza de redes"]'::jsonb,
+   '["succao","caminhao vacuo","inspecao de tubulacao","videoinspecao","manutencao de rede coletora","limpeza de fossa","limpeza de galeria"]'::jsonb,
+   '[]'::jsonb,
+   '["rede de computadores","rede logica","rede eletrica","cabeamento estruturado"]'::jsonb,
+   true, 'Atribuição inicial Veeluen Solutions.'),
+
+  ('srv-nr13', 'nr13-caldeiras-vasos', 'NR-13 (Caldeiras, vasos e tanques)',
+   '["veeluen-solutions","excelencia-ambiental"]'::jsonb,
+   '["nr-13","nr 13","vasos de pressao","inspecao de caldeiras","inspecao de integridade"]'::jsonb,
+   '["caldeira","tanques metalicos","ensaio por ultrassom","teste hidrostatico","calibracao de valvula de seguranca","prontuario nr-13"]'::jsonb,
+   '[]'::jsonb,
+   '["aquisicao de caldeira nova","compra de compressor","atender as normas nr-13","obrigacao de cumprir nr"]'::jsonb,
+   true, 'Ambas configuráveis conforme acervo técnico e ART por CNPJ (não presumir habilitação).'),
+
+  ('srv-nr20', 'nr20-seguranca-processos', 'NR-20 (Segurança de processos e inflamáveis)',
+   '["excelencia-ambiental","veeluen-solutions"]'::jsonb,
+   '["nr-20","nr 20","hazop","classificacao de areas","seguranca de processos"]'::jsonb,
+   '["analise de riscos","inflamaveis","combustiveis","prontuario nr-20","analise preliminar de perigos"]'::jsonb,
+   '[]'::jsonb,
+   '["curso basico online","fornecimento de combustivel","abastecimento de frota","vale combustivel"]'::jsonb,
+   true, 'Ambas configuráveis conforme acervo técnico real.'),
+
+  ('srv-meio-ambiente', 'meio-ambiente-licenciamento', 'Meio ambiente e licenciamento',
+   '["excelencia-ambiental","veeluen-solutions"]'::jsonb,
+   '["licenciamento ambiental","monitoramento ambiental","condicionantes ambientais","gestao ambiental"]'::jsonb,
+   '["automonitoramento","estudo ambiental","eia","rima","relatorio ambiental","diagnostico ambiental","pca ambiental"]'::jsonb,
+   '[]'::jsonb,
+   '["educacao ambiental escolar","poda de arvore","jardinagem","paisagismo","limpeza urbana domiciliar"]'::jsonb,
+   true, 'Ambas configuráveis; revisar escopo e condicionantes por CNPJ.'),
+
+  ('srv-residuos', 'residuos-pgrs', 'Resíduos e PGRS',
+   '["excelencia-ambiental","veeluen-solutions"]'::jsonb,
+   '["pgrs","gerenciamento de residuos","destinacao de residuos","transporte de residuos"]'::jsonb,
+   '["plano de gerenciamento de residuos","residuos industriais","residuos perigosos","residuos classe i","lodo de ete","destinacao final"]'::jsonb,
+   '[]'::jsonb,
+   '["coleta de lixo domestico","varricao de vias","saco de lixo","lixeira plastica"]'::jsonb,
+   true, 'Ambas configuráveis conforme licenças ambientais e acervo.'),
+
+  ('srv-higiene-ocupacional', 'higiene-ocupacional', 'Higiene ocupacional',
+   '["excelencia-ambiental","veeluen-solutions"]'::jsonb,
+   '["higiene ocupacional","agentes quimicos","avaliacao ocupacional","exposicao ocupacional"]'::jsonb,
+   '["ltcat","pgr ocupacional","dosimetria","laudo de insalubridade","avaliacao quantitativa de agentes","avaliacao de poeiras e fumos"]'::jsonb,
+   '[]'::jsonb,
+   '["material de higiene pessoal","papel higienico","sabonete liquido","aquisicao de epi"]'::jsonb,
+   true, 'Ambas configuráveis conforme equipe técnica habilitada.')
+ON CONFLICT (id) DO NOTHING;
+
+-- 6. PERMISSÕES E RLS
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.service_taxonomy TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.opportunity_matches TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.opportunity_review_queue TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.merge_suggestions TO anon, authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+
+ALTER TABLE public.service_taxonomy ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.opportunity_matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.opportunity_review_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.merge_suggestions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_service_taxonomy_all" ON public.service_taxonomy;
+CREATE POLICY "vellia_service_taxonomy_all" ON public.service_taxonomy FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_opportunity_matches_rw" ON public.opportunity_matches;
+CREATE POLICY "vellia_opportunity_matches_rw" ON public.opportunity_matches FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_review_queue_rw" ON public.opportunity_review_queue;
+CREATE POLICY "vellia_review_queue_rw" ON public.opportunity_review_queue FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_merge_suggestions_rw" ON public.merge_suggestions;
+CREATE POLICY "vellia_merge_suggestions_rw" ON public.merge_suggestions FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- ############################################################################
+-- PARTE 4/7 — 004_v2_future_radar.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 004: RADAR DE CONTRATAÇÕES FUTURAS (FASE 4)
+-- Separa rigorosamente PCA, Contratos Vigentes e Atas de Registro de Preços
+-- dos editais abertos (public.opportunities).
+-- Estratégia: 100% aditiva e idempotente.
+-- Rollback correspondente: migrations/rollback/004_v2_future_radar_down.sql
+-- ============================================================================
+
+-- 1. PLANOS DE CONTRATAÇÃO ANUAL (PCA)
+CREATE TABLE IF NOT EXISTS public.procurement_plans (
+  id TEXT PRIMARY KEY,
+  source_id TEXT REFERENCES public.sources(id) ON DELETE SET NULL,
+  external_id TEXT NOT NULL,
+  buyer_id TEXT REFERENCES public.buyers(id) ON DELETE SET NULL,
+  buyer_name TEXT NOT NULL,
+  buyer_cnpj TEXT,
+  uf VARCHAR(2) DEFAULT 'BR',
+  city TEXT,
+  pca_year INTEGER,
+  item_number TEXT,
+  object TEXT NOT NULL,
+  planned_date DATE,
+  estimated_value NUMERIC(18,2),
+  value_status TEXT NOT NULL DEFAULT 'nao_informado'
+    CHECK (value_status IN ('sigiloso', 'nao_informado', 'estimado', 'contratado', 'proposto')),
+  lifecycle_status TEXT NOT NULL DEFAULT 'previsto'
+    CHECK (lifecycle_status IN ('previsto', 'publicado', 'vinculado', 'cancelado', 'encerrado')),
+  company_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  confidence TEXT NOT NULL DEFAULT 'media' CHECK (confidence IN ('baixa', 'media', 'alta')),
+  official_url TEXT,
+  linked_opportunity_id TEXT REFERENCES public.opportunities(id) ON DELETE SET NULL,
+  link_status TEXT NOT NULL DEFAULT 'unlinked'
+    CHECK (link_status IN ('unlinked', 'suggested', 'confirmed', 'rejected')),
+  evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  raw_payload_hash TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source_id, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_procurement_plans_buyer_id ON public.procurement_plans (buyer_id) WHERE buyer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_procurement_plans_planned_date ON public.procurement_plans (planned_date);
+CREATE INDEX IF NOT EXISTS idx_procurement_plans_linked_opp ON public.procurement_plans (linked_opportunity_id) WHERE linked_opportunity_id IS NOT NULL;
+
+DROP TRIGGER IF EXISTS trg_procurement_plans_updated_at ON public.procurement_plans;
+CREATE TRIGGER trg_procurement_plans_updated_at
+  BEFORE UPDATE ON public.procurement_plans
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 2. CONTRATOS VIGENTES & ADITIVOS (SEPARADO DE ATAS E EDITAIS)
+CREATE TABLE IF NOT EXISTS public.public_contracts (
+  id TEXT PRIMARY KEY,
+  source_id TEXT REFERENCES public.sources(id) ON DELETE SET NULL,
+  external_id TEXT NOT NULL,
+  pncp_purchase_id TEXT,
+  pncp_ata_id TEXT,
+  buyer_id TEXT REFERENCES public.buyers(id) ON DELETE SET NULL,
+  buyer_name TEXT NOT NULL,
+  buyer_cnpj TEXT,
+  uf VARCHAR(2) DEFAULT 'BR',
+  city TEXT,
+  contract_number TEXT,
+  object TEXT NOT NULL,
+  winner_supplier_name TEXT,
+  winner_supplier_ni TEXT,
+  start_date DATE,
+  end_date DATE,
+  original_end_date DATE,
+  initial_value NUMERIC(18,2),
+  current_value NUMERIC(18,2),
+  accumulated_value NUMERIC(18,2),
+  amendments_count INTEGER NOT NULL DEFAULT 0,
+  amendments_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+  value_status TEXT NOT NULL DEFAULT 'nao_informado'
+    CHECK (value_status IN ('sigiloso', 'nao_informado', 'estimado', 'contratado', 'proposto')),
+  lifecycle_status TEXT NOT NULL DEFAULT 'previsto'
+    CHECK (lifecycle_status IN ('previsto', 'publicado', 'vinculado', 'cancelado', 'encerrado')),
+  company_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  confidence TEXT NOT NULL DEFAULT 'media' CHECK (confidence IN ('baixa', 'media', 'alta')),
+  official_url TEXT,
+  linked_opportunity_id TEXT REFERENCES public.opportunities(id) ON DELETE SET NULL,
+  link_status TEXT NOT NULL DEFAULT 'unlinked'
+    CHECK (link_status IN ('unlinked', 'suggested', 'confirmed', 'rejected')),
+  evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+  raw_payload_hash TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source_id, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_public_contracts_buyer_id ON public.public_contracts (buyer_id) WHERE buyer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_public_contracts_end_date ON public.public_contracts (end_date);
+CREATE INDEX IF NOT EXISTS idx_public_contracts_pncp_purchase ON public.public_contracts (pncp_purchase_id) WHERE pncp_purchase_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_public_contracts_linked_opp ON public.public_contracts (linked_opportunity_id) WHERE linked_opportunity_id IS NOT NULL;
+
+DROP TRIGGER IF EXISTS trg_public_contracts_updated_at ON public.public_contracts;
+CREATE TRIGGER trg_public_contracts_updated_at
+  BEFORE UPDATE ON public.public_contracts
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 3. ATAS DE REGISTRO DE PREÇOS (ARP — NUNCA CONFUNDIR COM CONTRATO)
+CREATE TABLE IF NOT EXISTS public.price_registration_atas (
+  id TEXT PRIMARY KEY,
+  source_id TEXT REFERENCES public.sources(id) ON DELETE SET NULL,
+  external_id TEXT NOT NULL,
+  pncp_purchase_id TEXT,
+  buyer_id TEXT REFERENCES public.buyers(id) ON DELETE SET NULL,
+  buyer_name TEXT NOT NULL,
+  buyer_cnpj TEXT,
+  uf VARCHAR(2) DEFAULT 'BR',
+  city TEXT,
+  ata_number TEXT,
+  ata_year INTEGER,
+  object TEXT NOT NULL,
+  supplier_name TEXT,
+  start_date DATE,
+  end_date DATE,
+  total_value NUMERIC(18,2),
+  value_status TEXT NOT NULL DEFAULT 'nao_informado'
+    CHECK (value_status IN ('sigiloso', 'nao_informado', 'estimado', 'contratado', 'proposto')),
+  allows_adhesion BOOLEAN,
+  canceled BOOLEAN NOT NULL DEFAULT false,
+  lifecycle_status TEXT NOT NULL DEFAULT 'previsto'
+    CHECK (lifecycle_status IN ('previsto', 'publicado', 'vinculado', 'cancelado', 'encerrado')),
+  company_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  confidence TEXT NOT NULL DEFAULT 'media' CHECK (confidence IN ('baixa', 'media', 'alta')),
+  official_url TEXT,
+  linked_opportunity_id TEXT REFERENCES public.opportunities(id) ON DELETE SET NULL,
+  link_status TEXT NOT NULL DEFAULT 'unlinked'
+    CHECK (link_status IN ('unlinked', 'suggested', 'confirmed', 'rejected')),
+  evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+  raw_payload_hash TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source_id, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_atas_buyer_id ON public.price_registration_atas (buyer_id) WHERE buyer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_atas_end_date ON public.price_registration_atas (end_date);
+CREATE INDEX IF NOT EXISTS idx_atas_linked_opp ON public.price_registration_atas (linked_opportunity_id) WHERE linked_opportunity_id IS NOT NULL;
+
+DROP TRIGGER IF EXISTS trg_price_registration_atas_updated_at ON public.price_registration_atas;
+CREATE TRIGGER trg_price_registration_atas_updated_at
+  BEFORE UPDATE ON public.price_registration_atas
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 4. SINAIS COMERCIAIS & ALERTAS CONFIGURÁVEIS DE RENOVAÇÃO/PREVISÃO
+CREATE TABLE IF NOT EXISTS public.future_commercial_signals (
+  id TEXT PRIMARY KEY,
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('PCA', 'CONTRATO', 'ATA')),
+  entity_id TEXT NOT NULL,
+  company_id TEXT CHECK (company_id IN ('excelencia-ambiental', 'veeluen-solutions', 'ALL')),
+  owner_name TEXT,
+  reason TEXT NOT NULL,
+  confidence TEXT NOT NULL DEFAULT 'media' CHECK (confidence IN ('baixa', 'media', 'alta')),
+  alert_window_days INTEGER,
+  next_action TEXT,
+  lifecycle_stage TEXT NOT NULL DEFAULT 'previsto'
+    CHECK (lifecycle_stage IN ('previsto', 'publicado', 'vinculado', 'cancelado', 'encerrado')),
+  linked_opportunity_id TEXT REFERENCES public.opportunities(id) ON DELETE SET NULL,
+  link_confirmed_by TEXT,
+  link_confirmed_at TIMESTAMPTZ,
+  source_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (entity_type, entity_id, alert_window_days)
+);
+
+CREATE INDEX IF NOT EXISTS idx_future_signals_entity ON public.future_commercial_signals (entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_future_signals_linked_opp ON public.future_commercial_signals (linked_opportunity_id) WHERE linked_opportunity_id IS NOT NULL;
+
+DROP TRIGGER IF EXISTS trg_future_commercial_signals_updated_at ON public.future_commercial_signals;
+CREATE TRIGGER trg_future_commercial_signals_updated_at
+  BEFORE UPDATE ON public.future_commercial_signals
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 5. PERMISSÕES E RLS
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.procurement_plans TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.public_contracts TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.price_registration_atas TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.future_commercial_signals TO anon, authenticated;
+
+ALTER TABLE public.procurement_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.public_contracts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.price_registration_atas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.future_commercial_signals ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_procurement_plans_all" ON public.procurement_plans;
+CREATE POLICY "vellia_procurement_plans_all" ON public.procurement_plans FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_public_contracts_all" ON public.public_contracts;
+CREATE POLICY "vellia_public_contracts_all" ON public.public_contracts FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_atas_all" ON public.price_registration_atas;
+CREATE POLICY "vellia_atas_all" ON public.price_registration_atas FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_future_signals_all" ON public.future_commercial_signals;
+CREATE POLICY "vellia_future_signals_all" ON public.future_commercial_signals FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- ############################################################################
+-- PARTE 5/7 — 005_v2_private_procurement.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 005: COMPRAS PRIVADAS, HOMOLOGAÇÃO E CONVITES (FASE 5)
+-- Regras de segurança (V2 Seção 5):
+--   - Separa estritamente status de fornecedor/homologação de convites/cotações.
+--   - Nenhuma plataforma privada recebe automação de login, lances ou envio de propostas.
+--   - Alvos catalogados NÃO são oportunidades confirmadas; tabela de convites inicia vazia.
+-- Rollback correspondente: migrations/rollback/005_v2_private_procurement_down.sql
+-- ============================================================================
+
+-- 1. PLATAFORMAS PRIVADAS B2B
+CREATE TABLE IF NOT EXISTS public.private_platforms (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  entry_domain TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P1', 'P2', 'P3')),
+  status TEXT NOT NULL DEFAULT 'disponivel_manualmente'
+    CHECK (status IN ('a_validar', 'disponivel_manualmente', 'intervencao_necessaria', 'pausada')),
+  automation_allowed BOOLEAN NOT NULL DEFAULT false CHECK (automation_allowed = false),
+  treatment_notes TEXT,
+  buyer_references JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_private_platforms_updated_at ON public.private_platforms;
+CREATE TRIGGER trg_private_platforms_updated_at
+  BEFORE UPDATE ON public.private_platforms
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 2. CONTAS-ALVO PRIVADAS, GRUPOS ECONÔMICOS, UNIDADES E HOMOLOGAÇÃO
+CREATE TABLE IF NOT EXISTS public.private_target_accounts (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  trade_name TEXT NOT NULL,
+  legal_name TEXT,
+  cnpj TEXT,
+  economic_group TEXT NOT NULL,
+  segment TEXT NOT NULL
+    CHECK (segment IN ('SANEAMENTO_PRIVADO', 'ENERGIA_GAS', 'INDUSTRIA', 'PORTOS_INFRA', 'SUCROENERGIA')),
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P1', 'P2', 'P3')),
+  uf VARCHAR(2) DEFAULT 'BR',
+  units JSONB NOT NULL DEFAULT '[]'::jsonb,
+  platform_id TEXT REFERENCES public.private_platforms(id) ON DELETE SET NULL,
+  channel_confirmed BOOLEAN NOT NULL DEFAULT false,
+  official_supplier_url TEXT,
+  supplier_status TEXT NOT NULL DEFAULT 'alvo_identificado'
+    CHECK (supplier_status IN (
+      'alvo_identificado',
+      'cadastro_solicitado',
+      'documentos_enviados',
+      'homologacao_pendente',
+      'homologado',
+      'intervencao_necessaria',
+      'bloqueado'
+    )),
+  company_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  commercial_owner TEXT,
+  next_action TEXT,
+  contact_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_private_targets_segment_prio ON public.private_target_accounts (segment, priority);
+CREATE INDEX IF NOT EXISTS idx_private_targets_supplier_status ON public.private_target_accounts (supplier_status);
+CREATE INDEX IF NOT EXISTS idx_private_targets_platform_id ON public.private_target_accounts (platform_id) WHERE platform_id IS NOT NULL;
+
+DROP TRIGGER IF EXISTS trg_private_target_accounts_updated_at ON public.private_target_accounts;
+CREATE TRIGGER trg_private_target_accounts_updated_at
+  BEFORE UPDATE ON public.private_target_accounts
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 3. CONVITES & COTAÇÕES PRIVADAS (SEPARADOS DE HOMOLOGAÇÃO E DE EDITAIS PÚBLICOS)
+CREATE TABLE IF NOT EXISTS public.private_invitations (
+  id TEXT PRIMARY KEY,
+  target_account_id TEXT REFERENCES public.private_target_accounts(id) ON DELETE SET NULL,
+  buyer_name TEXT NOT NULL,
+  unit_name TEXT,
+  platform_id TEXT REFERENCES public.private_platforms(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'CONVITE' CHECK (kind IN ('CONVITE', 'COTACAO')),
+  external_rfq_code TEXT,
+  company_id TEXT CHECK (company_id IN ('excelencia-ambiental', 'veeluen-solutions', 'ALL')),
+  service_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  title TEXT NOT NULL,
+  object TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deadline_at TIMESTAMPTZ,
+  estimated_value NUMERIC(18,2),
+  proposed_value NUMERIC(18,2),
+  value_status TEXT NOT NULL DEFAULT 'nao_informado'
+    CHECK (value_status IN ('sigiloso', 'nao_informado', 'estimado', 'contratado', 'proposto')),
+  invite_status TEXT NOT NULL DEFAULT 'convite_recebido'
+    CHECK (invite_status IN (
+      'convite_recebido',
+      'analise_cotacao',
+      'proposta_em_preparo',
+      'proposta_enviada',
+      'ganha',
+      'perdida',
+      'desistida',
+      'intervencao_necessaria'
+    )),
+  import_source TEXT NOT NULL DEFAULT 'manual'
+    CHECK (import_source IN ('manual', 'authorized_email_import')),
+  consent_recorded BOOLEAN NOT NULL DEFAULT false,
+  consent_actor TEXT,
+  consent_at TIMESTAMPTZ,
+  sender_domain TEXT,
+  owner_name TEXT,
+  next_action TEXT,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_private_invites_account_id ON public.private_invitations (target_account_id) WHERE target_account_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_private_invites_platform_id ON public.private_invitations (platform_id) WHERE platform_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_private_invites_status ON public.private_invitations (invite_status);
+
+DROP TRIGGER IF EXISTS trg_private_invitations_updated_at ON public.private_invitations;
+CREATE TRIGGER trg_private_invitations_updated_at
+  BEFORE UPDATE ON public.private_invitations
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 4. SEED IDEMPOTENTE DAS 7 PLATAFORMAS PRIVADAS (ZERO AUTOMAÇÃO RESTRITA)
+INSERT INTO public.private_platforms (
+  id, slug, name, entry_domain, priority, status, automation_allowed, treatment_notes, buyer_references
+) VALUES
+  ('plat-ariba', 'sap-ariba', 'SAP Business Network / Ariba', 'ariba.com', 'P1', 'disponivel_manualmente', false,
+   'Conta de fornecedor / relacionamento comprador. Proibido login automatizado.', '["Gerdau (confirmar vigência)"]'::jsonb),
+  ('plat-me', 'mercado-eletronico', 'Mercado Eletrônico', 'me.com.br', 'P1', 'disponivel_manualmente', false,
+   'Cadastro de fornecedor e convites autorizados.', '[]'::jsonb),
+  ('plat-coupa', 'coupa', 'Coupa Supplier Portal', 'supplier.coupa.com', 'P1', 'disponivel_manualmente', false,
+   'Convite do comprador / relacionamento.', '["Braskem (confirmar vigência)"]'::jsonb),
+  ('plat-websupply', 'websupply', 'Websupply', 'websupply.com.br', 'P2', 'a_validar', false,
+   'Confirmar canal atual vigente com o comprador.', '["Neoenergia (confirmar vigência)"]'::jsonb),
+  ('plat-nimbi', 'nimbi', 'Nimbi', 'nimbi.com.br', 'P2', 'disponivel_manualmente', false,
+   'Cadastro manual de fornecedor.', '[]'::jsonb),
+  ('plat-bionexo', 'bionexo', 'Bionexo', 'bionexo.com', 'P3', 'a_validar', false,
+   'Avaliar aderência a serviços de saúde/infraestrutura.', '[]'::jsonb),
+  ('plat-oracle', 'oracle-supplier-portal', 'Oracle Supplier Portal', 'oracle.com', 'P3', 'disponivel_manualmente', false,
+   'Instância específica por comprador; acesso humano obrigatório.', '[]'::jsonb)
+ON CONFLICT (id) DO NOTHING;
+
+-- 5. PERMISSÕES E RLS
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.private_platforms TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.private_target_accounts TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.private_invitations TO anon, authenticated;
+
+ALTER TABLE public.private_platforms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.private_target_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.private_invitations ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_private_platforms_all" ON public.private_platforms;
+CREATE POLICY "vellia_private_platforms_all" ON public.private_platforms FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_private_targets_all" ON public.private_target_accounts;
+CREATE POLICY "vellia_private_targets_all" ON public.private_target_accounts FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_private_invites_all" ON public.private_invitations;
+CREATE POLICY "vellia_private_invites_all" ON public.private_invitations FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- ############################################################################
+-- PARTE 6/7 — 006_v2_commercial_pipeline.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 006: FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
+-- Referência: Especificação V2 Seções 7 e 11
+-- Regras:
+--   - 100% aditiva e idempotente (não altera nem apaga tabelas ou registros legados).
+--   - Separa margem estimada (proposta vs custo estimado) de margem realizada (ganha vs custo realizado).
+--   - Registra histórico imutável de transição de etapa com data, ator e motivo.
+--   - Deduplica alertas por chave única (regra + entidade + usuário + bucket).
+-- Rollback correspondente: migrations/rollback/006_v2_commercial_pipeline_down.sql
+-- ============================================================================
+
+-- 1. FUNIL COMERCIAL & PROPOSTAS
+CREATE TABLE IF NOT EXISTS public.commercial_pipeline (
+  id TEXT PRIMARY KEY,
+  entity_kind TEXT NOT NULL
+    CHECK (entity_kind IN ('EDITAL', 'DISPENSA', 'CONVITE', 'COTACAO', 'FUTURA')),
+  entity_id TEXT NOT NULL,
+  canonical_key TEXT,
+  company_id TEXT NOT NULL
+    CHECK (company_id IN ('excelencia-ambiental', 'veeluen-solutions')),
+  title TEXT NOT NULL,
+  buyer_name TEXT,
+  source_id TEXT,
+  uf VARCHAR(2),
+  owner_id TEXT,
+  owner_name TEXT,
+  stage TEXT NOT NULL DEFAULT 'captada'
+    CHECK (stage IN (
+      'captada',
+      'em_analise',
+      'qualificada',
+      'decisao_concorrer',
+      'proposta_em_preparacao',
+      'enviada',
+      'aguardando_resultado',
+      'ganha',
+      'perdida',
+      'desistida'
+    )),
+  estimated_cost NUMERIC(18,2) CHECK (estimated_cost IS NULL OR estimated_cost >= 0),
+  proposed_value NUMERIC(18,2) CHECK (proposed_value IS NULL OR proposed_value >= 0),
+  won_value NUMERIC(18,2) CHECK (won_value IS NULL OR won_value >= 0),
+  realized_cost NUMERIC(18,2) CHECK (realized_cost IS NULL OR realized_cost >= 0),
+  value_status TEXT NOT NULL DEFAULT 'nao_informado'
+    CHECK (value_status IN ('sigiloso', 'nao_informado', 'estimado', 'contratado', 'proposto')),
+  next_action TEXT,
+  loss_or_withdraw_reason TEXT,
+  stage_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (entity_kind, entity_id, company_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_commercial_pipeline_company_stage
+  ON public.commercial_pipeline (company_id, stage);
+CREATE INDEX IF NOT EXISTS idx_commercial_pipeline_canonical_key
+  ON public.commercial_pipeline (canonical_key) WHERE canonical_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_commercial_pipeline_source_id
+  ON public.commercial_pipeline (source_id) WHERE source_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_commercial_pipeline_stage_updated
+  ON public.commercial_pipeline (stage_updated_at DESC);
+
+DROP TRIGGER IF EXISTS trg_commercial_pipeline_updated_at ON public.commercial_pipeline;
+CREATE TRIGGER trg_commercial_pipeline_updated_at
+  BEFORE UPDATE ON public.commercial_pipeline
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 2. HISTÓRICO IMUTÁVEL DE TRANSIÇÕES DO FUNIL (DATA, ATOR E MOTIVO)
+CREATE TABLE IF NOT EXISTS public.commercial_pipeline_history (
+  id TEXT PRIMARY KEY,
+  pipeline_id TEXT NOT NULL REFERENCES public.commercial_pipeline(id) ON DELETE CASCADE,
+  from_stage TEXT,
+  to_stage TEXT NOT NULL
+    CHECK (to_stage IN (
+      'captada',
+      'em_analise',
+      'qualificada',
+      'decisao_concorrer',
+      'proposta_em_preparacao',
+      'enviada',
+      'aguardando_resultado',
+      'ganha',
+      'perdida',
+      'desistida'
+    )),
+  actor_id TEXT,
+  actor_name TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_commercial_pipeline_history_pipe_time
+  ON public.commercial_pipeline_history (pipeline_id, changed_at DESC);
+
+-- 3. ALERTAS DEDUPLICADOS POR EVENTO, USUÁRIO E REGRA (V2 Seções 7 & 11)
+CREATE TABLE IF NOT EXISTS public.v2_alerts (
+  id TEXT PRIMARY KEY,
+  dedup_key TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL,
+  company_id TEXT NOT NULL DEFAULT 'ALL'
+    CHECK (company_id IN ('excelencia-ambiental', 'veeluen-solutions', 'ALL')),
+  entity_kind TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL
+    CHECK (rule_id IN (
+      'high_adherence_new',
+      'deadline_7d',
+      'deadline_3d',
+      'deadline_1d',
+      'opportunity_changed',
+      'future_contract_window',
+      'source_persistent_failure'
+    )),
+  severity TEXT NOT NULL DEFAULT 'info'
+    CHECK (severity IN ('critical', 'warning', 'info')),
+  channel TEXT NOT NULL DEFAULT 'in_app'
+    CHECK (channel IN ('in_app', 'daily_digest', 'email', 'whatsapp')),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  delivery_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (delivery_status IN ('pending', 'sent', 'read', 'dismissed', 'failed')),
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  read_at TIMESTAMPTZ,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_v2_alerts_user_status_time
+  ON public.v2_alerts (user_id, delivery_status, sent_at DESC);
+CREATE INDEX IF NOT EXISTS idx_v2_alerts_rule_entity
+  ON public.v2_alerts (rule_id, entity_id);
+
+-- 4. PREFERÊNCIAS DE ALERTAS E RESUMO DIÁRIO CONFIGURÁVEL
+CREATE TABLE IF NOT EXISTS public.v2_alert_preferences (
+  user_id TEXT PRIMARY KEY,
+  company_scope TEXT NOT NULL DEFAULT 'ALL'
+    CHECK (company_scope IN ('excelencia-ambiental', 'veeluen-solutions', 'ALL')),
+  daily_digest_enabled BOOLEAN NOT NULL DEFAULT true,
+  daily_digest_hour TEXT NOT NULL DEFAULT '07:30',
+  min_high_adherence_score INTEGER NOT NULL DEFAULT 80
+    CHECK (min_high_adherence_score BETWEEN 40 AND 100),
+  deadline_windows_days JSONB NOT NULL DEFAULT '[7, 3, 1]'::jsonb,
+  source_failure_threshold INTEGER NOT NULL DEFAULT 3
+    CHECK (source_failure_threshold BETWEEN 1 AND 20),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_v2_alert_preferences_updated_at ON public.v2_alert_preferences;
+CREATE TRIGGER trg_v2_alert_preferences_updated_at
+  BEFORE UPDATE ON public.v2_alert_preferences
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 5. PERMISSÕES E RLS (compatível com Fases 1-5; endurecido por claims na Fase 7)
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.commercial_pipeline TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.commercial_pipeline_history TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.v2_alerts TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.v2_alert_preferences TO anon, authenticated;
+
+ALTER TABLE public.commercial_pipeline ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.commercial_pipeline_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.v2_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.v2_alert_preferences ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_all" ON public.commercial_pipeline;
+CREATE POLICY "vellia_commercial_pipeline_all" ON public.commercial_pipeline FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_history_all" ON public.commercial_pipeline_history;
+CREATE POLICY "vellia_commercial_pipeline_history_all" ON public.commercial_pipeline_history FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_v2_alerts_all" ON public.v2_alerts;
+CREATE POLICY "vellia_v2_alerts_all" ON public.v2_alerts FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_v2_alert_preferences_all" ON public.v2_alert_preferences;
+CREATE POLICY "vellia_v2_alert_preferences_all" ON public.v2_alert_preferences FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- ############################################################################
+-- PARTE 7/7 — 007_v2_security_rls_hardening.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 007: HARDENING AUTH/RLS, RBAC E RETENÇÃO LGPD (FASE 7)
+-- Referência: Especificação V2 Seção 12 (Segurança, RBAC, Minimização, Retenção e Exclusão)
+--
+-- Boas práticas Postgres / Supabase aplicadas:
+--   - Usa (SELECT auth.uid()) nas políticas RLS para caching por query (initPlan).
+--   - Funções SECURITY DEFINER com search_path fixo (public, pg_temp).
+--   - Índices explícitos em chaves estrangeiras e colunas usadas em filtros RLS.
+--   - Compatibilidade preservada durante a transição do login legado para Supabase Auth:
+--     políticas estritas são aplicadas imediatamente para sessões JWT autenticadas;
+--     as políticas legadas anon permanecem até a execução do corte final documentado
+--     em docs/FASE_7_OPERACAO_E_GOLIVE.md.
+-- Rollback correspondente: migrations/rollback/007_v2_security_rls_hardening_down.sql
+-- ============================================================================
+
+-- 1. PERFIS RBAC VINCULADOS AO SUPABASE AUTH (4 perfis oficiais V2 + compatibilidade DIRETORIA)
+CREATE TABLE IF NOT EXISTS public.user_profiles_rbac (
+  id TEXT PRIMARY KEY,
+  auth_user_id UUID UNIQUE,
+  legacy_user_id TEXT UNIQUE,
+  email TEXT NOT NULL UNIQUE,
+  full_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'VISUALIZADOR'
+    CHECK (role IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA', 'VISUALIZADOR')),
+  company_scope TEXT NOT NULL DEFAULT 'ALL'
+    CHECK (company_scope IN ('ALL', 'excelencia-ambiental', 'veeluen-solutions')),
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_profiles_rbac_auth_uid
+  ON public.user_profiles_rbac (auth_user_id) WHERE auth_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_user_profiles_rbac_scope
+  ON public.user_profiles_rbac (company_scope, role) WHERE active = true;
+
+DROP TRIGGER IF EXISTS trg_user_profiles_rbac_updated_at ON public.user_profiles_rbac;
+CREATE TRIGGER trg_user_profiles_rbac_updated_at
+  BEFORE UPDATE ON public.user_profiles_rbac
+  FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
+
+-- 2. FUNÇÕES AUXILIARES DE AUTORIZAÇÃO PARA RLS (SECURITY DEFINER + search_path seguro)
+CREATE OR REPLACE FUNCTION public.vellia_current_role()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT role FROM public.user_profiles_rbac WHERE auth_user_id = (SELECT auth.uid()) AND active = true LIMIT 1),
+    'VISUALIZADOR'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.vellia_current_company_scope()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT company_scope FROM public.user_profiles_rbac WHERE auth_user_id = (SELECT auth.uid()) AND active = true LIMIT 1),
+    'NONE'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.vellia_can_access_company(p_company_id TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT
+    CASE
+      WHEN (SELECT auth.uid()) IS NULL THEN true -- Mantém compatibilidade durante transição pré-cutover
+      WHEN public.vellia_current_role() = 'ADMIN' THEN true
+      WHEN public.vellia_current_company_scope() = 'ALL' THEN true
+      WHEN p_company_id IS NULL OR p_company_id = 'ALL' THEN true
+      ELSE public.vellia_current_company_scope() = p_company_id
+    END;
+$$;
+
+-- 3. POLÍTICAS RLS ESTRITAS PARA SESSÕES AUTENTICADAS (JWT) NAS TABELAS MULTI-EMPRESA V2
+ALTER TABLE public.user_profiles_rbac ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "vellia_user_profiles_self_or_admin" ON public.user_profiles_rbac;
+CREATE POLICY "vellia_user_profiles_self_or_admin"
+  ON public.user_profiles_rbac
+  FOR SELECT
+  TO authenticated
+  USING (
+    auth_user_id = (SELECT auth.uid())
+    OR public.vellia_current_role() = 'ADMIN'
+  );
+
+DROP POLICY IF EXISTS "vellia_user_profiles_admin_write" ON public.user_profiles_rbac;
+CREATE POLICY "vellia_user_profiles_admin_write"
+  ON public.user_profiles_rbac
+  FOR ALL
+  TO authenticated
+  USING (public.vellia_current_role() = 'ADMIN')
+  WITH CHECK (public.vellia_current_role() = 'ADMIN');
+
+-- Isolamento por empresa para commercial_pipeline sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_tenant_auth" ON public.commercial_pipeline;
+CREATE POLICY "vellia_commercial_pipeline_tenant_auth"
+  ON public.commercial_pipeline
+  FOR ALL
+  TO authenticated
+  USING (public.vellia_can_access_company(company_id))
+  WITH CHECK (
+    public.vellia_can_access_company(company_id)
+    AND public.vellia_current_role() IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
+  );
+
+-- Isolamento por empresa para private_invitations sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_private_invitations_tenant_auth" ON public.private_invitations;
+CREATE POLICY "vellia_private_invitations_tenant_auth"
+  ON public.private_invitations
+  FOR ALL
+  TO authenticated
+  USING (public.vellia_can_access_company(company_id))
+  WITH CHECK (
+    public.vellia_can_access_company(company_id)
+    AND public.vellia_current_role() IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
+  );
+
+-- Isolamento por empresa para v2_alerts sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_v2_alerts_tenant_auth" ON public.v2_alerts;
+CREATE POLICY "vellia_v2_alerts_tenant_auth"
+  ON public.v2_alerts
+  FOR ALL
+  TO authenticated
+  USING (public.vellia_can_access_company(company_id))
+  WITH CHECK (public.vellia_can_access_company(company_id));
+
+-- 4. POLÍTICAS DE RETENÇÃO E EXCLUSÃO LGPD (V2 Seção 12)
+CREATE TABLE IF NOT EXISTS public.data_retention_policies (
+  table_name TEXT PRIMARY KEY,
+  retention_days INTEGER NOT NULL CHECK (retention_days >= 30),
+  legal_basis TEXT NOT NULL,
+  deletion_strategy TEXT NOT NULL CHECK (deletion_strategy IN ('archive_and_prune', 'anonymize_pii', 'retain_audit')),
+  notes TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.data_retention_policies (table_name, retention_days, legal_basis, deletion_strategy, notes) VALUES
+  ('audit_logs', 1825, 'Obrigação legal / compliance e auditoria', 'retain_audit', 'Retenção de 5 anos; nunca armazenar segredos ou senhas.'),
+  ('source_runs', 365, 'Operação técnica e observabilidade', 'archive_and_prune', 'Expurgo anual de telemetria detalhada preservando métricas agregadas.'),
+  ('v2_alerts', 180, 'Minimização de dados operacionais', 'archive_and_prune', 'Remover alertas lidos/dispensados após 180 dias.'),
+  ('private_invitations', 730, 'Execução comercial e histórico de propostas', 'anonymize_pii', 'Anonimizar remetente pessoal após 2 anos preservando histórico comercial.'),
+  ('commercial_pipeline_history', 1825, 'Auditoria comercial e governança', 'retain_audit', 'Retenção de 5 anos para rastreabilidade de propostas e margens.')
+ON CONFLICT (table_name) DO NOTHING;
+
+-- Função segura de expurgo de alertas antigos (executa apenas sobre itens lidos/dispensados)
+CREATE OR REPLACE FUNCTION public.vellia_prune_old_alerts(p_days INTEGER DEFAULT 180)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_deleted INTEGER := 0;
+BEGIN
+  IF p_days < 30 THEN
+    RAISE EXCEPTION 'Janela mínima de retenção para alertas é 30 dias.';
+  END IF;
+
+  DELETE FROM public.v2_alerts
+  WHERE delivery_status IN ('read', 'dismissed')
+    AND sent_at < NOW() - make_interval(days => p_days);
+
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
+END;
+$$;
+
+GRANT SELECT ON public.data_retention_policies TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_profiles_rbac TO authenticated;
+
+ALTER TABLE public.data_retention_policies ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "vellia_retention_read_all" ON public.data_retention_policies;
+CREATE POLICY "vellia_retention_read_all" ON public.data_retention_policies FOR SELECT TO anon, authenticated USING (true);
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFICAÇÃO FINAL CONSOLIDADA (TODAS AS TABELAS V2 CRIADAS + BASE LEGADA)
+-- ============================================================================
+SELECT
+  (SELECT COUNT(*) FROM public.opportunities) AS editais_legados_preservados,
+  (SELECT COUNT(*) FROM public.sources) AS v2_fontes_total,
+  (SELECT COUNT(*) FROM public.sources WHERE status = 'ativa') AS v2_fontes_ativas,
+  (SELECT COUNT(*) FROM public.buyers) AS v2_compradores,
+  (SELECT COUNT(*) FROM public.opportunity_sources) AS v2_proveniencias,
+  (SELECT COUNT(*) FROM public.service_taxonomy) AS v2_servicos_taxonomia,
+  (SELECT COUNT(*) FROM public.private_platforms) AS v2_plataformas_privadas,
+  (SELECT COUNT(*) FROM public.private_invitations) AS v2_convites_privados,
+  (SELECT COUNT(*) FROM public.commercial_pipeline) AS v2_itens_funil,
+  (SELECT COUNT(*) FROM public.data_retention_policies) AS v2_politicas_lgpd;
