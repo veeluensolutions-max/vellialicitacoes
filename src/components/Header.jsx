@@ -5,6 +5,7 @@ import './Header.css';
 const TAB_TITLES = {
   radar: 'Radar de Serviços',
   oportunidades: 'Editais Abertos',
+  futuras: 'Radar de Contratações Futuras',
   agenda: 'Agenda de Pregões & Prazos',
   vencidas: 'Licitações Vencidas',
   cofre: 'Cofre de Certidões',

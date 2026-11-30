@@ -15,8 +15,10 @@ import {
   MessageSquare,
   FolderLock,
   History,
-  CalendarDays
+  CalendarDays,
+  TrendingUp
 } from 'lucide-react';
+import { isFeatureEnabled } from '../config/featureFlags';
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
@@ -120,6 +122,9 @@ export default function Sidebar({
   const primaryNav = [
     { id: 'radar', label: 'Radar de Serviços', icon: Compass },
     { id: 'oportunidades', label: 'Editais Abertos', icon: FileText, badge: String(totalEditais) },
+    ...(isFeatureEnabled('v2FutureRadar')
+      ? [{ id: 'futuras', label: 'Contratações Futuras', icon: TrendingUp }]
+      : []),
     {
       id: 'agenda',
       label: 'Agenda de Prazos',

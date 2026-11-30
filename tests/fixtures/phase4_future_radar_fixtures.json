@@ -1,0 +1,130 @@
+{
+  "datasetName": "vellia_v2_phase4_future_radar_fixtures",
+  "isTestFixtureOnly": true,
+  "warning": "EXEMPLOS DE TESTE ISOLADOS (CONFORME V2 SEÇÃO 10) — NUNCA INSERIR NA BASE DE PRODUÇÃO.",
+  "pncpContractsSample": {
+    "data": [
+      {
+        "numeroControlePNCP": "10571982000125-2-000101/2025",
+        "numeroControlePncpCompra": "10571982000125-1-000050/2025",
+        "anoContrato": 2025,
+        "sequencialContrato": 101,
+        "numeroContratoEmpenho": "101",
+        "objetoContrato": "Prestação de serviços de monitoramento de emissões atmosféricas e qualidade do ar em fontes fixas.",
+        "nomeRazaoSocialFornecedor": "LABORATORIO AMBIENTAL EXEMPLO LTDA",
+        "niFornecedor": "12345678000199",
+        "dataVigenciaInicio": "2025-01-29",
+        "dataVigenciaFim": "2027-01-29",
+        "valorInicial": 185000,
+        "valorGlobal": 185000,
+        "valorAcumulado": null,
+        "numeroRetificacao": 0,
+        "orgaoEntidade": { "cnpj": "10571982000125", "razaoSocial": "COMPESA" },
+        "unidadeOrgao": { "ufSigla": "PE", "municipioNome": "Recife" }
+      },
+      {
+        "numeroControlePNCP": "00394502000144-2-000202/2025",
+        "numeroControlePncpCompra": null,
+        "anoContrato": 2025,
+        "sequencialContrato": 202,
+        "numeroContratoEmpenho": "202",
+        "objetoContrato": "Inspeções periódicas NR-13 em vasos de pressão e caldeiras (cenário sem valor e sem vigência).",
+        "nomeRazaoSocialFornecedor": "ENGENHARIA TESTE LTDA",
+        "dataVigenciaInicio": "2025-03-01",
+        "dataVigenciaFim": null,
+        "valorInicial": null,
+        "valorGlobal": null,
+        "valorAcumulado": null,
+        "numeroRetificacao": 0,
+        "orgaoEntidade": { "cnpj": "00394502000144", "razaoSocial": "ORGAO FEDERAL EXEMPLO" },
+        "unidadeOrgao": { "ufSigla": "PE", "municipioNome": "Recife" }
+      }
+    ],
+    "paginasRestantes": 0,
+    "totalPaginas": 1,
+    "totalRegistros": 2
+  },
+  "pncpAtasSample": {
+    "data": [
+      {
+        "numeroControlePNCPAta": "10571982000125-1-000088/2025-000001",
+        "numeroAtaRegistroPreco": "ARP-088/2025",
+        "anoAta": 2025,
+        "numeroControlePNCPCompra": "10571982000125-1-000088/2025",
+        "cancelado": false,
+        "vigenciaInicio": "2025-02-01",
+        "vigenciaFim": "7203-07-27",
+        "objetoContratacao": "Hidrojateamento e limpeza de redes de esgoto sanitário (cenário real de data suja 7203 no PNCP).",
+        "cnpjOrgao": "10571982000125",
+        "nomeOrgao": "MUNICIPIO EXEMPLO",
+        "nomeUnidadeOrgao": "SAAE Municipal",
+        "possibilidadeAdesao": true
+      },
+      {
+        "numeroControlePNCPAta": "10571982000125-1-000099/2025-000001",
+        "numeroAtaRegistroPreco": "ARP-099/2025",
+        "anoAta": 2025,
+        "cancelado": true,
+        "vigenciaInicio": "2025-02-01",
+        "vigenciaFim": "2027-01-15",
+        "objetoContratacao": "Ata cancelada de monitoramento ambiental.",
+        "cnpjOrgao": "10571982000125",
+        "nomeOrgao": "MUNICIPIO EXEMPLO 2"
+      }
+    ],
+    "paginasRestantes": 0,
+    "totalRegistros": 2
+  },
+  "comprasGovArpSample": {
+    "resultado": [
+      {
+        "numeroAtaRegistroPreco": "00012/2025",
+        "nomeUnidadeGerenciadora": "BASE NAVAL DO RECIFE",
+        "nomeOrgao": "COMANDO DA MARINHA",
+        "linkAtaPNCP": "https://pncp.gov.br/app/atas/00394502000144/2025/12/1",
+        "linkCompraPNCP": "https://pncp.gov.br/app/editais/00394502000144/2025/000012",
+        "anoCompra": "2025",
+        "dataVigenciaInicial": "2025-12-30",
+        "dataVigenciaFinal": "2026-12-30",
+        "valorTotal": 94000,
+        "objeto": "Serviço de inspeção de caldeiras e vasos de pressão NR-13.",
+        "ataExcluido": false,
+        "numeroControlePncpAta": "00394502000144-1-000012/2025-000001",
+        "numeroControlePncpCompra": "00394502000144-1-000012/2025"
+      }
+    ],
+    "totalRegistros": 1,
+    "totalPaginas": 1,
+    "paginasRestantes": 0
+  },
+  "pcaSample": {
+    "data": [
+      {
+        "idPcaPncp": "PCA-2027-001",
+        "anoPca": 2027,
+        "numeroItem": "42",
+        "descricaoItem": "Operação e manutenção de estação de tratamento de esgoto (ETE) para 2027.",
+        "dataDesejada": "2027-03-15",
+        "valorTotal": 780000,
+        "orgaoEntidadeRazaoSocial": "COMPESA",
+        "orgaoEntidadeCnpj": "10571982000125",
+        "uf": "PE",
+        "municipio": "Recife"
+      },
+      {
+        "idPcaPncp": "PCA-2027-002",
+        "anoPca": 2027,
+        "numeroItem": "43",
+        "descricaoItem": "Serviço de monitoramento de ruído ambiental NBR 10151 (sem valor e sem data prevista).",
+        "dataDesejada": null,
+        "valorTotal": null,
+        "orgaoEntidadeRazaoSocial": "PORTO DO RECIFE",
+        "orgaoEntidadeCnpj": "10841522000105",
+        "uf": "PE",
+        "municipio": "Recife"
+      }
+    ],
+    "paginasRestantes": 0,
+    "totalRegistros": 2
+  }
+}

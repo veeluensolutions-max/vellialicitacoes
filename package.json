@@ -12,6 +12,7 @@
     "seed:v2:dry": "node scripts/seed-v2-catalog.mjs --dry-run",
     "verify:phase2:live": "node scripts/verify-phase2-live.mjs",
     "eval:phase3": "node scripts/evaluate-phase3-benchmark.mjs",
+    "verify:phase4:live": "node scripts/verify-phase4-live.mjs",
     "sync:cloud": "node scripts/cloud-sweep-sync.mjs",
     "digest:send": "node scripts/morning-digest-dispatch.mjs"
   },

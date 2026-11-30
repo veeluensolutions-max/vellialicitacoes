@@ -24,8 +24,10 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   // Fase 3 — Taxonomia editável, deduplicação conservadora e qualificação com evidência/revisão
   v2QualificationEngine: true,
 
-  // Fases 4 a 6 — Desligadas até aprovação de cada fase
-  v2FutureRadar: false,
+  // Fase 4 — Radar de Contratações Futuras (PCA, Contratos Vigentes e Atas separados de editais)
+  v2FutureRadar: true,
+
+  // Fases 5 a 6 — Desligadas até aprovação de cada fase
   v2PrivateProcurement: false,
   v2CommercialPipeline: false
 });
@@ -57,7 +59,7 @@ function readLocalOverrides() {
         if (parsed && typeof parsed === 'object') return parsed;
       }
     }
-  } catch {}
+  } catch { }
   return {};
 }
 
@@ -74,7 +76,7 @@ export function getFeatureFlags() {
       } else if (typeof process !== 'undefined' && process.env && envName in process.env) {
         envVal = parseBoolEnv(process.env[envName]);
       }
-    } catch {}
+    } catch { }
 
     if (envVal !== undefined) result[key] = envVal;
     if (typeof overrides[key] === 'boolean') result[key] = overrides[key];
@@ -96,7 +98,7 @@ export function setFeatureFlagOverride(flagName, enabled) {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(OVERRIDE_STORAGE_KEY, JSON.stringify(next));
     }
-  } catch {}
+  } catch { }
   return getFeatureFlags();
 }
 
@@ -105,6 +107,6 @@ export function resetFeatureFlagOverrides() {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(OVERRIDE_STORAGE_KEY);
     }
-  } catch {}
+  } catch { }
   return getFeatureFlags();
 }

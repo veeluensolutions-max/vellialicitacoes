@@ -10,6 +10,7 @@ import AuditLogsView from './components/AuditLogsView';
 import TeamChatView from './components/TeamChatView';
 import DocumentVaultView from './components/DocumentVaultView';
 import IntegratedCalendarView from './components/IntegratedCalendarView';
+import FutureRadarView from './components/FutureRadarView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
@@ -175,7 +176,9 @@ export default function App() {
         setActiveTab(
           tab === 'oportunidades'
             ? 'oportunidades'
-            : tab === 'agenda'
+            : tab === 'futuras'
+              ? 'futuras'
+              : tab === 'agenda'
               ? 'agenda'
               : tab === 'vencidas'
                 ? 'vencidas'
@@ -298,6 +301,12 @@ export default function App() {
               selectedCompanyScope={effectiveCompanyScope}
               externalSearchQuery={searchQuery}
               onSelectCompanyScope={handleSelectCompanyScope}
+              permissions={permissions}
+              currentUser={currentUser}
+            />
+          ) : activeTab === 'futuras' && isFeatureEnabled('v2FutureRadar') ? (
+            <FutureRadarView
+              selectedCompanyScope={effectiveCompanyScope}
               permissions={permissions}
               currentUser={currentUser}
             />
