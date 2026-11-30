@@ -12,6 +12,7 @@ import DocumentVaultView from './components/DocumentVaultView';
 import IntegratedCalendarView from './components/IntegratedCalendarView';
 import FutureRadarView from './components/FutureRadarView';
 import PrivateProcurementView from './components/PrivateProcurementView';
+import CommercialPipelineView from './components/CommercialPipelineView';
 import LoginView from './components/LoginView';
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
@@ -181,7 +182,9 @@ export default function App() {
               ? 'futuras'
               : tab === 'privadas'
                 ? 'privadas'
-                : tab === 'agenda'
+                : tab === 'funil'
+                  ? 'funil'
+                  : tab === 'agenda'
               ? 'agenda'
               : tab === 'vencidas'
                 ? 'vencidas'
@@ -315,6 +318,12 @@ export default function App() {
             />
           ) : activeTab === 'privadas' && isFeatureEnabled('v2PrivateProcurement') ? (
             <PrivateProcurementView
+              selectedCompanyScope={effectiveCompanyScope}
+              permissions={permissions}
+              currentUser={currentUser}
+            />
+          ) : activeTab === 'funil' && isFeatureEnabled('v2CommercialPipeline') ? (
+            <CommercialPipelineView
               selectedCompanyScope={effectiveCompanyScope}
               permissions={permissions}
               currentUser={currentUser}

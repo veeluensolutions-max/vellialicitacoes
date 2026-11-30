@@ -549,6 +549,190 @@ export class ExportReportService {
     this.openPrintWindow(html);
     return { exported: true };
   }
+
+  /**
+   * FASE 6: Exportação CSV Excel PT-BR do Funil Comercial + Indicadores com denominadores explícitos
+   */
+  static buildCommercialPipelineCsv(pipelineItems = [], indicators = null) {
+    const lines = [];
+    if (indicators) {
+      lines.push(['INDICADOR COMERCIAL V2', 'VALOR', 'NUMERADOR / DENOMINADOR', 'FORMULA'].map(escapeCsvCell).join(';'));
+      const fmtPct = (p) => (p === null || p === undefined ? 'Sem base' : `${p.toFixed(2).replace('.', ',')}%`);
+      const kpiRows = [
+        ['Cobertura de fontes', fmtPct(indicators.coverage?.percent), `${indicators.coverage?.numerator ?? 0}/${indicators.coverage?.denominator ?? 0}`, indicators.coverage?.formula || ''],
+        ['Oportunidades únicas', String(indicators.uniqueOpportunities?.count ?? 0), `${indicators.uniqueOpportunities?.count ?? 0} únicas de ${indicators.uniqueOpportunities?.rawCount ?? 0} lidas`, indicators.uniqueOpportunities?.formula || ''],
+        ['Qualificação', fmtPct(indicators.qualification?.percent), `${indicators.qualification?.numerator ?? 0}/${indicators.qualification?.denominator ?? 0}`, indicators.qualification?.formula || ''],
+        ['Conversão em proposta', fmtPct(indicators.proposalConversion?.percent), `${indicators.proposalConversion?.numerator ?? 0}/${indicators.proposalConversion?.denominator ?? 0}`, indicators.proposalConversion?.formula || ''],
+        ['Taxa de vitória', fmtPct(indicators.winRate?.percent), `${indicators.winRate?.numerator ?? 0}/${indicators.winRate?.denominator ?? 0}`, indicators.winRate?.formula || ''],
+        ['Receita contratada', formatCurrencyBrl(indicators.contractedRevenue?.total || 0), `${indicators.contractedRevenue?.countedContracts ?? 0} contrato(s) único(s)`, indicators.contractedRevenue?.formula || ''],
+        ['Margem estimada (propostas)', fmtPct(indicators.estimatedMargin?.percent), `Amostra: ${indicators.estimatedMargin?.sampleSize ?? 0} item(ns)`, indicators.estimatedMargin?.formula || ''],
+        ['Margem realizada (contratos ganhos)', fmtPct(indicators.realizedMargin?.percent), `Amostra: ${indicators.realizedMargin?.sampleSize ?? 0} contrato(s)`, indicators.realizedMargin?.formula || '']
+      ];
+      for (const row of kpiRows) lines.push(row.map(escapeCsvCell).join(';'));
+      lines.push('');
+    }
+
+    const headers = [
+      'ID Funil',
+      'Tipo',
+      'Empresa',
+      'Comprador',
+      'UF',
+      'Fonte',
+      'Etapa Atual',
+      'Responsavel',
+      'Custo Estimado (R$)',
+      'Valor Proposto (R$)',
+      'Valor Contratado (R$)',
+      'Custo Realizado (R$)',
+      'Proxima Acao',
+      'Motivo Perda/Desistencia',
+      'Ultima Mudanca',
+      'Titulo'
+    ];
+    lines.push(headers.map(escapeCsvCell).join(';'));
+
+    for (const item of pipelineItems) {
+      lines.push([
+        item.id,
+        item.entityKind,
+        item.companyId === 'excelencia-ambiental' ? 'Excelência Ambiental' : 'Veeluen Solutions',
+        item.buyerName || '',
+        item.uf || '',
+        item.sourceId || '',
+        item.stage || '',
+        item.ownerName || '',
+        item.estimatedCost ?? '',
+        item.proposedValue ?? '',
+        item.wonValue ?? '',
+        item.realizedCost ?? '',
+        item.nextAction || '',
+        item.lossOrWithdrawReason || '',
+        item.stageUpdatedAt || '',
+        item.title || ''
+      ].map(escapeCsvCell).join(';'));
+    }
+
+    return `\uFEFF${lines.join('\r\n')}`;
+  }
+
+  static exportCommercialPipelineToCsv(pipelineItems = [], indicators = null, { filenamePrefix = 'vellia-funil-comercial' } = {}) {
+    const csvContent = this.buildCommercialPipelineCsv(pipelineItems, indicators);
+    const filename = `${filenamePrefix}-${getFileDateStamp()}.csv`;
+
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    return { exported: true, count: pipelineItems.length, filename };
+  }
+
+  /**
+   * FASE 6: Dossiê Executivo PDF (A4 Paisagem) com Indicadores de Denominador Explícito + Funil
+   */
+  static buildCommercialIndicatorsPdfHtml(pipelineItems = [], indicators = null, {
+    title = 'Relatório de Funil Comercial & Indicadores Reais',
+    subtitle = 'Veeluen Solutions & Excelência Ambiental'
+  } = {}) {
+    const nowStr = new Date().toLocaleString('pt-BR');
+    const fmtPct = (p) => (p === null || p === undefined ? 'Sem base' : `${p.toFixed(1).replace('.', ',')}%`);
+
+    const kpiCards = indicators
+      ? [
+          { lbl: 'Cobertura', val: fmtPct(indicators.coverage?.percent), sub: `${indicators.coverage?.numerator ?? 0}/${indicators.coverage?.denominator ?? 0} fontes` },
+          { lbl: 'Oportunidades únicas', val: String(indicators.uniqueOpportunities?.count ?? 0), sub: `${indicators.uniqueOpportunities?.duplicatesRemoved ?? 0} duplic. removidas` },
+          { lbl: 'Qualificação', val: fmtPct(indicators.qualification?.percent), sub: `${indicators.qualification?.numerator ?? 0}/${indicators.qualification?.denominator ?? 0} analisadas` },
+          { lbl: 'Conversão proposta', val: fmtPct(indicators.proposalConversion?.percent), sub: `${indicators.proposalConversion?.numerator ?? 0}/${indicators.proposalConversion?.denominator ?? 0} qualif.` },
+          { lbl: 'Taxa de vitória', val: fmtPct(indicators.winRate?.percent), sub: `${indicators.winRate?.numerator ?? 0}/${indicators.winRate?.denominator ?? 0} decididas` },
+          { lbl: 'Receita contratada', val: formatCurrencyBrl(indicators.contractedRevenue?.total || 0), sub: `${indicators.contractedRevenue?.countedContracts ?? 0} contrato(s)` },
+          { lbl: 'Margem estimada', val: fmtPct(indicators.estimatedMargin?.percent), sub: `${indicators.estimatedMargin?.sampleSize ?? 0} proposta(s)` },
+          { lbl: 'Margem realizada', val: fmtPct(indicators.realizedMargin?.percent), sub: `${indicators.realizedMargin?.sampleSize ?? 0} ganho(s)` }
+        ]
+      : [];
+
+    const rowsHtml = pipelineItems.map((it) => `
+      <tr>
+        <td class="mono">${escapeHtml(it.entityKind)}</td>
+        <td><strong>${escapeHtml(it.buyerName || '')}</strong><div class="muted small">${escapeHtml(it.title || '')}</div></td>
+        <td>${escapeHtml(it.companyId === 'excelencia-ambiental' ? 'Excelência Ambiental' : 'Veeluen Solutions')}</td>
+        <td><strong>${escapeHtml(it.stage)}</strong></td>
+        <td class="nowrap">${escapeHtml(formatCurrencyBrl(it.proposedValue || 0))}</td>
+        <td class="nowrap">${escapeHtml(formatCurrencyBrl(it.wonValue || 0))}</td>
+        <td>${escapeHtml(it.ownerName || '—')}</td>
+      </tr>
+    `).join('');
+
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(title)} — Vellia Licitações</title>
+  <style>
+    @page { size: A4 landscape; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', Inter, Arial, sans-serif; color: #0F172A; background: #FFF; }
+    .header { background: #0B192C; color: #FFF; padding: 16px 20px; border-radius: 10px; display: flex; justify-content: space-between; margin-bottom: 14px; }
+    .brand { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #5EEAD4; font-weight: 700; }
+    .header h1 { margin: 4px 0 2px; font-size: 18px; }
+    .header p { margin: 0; font-size: 11px; color: #CBD5E1; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .kpi { border: 1px solid #E2E8F0; border-radius: 8px; padding: 9px 11px; background: #F8FAFC; }
+    .kpi-lbl { font-size: 9.5px; text-transform: uppercase; color: #64748B; font-weight: 700; }
+    .kpi-val { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    .kpi-sub { font-size: 10px; color: #64748B; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    th { background: #F1F5F9; padding: 7px 8px; text-align: left; border-bottom: 2px solid #CBD5E1; font-size: 9.5px; text-transform: uppercase; }
+    td { padding: 7px 8px; border-bottom: 1px solid #E2E8F0; vertical-align: top; }
+    .mono { font-family: Consolas, monospace; }
+    .muted { color: #64748B; }
+    .small { font-size: 9.5px; }
+    .nowrap { white-space: nowrap; }
+    .print-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+    .print-btn { background: #0B192C; color: #FFF; border: none; padding: 8px 14px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    @media print { .print-actions { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="print-actions"><button class="print-btn" onclick="window.print()">Salvar PDF / Imprimir</button></div>
+  <div class="header">
+    <div>
+      <div class="brand">VELLIA LICITAÇÕES V2 • INDICADORES REAIS &amp; FUNIL</div>
+      <h1>${escapeHtml(title)}</h1>
+      <p>${escapeHtml(subtitle)} • Denominadores explícitos (zero dados demonstrativos)</p>
+    </div>
+    <div style="text-align:right;font-size:11px;color:#CBD5E1;">
+      <div><strong>Emitido em:</strong> ${escapeHtml(nowStr)}</div>
+      <div><strong>Itens no funil:</strong> ${pipelineItems.length}</div>
+    </div>
+  </div>
+  <div class="kpis">
+    ${kpiCards.map((k) => `<div class="kpi"><div class="kpi-lbl">${escapeHtml(k.lbl)}</div><div class="kpi-val">${escapeHtml(k.val)}</div><div class="kpi-sub">${escapeHtml(k.sub)}</div></div>`).join('')}
+  </div>
+  <table>
+    <thead>
+      <tr><th>Tipo</th><th>Comprador / Título</th><th>Empresa</th><th>Etapa</th><th>Proposta</th><th>Contratado</th><th>Responsável</th></tr>
+    </thead>
+    <tbody>
+      ${rowsHtml || '<tr><td colspan="7" style="text-align:center;color:#64748B;padding:20px;">Nenhum item registrado no funil comercial até o momento.</td></tr>'}
+    </tbody>
+  </table>
+</body>
+</html>`;
+  }
+
+  static exportCommercialIndicatorsToPdf(pipelineItems = [], indicators = null, options = {}) {
+    const html = this.buildCommercialIndicatorsPdfHtml(pipelineItems, indicators, options);
+    this.openPrintWindow(html);
+    return { exported: true, count: pipelineItems.length };
+  }
 }
 
 export default ExportReportService;

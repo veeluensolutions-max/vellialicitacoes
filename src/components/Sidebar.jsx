@@ -17,7 +17,8 @@ import {
   History,
   CalendarDays,
   TrendingUp,
-  Briefcase
+  Briefcase,
+  BarChart3
 } from 'lucide-react';
 import { isFeatureEnabled } from '../config/featureFlags';
 import { OpportunityService } from '../services/opportunityService';
@@ -128,6 +129,9 @@ export default function Sidebar({
       : []),
     ...(isFeatureEnabled('v2PrivateProcurement')
       ? [{ id: 'privadas', label: 'Compras Privadas', icon: Briefcase }]
+      : []),
+    ...(isFeatureEnabled('v2CommercialPipeline')
+      ? [{ id: 'funil', label: 'Funil & Indicadores', icon: BarChart3 }]
       : []),
     {
       id: 'agenda',

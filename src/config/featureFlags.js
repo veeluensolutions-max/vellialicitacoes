@@ -30,8 +30,8 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   // Fase 5 — Compras Privadas, homologação de fornecedores e gestão autorizada de convites
   v2PrivateProcurement: true,
 
-  // Fase 6 — Desligada até aprovação
-  v2CommercialPipeline: false
+  // Fase 6 — Funil comercial, propostas, indicadores com denominadores explícitos e alertas deduplicados
+  v2CommercialPipeline: true
 });
 
 const ENV_KEY_MAP = {

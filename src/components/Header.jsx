@@ -7,6 +7,7 @@ const TAB_TITLES = {
   oportunidades: 'Editais Abertos',
   futuras: 'Radar de Contratações Futuras',
   privadas: 'Compras Privadas & Homologação',
+  funil: 'Funil Comercial & Indicadores',
   agenda: 'Agenda de Pregões & Prazos',
   vencidas: 'Licitações Vencidas',
   cofre: 'Cofre de Certidões',
