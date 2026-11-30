@@ -6,6 +6,7 @@
  */
 
 import { supabaseClient } from './cloud/supabaseClient.js';
+import { redactSecretsFromObject } from './v2/securityGuardService.js';
 
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
@@ -97,14 +98,16 @@ export function recordAuditEvent({
 }) {
   if (!supabaseClient.isConfigured()) return;
   const actor = userName || getActiveActorName();
+  const safeBefore = diffBefore ? redactSecretsFromObject(diffBefore) : null;
+  const safeAfter = diffAfter ? redactSecretsFromObject(diffAfter) : null;
   supabaseClient
     .insertAuditLog({
       userName: actor,
       module,
       action,
-      object: String(object || '').slice(0, 260),
-      diffBefore,
-      diffAfter,
+      object: String(redactSecretsFromObject(String(object || ''))).slice(0, 260),
+      diffBefore: safeBefore,
+      diffAfter: safeAfter,
       result
     })
     .catch(() => {});

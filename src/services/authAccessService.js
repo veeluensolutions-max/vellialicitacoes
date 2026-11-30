@@ -7,15 +7,23 @@ import { EventBus } from './eventBus.js';
 import { supabaseClient } from './cloud/supabaseClient.js';
 import { hashPassword, verifyPassword, isPasswordHash } from './passwordCrypto.js';
 import { recordAuditEvent } from './auditTrailCloudService.js';
+import { computeRbacPermissions } from './v2/securityGuardService.js';
 
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 60 * 1000;
 
 export const ACCESS_ROLES = [
   {
     id: 'ADMIN',
     label: 'Administrador Total',
-    description: 'Acesso completo ao Radar, Editais, Portais Conectados e Criação de Logins.'
+    description: 'Acesso completo ao Radar, Editais, Portais Conectados, Auditoria e Criação de Logins.'
+  },
+  {
+    id: 'GESTOR_EMPRESA',
+    label: 'Gestor de Empresa',
+    description: 'Gestão comercial, aprovações, funil, compras privadas e portais no escopo da empresa.'
   },
   {
     id: 'DIRETORIA',
@@ -44,41 +52,7 @@ export const COMPANY_ACCESS_SCOPES = [
  * Matriz central de permissões reais (RBAC) por perfil e escopo de empresa
  */
 export function getUserPermissions(user) {
-  const role = String(user?.role || 'VISUALIZADOR').toUpperCase();
-  const scope = user?.companyScope || 'ALL';
-  const lockedCompanyScope =
-    scope === 'veeluen-solutions' || scope === 'excelencia-ambiental' ? scope : null;
-
-  const isAdmin = role === 'ADMIN';
-  const isDiretoria = role === 'DIRETORIA';
-  const isAnalista = role === 'ANALISTA';
-  const isVisualizador = !isAdmin && !isDiretoria && !isAnalista;
-
-  return {
-    role,
-    isAdmin,
-    isDiretoria,
-    isAnalista,
-    isVisualizador,
-    canManageAccess: isAdmin,
-    canViewAuditLogs: isAdmin,
-    canManagePortals: isAdmin || isDiretoria,
-    canSyncPortals: isAdmin || isDiretoria || isAnalista,
-    canDecideOpportunities: isAdmin || isDiretoria || isAnalista,
-    canEditNotes: isAdmin || isDiretoria || isAnalista,
-    canCreateOpportunity: isAdmin || isDiretoria || isAnalista,
-    canManageVault: isAdmin || isDiretoria || isAnalista,
-    canDeleteVault: isAdmin || isDiretoria,
-    canExportReports: true,
-    lockedCompanyScope,
-    canSwitchCompanyScope: !lockedCompanyScope,
-    allowedCompanyName:
-      lockedCompanyScope === 'veeluen-solutions'
-        ? 'Veeluen Solutions'
-        : lockedCompanyScope === 'excelencia-ambiental'
-          ? 'Excelência Ambiental'
-          : null
-  };
+  return computeRbacPermissions(user);
 }
 
 export function matchesCompanyScope(opportunity, scope) {
@@ -93,11 +67,28 @@ export function matchesCompanyScope(opportunity, scope) {
   return true;
 }
 
+/**
+ * Hardening Fase 7 (CWE-798): Nenhuma senha em texto puro hardcoded no código-fonte.
+ * Em produção, os usuários autenticam contra public.access_users (hashes PBKDF2-SHA256).
+ * Em ambiente isolado sem nuvem, exige provisão explícita via variável de ambiente de bootstrap.
+ */
+function resolveBootstrapAdminPassword() {
+  try {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_BOOTSTRAP_ADMIN_PASSWORD) {
+      return String(import.meta.env.VITE_BOOTSTRAP_ADMIN_PASSWORD);
+    }
+    if (typeof process !== 'undefined' && process.env?.VITE_BOOTSTRAP_ADMIN_PASSWORD) {
+      return String(process.env.VITE_BOOTSTRAP_ADMIN_PASSWORD);
+    }
+  } catch {}
+  return null;
+}
+
 const INITIAL_ADMIN_USER = {
   id: 'usr-master-admin',
   name: 'Administrador Vellia',
   login: 'admin@vellia.com.br',
-  password: 'Vellia@2026',
+  password: resolveBootstrapAdminPassword(),
   role: 'ADMIN',
   roleLabel: 'Administrador Total',
   companyScope: 'ALL',
@@ -113,6 +104,34 @@ class AuthAccessService {
   constructor() {
     this.users = this.loadUsers();
     this.cloudSynced = false;
+    this.failedAttempts = new Map();
+  }
+
+  _checkThrottle(loginKey) {
+    const entry = this.failedAttempts.get(loginKey);
+    if (!entry) return { blocked: false };
+    if (entry.blockedUntil && Date.now() < entry.blockedUntil) {
+      const waitSec = Math.ceil((entry.blockedUntil - Date.now()) / 1000);
+      return {
+        blocked: true,
+        message: `Muitas tentativas falhas seguidas. Aguarde ${waitSec}s antes de tentar novamente.`
+      };
+    }
+    if (entry.blockedUntil && Date.now() >= entry.blockedUntil) {
+      this.failedAttempts.delete(loginKey);
+    }
+    return { blocked: false };
+  }
+
+  _registerFailedAttempt(loginKey) {
+    const entry = this.failedAttempts.get(loginKey) || { count: 0, blockedUntil: null };
+    const nextCount = entry.count + 1;
+    const blockedUntil = nextCount >= MAX_FAILED_LOGIN_ATTEMPTS ? Date.now() + LOGIN_LOCKOUT_MS : null;
+    this.failedAttempts.set(loginKey, { count: nextCount, blockedUntil });
+  }
+
+  _clearFailedAttempts(loginKey) {
+    this.failedAttempts.delete(loginKey);
   }
 
   loadUsers() {
@@ -341,6 +360,10 @@ class AuthAccessService {
       return { success: false, message: 'Este login está temporariamente bloqueado/inativo.' };
     }
 
+    if (!user.password || isPasswordHash(user.password)) {
+      return { success: false, message: 'Use a autenticação criptografada (PBKDF2) para validar suas credenciais.' };
+    }
+
     if (user.password !== cleanPass) {
       return { success: false, message: 'Senha incorreta. Verifique suas credenciais.' };
     }
@@ -349,7 +372,7 @@ class AuthAccessService {
   }
 
   /**
-   * Autenticação segura com sincronização prévia no Supabase e verificação PBKDF2-SHA256
+   * Autenticação segura com sincronização prévia no Supabase, proteção contra força bruta e verificação PBKDF2-SHA256
    */
   async authenticateAsync(loginInput, passwordInput, { rememberMe = true } = {}) {
     const cleanLogin = String(loginInput || '').trim().toLowerCase();
@@ -357,6 +380,18 @@ class AuthAccessService {
 
     if (!cleanLogin || !cleanPass) {
       return { success: false, message: 'Informe o e-mail/usuário e a senha de acesso.' };
+    }
+
+    const throttle = this._checkThrottle(cleanLogin);
+    if (throttle.blocked) {
+      recordAuditEvent({
+        userName: cleanLogin,
+        module: 'ACESSOS_SEGURANCA',
+        action: 'LOGIN_FALHA',
+        object: `${cleanLogin} — bloqueio temporário por tentativas excessivas`,
+        result: 'NEGADO'
+      });
+      return { success: false, message: throttle.message };
     }
 
     try {
@@ -371,6 +406,7 @@ class AuthAccessService {
     );
 
     if (userIndex === -1) {
+      this._registerFailedAttempt(cleanLogin);
       return { success: false, message: 'Login ou e-mail não encontrado.' };
     }
 
@@ -386,8 +422,16 @@ class AuthAccessService {
       return { success: false, message: 'Este login está temporariamente bloqueado/inativo.' };
     }
 
+    if (!user.password) {
+      return {
+        success: false,
+        message: 'Credencial não sincronizada com o servidor. Verifique a conexão com o Supabase.'
+      };
+    }
+
     const check = await verifyPassword(cleanPass, user.password);
     if (!check.valid) {
+      this._registerFailedAttempt(cleanLogin);
       recordAuditEvent({
         userName: user.name || cleanLogin,
         module: 'ACESSOS_SEGURANCA',
@@ -397,6 +441,8 @@ class AuthAccessService {
       });
       return { success: false, message: 'Senha incorreta. Verifique suas credenciais.' };
     }
+
+    this._clearFailedAttempts(cleanLogin);
 
     let upgradedHash = null;
     if (check.needsUpgrade) {
