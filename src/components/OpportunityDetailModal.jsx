@@ -26,6 +26,9 @@ import {
 import { OpportunityService, cloneDefaultChecklist } from '../services/opportunityService';
 import { PncpService } from '../services/pncp/pncpService';
 import { ExportReportService } from '../services/exportReportService';
+import { isFeatureEnabled } from '../config/featureFlags';
+import { qualifyOpportunitySync } from '../services/v2/qualificationEngineV2';
+import { reviewQueueService, REVIEW_STATUS } from '../services/v2/reviewQueueService';
 import './OpportunityDetailModal.css';
 
 function toInputDate(str) {
@@ -52,14 +55,19 @@ export default function OpportunityDetailModal({
   onClose,
   onUpdated,
   readOnly = false,
-  permissions = null
+  permissions = null,
+  currentUser = null
 }) {
+  const qualificationV2Enabled = isFeatureEnabled('v2QualificationEngine');
   const [opp, setOpp] = useState(null);
   const [notes, setNotes] = useState('');
   const [responsible, setResponsible] = useState('');
   const [internalDeadline, setInternalDeadline] = useState('');
   const [checklist, setChecklist] = useState([]);
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const [reviewRecord, setReviewRecord] = useState(null);
+  const [reviewJustification, setReviewJustification] = useState('');
+  const [reviewFeedback, setReviewFeedback] = useState('');
 
   // Estado dos anexos oficiais (PDF/TR) e itens do PNCP
   const [officialDetails, setOfficialDetails] = useState(null);
@@ -80,6 +88,12 @@ export default function OpportunityDetailModal({
           : cloneDefaultChecklist()
       );
       setShowAllItems(false);
+      if (found?.id) {
+        const existingRev = reviewQueueService.getReview(found.id);
+        setReviewRecord(existingRev);
+        setReviewJustification(existingRev?.justification || '');
+        setReviewFeedback('');
+      }
     }
   }, [isOpen, opportunityId, opportunity]);
 
@@ -430,6 +444,172 @@ export default function OpportunityDetailModal({
               </div>
             )}
           </div>
+
+          {/* Qualificação Estruturada V2 com Evidência & Revisão Humana (Fase 3) */}
+          {qualificationV2Enabled && (() => {
+            const qual = qualifyOpportunitySync({
+              ...opp,
+              attachments,
+              isExpired
+            });
+            const primary = qual.primary;
+            const bandLabelMap = {
+              prioridade_alta: { label: 'Prioridade alta (80–100)', cls: 'v-tag-success' },
+              analise_comercial: { label: 'Análise comercial (60–79)', cls: 'v-tag-info' },
+              revisao: { label: 'Revisão (40–59)', cls: 'v-tag-warning' },
+              baixa_aderencia: { label: 'Baixa aderência (<40)', cls: '' }
+            };
+            const bandMeta = bandLabelMap[primary.score_band] || bandLabelMap.baixa_aderencia;
+            const handleSubmitReview = async (nextStatus) => {
+              try {
+                const saved = await reviewQueueService.recordDecision({
+                  opportunityId: opp.id,
+                  companyId: primary.company_id,
+                  status: nextStatus,
+                  justification:
+                    reviewJustification.trim() ||
+                    (nextStatus === REVIEW_STATUS.APPROVED ? 'Qualificação confirmada pela equipe técnica.' : ''),
+                  reviewer: currentUser?.name || 'Operador'
+                });
+                setReviewRecord(saved);
+                setReviewFeedback(`Revisão registrada como "${nextStatus}" por ${saved.reviewerName}.`);
+                if (onUpdated) onUpdated(opp);
+              } catch (err) {
+                setReviewFeedback(err.message);
+              }
+            };
+
+            return (
+              <div className="drawer-section-card">
+                <div className="drawer-section-header" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                  <div className="drawer-section-title-group">
+                    <ShieldCheck size={15} strokeWidth={1.85} color="var(--brand-accent)" />
+                    <h3 className="drawer-section-title">Qualificação V2 com Evidência</h3>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className={`v-tag ${bandMeta.cls} tabular`}>Score {primary.score} / 100</span>
+                    <span className="v-tag">{bandMeta.label}</span>
+                    <span className="v-tag">Confiança: {primary.confidence}</span>
+                    {qual.appliesToBothCompanies && (
+                      <span className="v-tag v-tag-info">Aplicável às 2 empresas</span>
+                    )}
+                  </div>
+                </div>
+
+                {primary.blocked_reason && (
+                  <div className="v-banner v-banner-error" style={{ marginBottom: '10px', padding: '8px 10px', fontSize: '0.78rem' }}>
+                    <AlertTriangle size={14} />
+                    <span><strong>Bloqueio de participação:</strong> {primary.blocked_reason}</span>
+                  </div>
+                )}
+
+                {primary.needs_human_review && !primary.blocked_reason && (
+                  <div className="v-banner v-banner-info" style={{ marginBottom: '10px', padding: '8px 10px', fontSize: '0.78rem' }}>
+                    <AlertCircle size={14} />
+                    <span>
+                      <strong>Revisão humana necessária</strong> — mesmo com pontuação explicável, há dados incompletos, sinais ambíguos ou verificação de acervo pendente.
+                    </span>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '8px', marginBottom: '10px' }}>
+                  {Object.entries(primary.score_components || {}).map(([dimKey, dimVal]) => (
+                    <div
+                      key={dimKey}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-subtle)',
+                        border: '1px solid var(--border-default)',
+                        fontSize: '0.74rem'
+                      }}
+                    >
+                      <div style={{ color: 'var(--text-muted)', textTransform: 'capitalize' }}>
+                        {dimKey.replace(/_/g, ' ')}
+                      </div>
+                      <div className="tabular" style={{ fontWeight: 700, marginTop: '2px' }}>
+                        {dimVal.points} / {dimVal.weight} pts
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {primary.evidence.length > 0 && (
+                  <div style={{ marginBottom: '10px' }}>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '4px', color: 'var(--text-secondary)' }}>
+                      Evidências literais extraídas
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '0.76rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {primary.evidence.slice(0, 4).map((ev, idx) => (
+                        <li key={`${ev.term}-${idx}`}>
+                          <strong>{ev.term}</strong> ({ev.document}): "{ev.excerpt}"
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {primary.missing_data.length > 0 && (
+                  <div style={{ marginBottom: '10px' }}>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '4px', color: 'var(--status-warning)' }}>
+                      Dados ausentes / pontos a confirmar
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      {primary.missing_data.map((m, idx) => <li key={idx}>{m}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                {primary.risks.length > 0 && (
+                  <div style={{ marginBottom: '10px' }}>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '4px', color: 'var(--status-danger)' }}>
+                      Riscos e alertas de integridade
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '0.75rem', color: 'var(--status-danger)' }}>
+                      {primary.risks.map((r, idx) => <li key={idx}>{r}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                {canDecide && (
+                  <div style={{ borderTop: '1px solid var(--border-default)', paddingTop: '10px', marginTop: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>Revisão Humana &amp; Justificativa</span>
+                      {reviewRecord && (
+                        <span className="v-tag v-tag-info" style={{ fontSize: '0.7rem' }}>
+                          Última revisão: {reviewRecord.status} ({reviewRecord.reviewerName})
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      className="v-input"
+                      style={{ marginBottom: '8px', fontSize: '0.78rem' }}
+                      placeholder="Justificativa técnica (obrigatória para ajustar ou rejeitar)..."
+                      value={reviewJustification}
+                      onChange={(e) => setReviewJustification(e.target.value)}
+                    />
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button type="button" className="v-btn v-btn-secondary v-btn-sm" onClick={() => handleSubmitReview(REVIEW_STATUS.APPROVED)}>
+                        Aprovar qualificação
+                      </button>
+                      <button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={() => handleSubmitReview(REVIEW_STATUS.ADJUSTED)}>
+                        Registrar ajuste
+                      </button>
+                      <button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={() => handleSubmitReview(REVIEW_STATUS.REJECTED)}>
+                        Rejeitar falso positivo
+                      </button>
+                    </div>
+                    {reviewFeedback && (
+                      <div style={{ fontSize: '0.74rem', marginTop: '6px', color: 'var(--brand-accent)' }}>
+                        {reviewFeedback}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Documentos Oficiais do Edital (PDF / Termo de Referência / Anexos PNCP) */}
           <div className="drawer-section-card">

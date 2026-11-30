@@ -10,13 +10,21 @@ import {
   XCircle,
   FileSpreadsheet,
   Printer,
-  Calendar
+  Calendar,
+  Sliders
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
+import { isFeatureEnabled } from '../config/featureFlags';
+import { qualifyOpportunitySync } from '../services/v2/qualificationEngineV2';
+import { V2_TAXONOMY_UPDATED_EVENT } from '../services/v2/taxonomyService';
+import {
+  reviewQueueService,
+  V2_REVIEW_QUEUE_UPDATED_EVENT
+} from '../services/v2/reviewQueueService';
 import {
   BRAZIL_STATES,
   BRAZIL_REGIONS,
@@ -27,6 +35,7 @@ import {
 import NewOpportunityModal from './NewOpportunityModal';
 import PncpIntegrationModal from './PncpIntegrationModal';
 import OpportunityDetailModal from './OpportunityDetailModal';
+import TaxonomyManagerModal from './TaxonomyManagerModal';
 import './OpportunitiesView.css';
 
 function toIsoDateStr(dateObj) {
@@ -47,12 +56,16 @@ export default function OpportunitiesView({
   selectedCompanyScope = 'ALL',
   externalSearchQuery = '',
   onSelectCompanyScope,
-  permissions = null
+  permissions = null,
+  currentUser = null
 }) {
+  const qualificationV2Enabled = isFeatureEnabled('v2QualificationEngine');
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
+  const [isTaxonomyModalOpen, setIsTaxonomyModalOpen] = useState(false);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
+  const [v2RevisionTick, setV2RevisionTick] = useState(0);
 
   const lockedScope = permissions?.lockedCompanyScope || null;
   const canDecide = permissions ? permissions.canDecideOpportunities !== false : true;
@@ -122,8 +135,14 @@ export default function OpportunitiesView({
   };
 
   useEffect(() => {
-    const unsub = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, reloadData);
-    return unsub;
+    const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, reloadData);
+    const unsubTax = EventBus.subscribe(V2_TAXONOMY_UPDATED_EVENT, () => setV2RevisionTick((t) => t + 1));
+    const unsubRev = EventBus.subscribe(V2_REVIEW_QUEUE_UPDATED_EVENT, () => setV2RevisionTick((t) => t + 1));
+    return () => {
+      if (typeof unsubOpps === 'function') unsubOpps();
+      if (typeof unsubTax === 'function') unsubTax();
+      if (typeof unsubRev === 'function') unsubRev();
+    };
   }, []);
 
   const isParticipating = (opp) => {
@@ -267,6 +286,12 @@ export default function OpportunitiesView({
     if (decisionFilter === 'CONCORRER' && !isParticipating(item)) return false;
     if (decisionFilter === 'ANALISE' && isParticipating(item)) return false;
     if (decisionFilter === 'URGENTES' && (typeof item.daysLeft !== 'number' || item.daysLeft > 3)) return false;
+    if (decisionFilter === 'REVISAO' && qualificationV2Enabled) {
+      const reviewRecord = reviewQueueService.getReview(item.id);
+      if (reviewRecord && reviewRecord.status !== 'pending') return false;
+      const qual = qualifyOpportunitySync(item);
+      if (!qual.needsHumanReview) return false;
+    }
 
     // Filtro por intervalo de datas (Encerramento ou Publicação)
     if (fromTs !== null || toTs !== null) {
@@ -285,6 +310,16 @@ export default function OpportunitiesView({
   const excelenciaCount = activeScopedOpportunities.filter(o => (o.recommendedCompany || '').toLowerCase().includes('excel')).length;
   const participatingCount = activeScopedOpportunities.filter(isParticipating).length;
   const urgent72hCount = activeScopedOpportunities.filter(o => typeof o.daysLeft === 'number' && o.daysLeft <= 3).length;
+  const pendingReviewCount = qualificationV2Enabled
+    ? (() => {
+        void v2RevisionTick;
+        return activeScopedOpportunities.filter((item) => {
+          const rev = reviewQueueService.getReview(item.id);
+          if (rev && rev.status !== 'pending') return false;
+          return qualifyOpportunitySync(item).needsHumanReview;
+        }).length;
+      })()
+    : 0;
   const stateCounts = buildStateCounts(activeScopedOpportunities);
   const statesWithItems = BRAZIL_STATES.filter((s) => (stateCounts.byUf[s.uf] || 0) > 0);
   const statesWithoutItems = BRAZIL_STATES.filter((s) => !(stateCounts.byUf[s.uf] || 0));
@@ -350,6 +385,18 @@ export default function OpportunitiesView({
         </div>
 
         <div className="v-actions">
+          {qualificationV2Enabled && canDecide && (
+            <button
+              type="button"
+              className="v-btn v-btn-secondary"
+              onClick={() => setIsTaxonomyModalOpen(true)}
+              title="Editar taxonomia de serviços, negativos contextuais e pesos por empresa"
+            >
+              <Sliders size={15} strokeWidth={1.75} />
+              <span>Taxonomia &amp; Pesos</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="v-btn v-btn-secondary"
@@ -536,6 +583,9 @@ export default function OpportunitiesView({
           >
             <option value="ALL">Ativos nas buscas ({totalCount})</option>
             <option value="CONCORRER">Para concorrer ({participatingCount})</option>
+            {qualificationV2Enabled && (
+              <option value="REVISAO">Fila de revisão humana ({pendingReviewCount})</option>
+            )}
             <option value="URGENTES">Urgentes ≤ 72h ({urgent72hCount})</option>
             <option value="ANALISE">Em análise</option>
             <option value="DESCARTADOS">Descartados / Ocultos ({discardedCount})</option>
@@ -814,7 +864,16 @@ export default function OpportunitiesView({
         onClose={() => setSelectedDetailId(null)}
         onUpdated={() => reloadData()}
         permissions={permissions}
+        currentUser={currentUser}
       />
+
+      {qualificationV2Enabled && (
+        <TaxonomyManagerModal
+          isOpen={isTaxonomyModalOpen}
+          onClose={() => setIsTaxonomyModalOpen(false)}
+          currentUser={currentUser}
+        />
+      )}
     </div>
   );
 }

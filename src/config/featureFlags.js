@@ -21,8 +21,10 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   // Fase 2 — Adaptadores públicos oficiais validados (PNCP Consulta v1 + Compras.gov.br Dados Abertos)
   v2DirectPublicAdapters: true,
 
-  // Fases 3 a 6 — Desligadas até aprovação de cada fase
-  v2QualificationEngine: false,
+  // Fase 3 — Taxonomia editável, deduplicação conservadora e qualificação com evidência/revisão
+  v2QualificationEngine: true,
+
+  // Fases 4 a 6 — Desligadas até aprovação de cada fase
   v2FutureRadar: false,
   v2PrivateProcurement: false,
   v2CommercialPipeline: false

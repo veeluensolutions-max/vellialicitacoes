@@ -25,6 +25,8 @@ import { cloudSyncService } from './services/cloud/cloudSyncService';
 import { isFeatureEnabled } from './config/featureFlags';
 import { sourceCatalogService } from './services/v2/sourceCatalogService';
 import { buyerCatalogService } from './services/v2/buyerCatalogService';
+import { taxonomyService } from './services/v2/taxonomyService';
+import { reviewQueueService } from './services/v2/reviewQueueService';
 import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import './App.css';
 
@@ -129,6 +131,11 @@ export default function App() {
     if (isFeatureEnabled('v2SourceCatalog')) {
       sourceCatalogService.syncWithCloud().catch(() => {});
       buyerCatalogService.syncWithCloud().catch(() => {});
+    }
+
+    if (isFeatureEnabled('v2QualificationEngine')) {
+      taxonomyService.syncWithCloud().catch(() => {});
+      reviewQueueService.syncWithCloud().catch(() => {});
     }
 
     const runBrowserWorkers = isFeatureEnabled('browserHeavyWorkers');
@@ -292,6 +299,7 @@ export default function App() {
               externalSearchQuery={searchQuery}
               onSelectCompanyScope={handleSelectCompanyScope}
               permissions={permissions}
+              currentUser={currentUser}
             />
           ) : activeTab === 'agenda' ? (
             <IntegratedCalendarView
