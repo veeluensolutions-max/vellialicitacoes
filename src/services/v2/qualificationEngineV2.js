@@ -18,8 +18,163 @@ import {
 } from './taxonomyService.js';
 import { computePayloadHash, detectValueStatus } from './provenanceService.js';
 import { OpportunityRepository } from '../opportunityRepository.js';
+import {
+  analyzeOpportunityDocument,
+  splitDocumentIntoPages
+} from './documentAnalysisService.js';
 
-export const QUALIFICATION_MODEL_VERSION = 'v2-lexical-evidence-1.0';
+export const QUALIFICATION_MODEL_VERSION = 'v2-hybrid-lexical-semantic-1.1';
+
+const PT_STOPWORDS = new Set([
+  'para', 'com', 'sem', 'dos', 'das', 'nos', 'nas', 'por', 'pelo', 'pela', 'que', 'uma', 'uns', 'umas',
+  'como', 'mais', 'menos', 'entre', 'sobre', 'apos', 'ate', 'desde', 'onde', 'quando', 'qual', 'quais',
+  'contratacao', 'empresa', 'especializada', 'prestacao', 'servico', 'servicos', 'execucao', 'objeto',
+  'conforme', 'termo', 'referencia', 'edital', 'anexo', 'registro', 'precos', 'sistema', 'sistemas',
+  'municipio', 'municipal', 'estado', 'estadual', 'federal', 'secretaria', 'prefeitura', 'atender',
+  'necessidades', 'unidade', 'unidades', 'local', 'regiao', 'area', 'areas', 'geral', 'tipo', 'tipos',
+  'mensal', 'anual', 'continuado', 'continuada', 'tecnico', 'tecnica', 'tecnicos', 'tecnicas',
+  'industrial', 'industriais', 'meio', 'forma', 'outros', 'elaboracao', 'relatorio', 'terminal'
+]);
+
+const SEMANTIC_CONCEPT_PROFILES = Object.freeze({
+  'srv-emissoes-atmosfericas': [
+    'amostragem isocinetica', 'chamine industrial', 'duto exaustao', 'fonte fixa', 'material particulado',
+    'gases combustao', 'emissao atmosferica', 'pilha industrial', 'opacidade ringelmann', 'caldeira forno'
+  ],
+  'srv-qualidade-ar': [
+    'qualidade ar ambiente', 'monitoramento atmosferico', 'particulas suspensao', 'mp10 mp25 pts',
+    'estacao monitoramento ar', 'imissao poluentes atmosfericos', 'dioxido enxofre nitrogenio'
+  ],
+  'srv-dispersao': [
+    'modelagem dispersao atmosferica', 'pluma poluentes', 'aermod calpuff', 'inventario emissoes atmosfericas',
+    'gases efeito estufa', 'simulacao dispersao poluentes'
+  ],
+  'srv-ruido': [
+    'ruido ambiental', 'avaliacao acustica', 'pressao sonora', 'sonometria nbr 10151',
+    'medicao decibelimetrica perimetral', 'diurna noturna', 'mapa acustico', 'laudo acustico ambiental'
+  ],
+  'srv-saneamento': [
+    'operacao manutencao estacao tratamento esgoto', 'estacao tratamento agua', 'aguas residuarias',
+    'depuracao efluentes', 'estacao elevator', 'efluente sanitario industrial', 'lodo ativado',
+    'saneamento basico efluentes'
+  ],
+  'srv-redes-esgoto': [
+    'desobstrucao redes esgoto', 'hidrojateamento alta pressao', 'caminhao vacuo succao',
+    'coletor tronco esgotamento', 'desentupimento mecanizado', 'videoinspecao tubulacao', 'poco visita galeria'
+  ],
+  'srv-nr13': [
+    'inspecao seguranca caldeira', 'vaso pressao', 'tubulacao tanque metalico', 'teste hidrostatico',
+    'medicao espessura ultrassom', 'integridade estrutural nr13', 'profissional habilitado'
+  ],
+  'srv-nr20': [
+    'seguranca inflamaveis combustiveis', 'analise risco hazop apr', 'classificacao area perigosa',
+    'prontuario instalacao nr20', 'seguranca processos industriais'
+  ],
+  'srv-meio-ambiente': [
+    'licenciamento ambiental', 'condicionante ambiental', 'automonitoramento ambiental',
+    'gestao ambiental integrada', 'estudo impacto ambiental rima', 'auditoria ambiental'
+  ],
+  'srv-residuos': [
+    'gerenciamento residuos solidos industriais', 'plano pgrs pgrss', 'coleta transporte destinacao final',
+    'manifesto mtr residuos perigosos', 'tratamento disposicao residuos'
+  ],
+  'srv-higiene-ocupacional': [
+    'higiene ocupacional', 'agentes quimicos fisicos', 'avaliacao quantitativa exposicao ocupacional',
+    'laudo ltcat pgr insalubridade', 'dosimetria ruido ocupacional'
+  ]
+});
+
+function stemPtToken(tok) {
+  let t = tok;
+  if (t.length > 5 && t.endsWith('coes')) t = `${t.slice(0, -4)}cao`;
+  else if (t.length > 5 && t.endsWith('soes')) t = `${t.slice(0, -4)}sao`;
+  else if (t.length > 5 && t.endsWith('oes')) t = `${t.slice(0, -3)}ao`;
+  else if (t.length > 5 && t.endsWith('ais')) t = `${t.slice(0, -3)}al`;
+  else if (t.length > 5 && t.endsWith('eis')) t = `${t.slice(0, -3)}el`;
+  else if (t.length > 4 && t.endsWith('es') && !t.endsWith('tes') && !t.endsWith('des')) t = t.slice(0, -1);
+  else if (t.length > 4 && t.endsWith('s')) t = t.slice(0, -1);
+  if (t.length > 6 && (t.endsWith('icas') || t.endsWith('icos') || t.endsWith('ica') || t.endsWith('ico'))) {
+    t = t.replace(/ic[ao]s?$/, 'ic');
+  }
+  return t;
+}
+
+export function extractSemanticFeatures(normalizedText) {
+  const words = String(normalizedText || '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !PT_STOPWORDS.has(w))
+    .map(stemPtToken);
+
+  const freq = new Map();
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    freq.set(w, (freq.get(w) || 0) + 1);
+    if (i + 1 < words.length) {
+      const bi = `${w}_${words[i + 1]}`;
+      freq.set(bi, (freq.get(bi) || 0) + 1.5);
+    }
+  }
+  return freq;
+}
+
+function cosineSimilarity(vecA, vecB) {
+  if (!vecA || !vecB || vecA.size === 0 || vecB.size === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (const [k, v] of vecA.entries()) {
+    normA += v * v;
+    const vb = vecB.get(k);
+    if (vb) dot += v * vb;
+  }
+  for (const v of vecB.values()) {
+    normB += v * v;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+function countDistinctUnigramOverlap(vecA, vecB) {
+  let overlap = 0;
+  for (const k of vecA.keys()) {
+    if (!k.includes('_') && vecB.has(k)) overlap += 1;
+  }
+  return overlap;
+}
+
+export function computeSemanticServiceSimilarity(normalizedText, services = []) {
+  const docVec = extractSemanticFeatures(normalizedText);
+  const scores = new Map();
+  if (docVec.size === 0) return scores;
+
+  for (const srv of services) {
+    const conceptPhrases = SEMANTIC_CONCEPT_PROFILES[srv.id] || [];
+    const conceptVec = extractSemanticFeatures(normalizeMatchText(conceptPhrases.join(' ')));
+    const profileText = normalizeMatchText(
+      [
+        srv.name,
+        ...(srv.terms || []),
+        ...(srv.synonyms || []),
+        ...conceptPhrases
+      ].join(' ')
+    );
+    const srvVec = extractSemanticFeatures(profileText);
+
+    // Exige pelo menos 2 tokens técnicos distintos em comum para evitar falsos positivos por palavra única genérica
+    const sharedTokens = countDistinctUnigramOverlap(docVec, srvVec);
+    if (sharedTokens < 2) {
+      scores.set(srv.id, 0);
+      continue;
+    }
+
+    const fullSim = cosineSimilarity(docVec, srvVec);
+    const conceptSim = conceptVec.size > 0 ? cosineSimilarity(docVec, conceptVec) : 0;
+    const sim = Math.max(fullSim, conceptSim);
+    scores.set(srv.id, Number(sim.toFixed(4)));
+  }
+  return scores;
+}
 
 export const SCORE_BANDS = Object.freeze({
   PRIORIDADE_ALTA: 'prioridade_alta',     // 80-100
@@ -32,7 +187,7 @@ const PRIORITY_NE_STATES = new Set(['PE', 'BA', 'CE', 'AL', 'RN', 'PB', 'SE', 'P
 const SECONDARY_STATES = new Set(['SP', 'MG', 'RJ', 'ES', 'PR', 'SC', 'RS', 'DF', 'GO']);
 
 const SERVICE_ACTION_REGEX =
-  /\b(prestac[aã]o|servi[cç]o|servi[cç]os|execu[cç][aã]o|opera[cç][aã]o|manuten[cç][aã]o|monitoramento|inspe[cç][aã]o|inspe[cç][oõ]es|an[aá]lise|an[aá]lises|medi[cç][aã]o|medi[cç][oõ]es|amostragem|estudo|consultoria|auditoria|laudo|laudos|modelagem|invent[aá]rio|avalia[cç][aã]o|desobstru[cç][aã]o|hidrojateamento|limpeza|gerenciamento|destina[cç][aã]o|transporte|licenciamento|elabora[cç][aã]o|calibra[cç][aã]o|ensaio|teste)\b/i;
+  /\b(prestac[aã]o|servi[cç]o|servi[cç]os|execu[cç][aã]o|opera[cç][aã]o|manuten[cç][aã]o|monitoramento|inspe[cç][aã]o|inspe[cç][oõ]es|an[aá]lise|an[aá]lises|medi[cç][aã]o|medi[cç][oõ]es|amostragem|estudo|consultoria|auditoria|laudo|laudos|modelagem|invent[aá]rio|avalia[cç][aã]o|desobstru[cç][aã]o|desentupimento|hidrojateamento|limpeza|gerenciamento|destina[cç][aã]o|transporte|licenciamento|elabora[cç][aã]o|calibra[cç][aã]o|ensaio|teste|depura[cç][aã]o)\b/i;
 
 const PURE_PURCHASE_REGEX =
   /\b(aquisi[cç][aã]o|compra|fornecimento)\s+(exclusiv[ao]\s+)?(de\s+)?(equipamento|equipamentos|aparelho|aparelhos|caldeira|compressor|bomba|decibel[ií]metro|purificador|material|materiais|epi|epis|lixeira|saco|ve[ií]culo|autoclave|ar\s+condicionado|split|combust[ií]vel|gasolina|[aá]gua\s+mineral|garraf[aã]o|mobili[aá]rio|computador|notebook|pe[cç]as)/i;
@@ -167,11 +322,26 @@ function parseEstimatedNumeric(opp) {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+function findPageForTerm(docPages, rawTerm) {
+  if (!Array.isArray(docPages) || docPages.length === 0 || !rawTerm) return null;
+  const normTerm = normalizeMatchText(rawTerm);
+  if (!normTerm) return null;
+  const pattern = new RegExp(`(?<![a-z0-9])${escapeRegex(normTerm)}(?![a-z0-9])`, 'i');
+  for (const p of docPages) {
+    if (pattern.test(normalizeMatchText(p.text))) return p.page;
+  }
+  return null;
+}
+
 function evaluateSingleCompany(opp, companyId, services, weights) {
   const title = String(opp?.title || '');
   const objectText = String(opp?.object || '');
   const description = String(opp?.description || '');
-  const docExcerpt = String(opp?.extractedText || '');
+  const docPages = splitDocumentIntoPages(opp?.documentPages || opp?.extractedText || '');
+  const docExcerpt = docPages.map((p) => p.text).join('\n');
+  const docAnalysis = docPages.length > 0
+    ? analyzeOpportunityDocument(docPages, { documentName: opp?.documentName || 'Edital / Termo de Referência' })
+    : null;
   const originalCombined = [objectText, title, description, docExcerpt].filter(Boolean).join(' — ');
   const normalizedText = normalizeMatchText(originalCombined);
 
@@ -183,6 +353,7 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
 
   const injectionFlags = detectPromptInjection(originalCombined);
   const companyServices = services.filter((s) => s.enabled !== false && s.companyIds.includes(companyId));
+  const semanticScores = computeSemanticServiceSimilarity(normalizedText, companyServices);
 
   const matchedServiceIds = [];
   const matchedServiceNames = [];
@@ -193,16 +364,22 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
   const hasServiceVerb = SERVICE_ACTION_REGEX.test(originalCombined);
   const isPurePurchase = PURE_PURCHASE_REGEX.test(originalCombined) && !hasServiceVerb;
   const isGenericNrClause = GENERIC_NR_CLAUSE_REGEX.test(originalCombined);
+  const isLeisurePoolWater = /\bpiscina(?:s)?\b/i.test(originalCombined) && !/\b(ete|eta|efluente|esgoto)\b/i.test(originalCombined);
 
   for (const neg of GLOBAL_CONTEXTUAL_NEGATIVES) {
     if (findTermMatch(normalizedText, originalCombined, neg)) {
       contextualNegativeHits.push(neg);
     }
   }
+  if (isLeisurePoolWater) {
+    contextualNegativeHits.push('Tratamento de água de piscina recreativa (fora do escopo industrial/saneamento)');
+  }
 
   let primaryTermHits = 0;
   let synonymHits = 0;
   let catCodeHits = 0;
+  let semanticHits = 0;
+  let maxSemanticSimilarity = 0;
 
   for (const srv of companyServices) {
     let srvPrimary = 0;
@@ -210,6 +387,8 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
     let srvCat = 0;
     const srvEvidences = [];
     const srvNegs = [];
+    const semSim = semanticScores.get(srv.id) || 0;
+    if (semSim > maxSemanticSimilarity) maxSemanticSimilarity = semSim;
 
     for (const neg of srv.contextualNegatives || []) {
       if (findTermMatch(normalizedText, originalCombined, neg)) {
@@ -234,12 +413,13 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
       const m = findTermMatch(normalizedText, originalCombined, term);
       if (m) {
         srvPrimary += 1;
+        const foundPage = findPageForTerm(docPages, term);
         srvEvidences.push({
           service_id: srv.id,
           term,
           excerpt: m.excerpt,
-          document: docExcerpt ? 'Objeto / Termo de Referência' : 'Objeto do Edital',
-          page: null
+          document: foundPage ? (docAnalysis?.document_name || 'Termo de Referência') : docExcerpt ? 'Objeto / Termo de Referência' : 'Objeto do Edital',
+          page: foundPage
         });
       }
     }
@@ -249,30 +429,54 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
       if (m) {
         srvSyn += 1;
         if (srvEvidences.length < 4) {
+          const foundPage = findPageForTerm(docPages, syn);
           srvEvidences.push({
             service_id: srv.id,
             term: syn,
             excerpt: m.excerpt,
-            document: docExcerpt ? 'Objeto / Termo de Referência' : 'Objeto do Edital',
-            page: null
+            document: foundPage ? (docAnalysis?.document_name || 'Termo de Referência') : docExcerpt ? 'Objeto / Termo de Referência' : 'Objeto do Edital',
+            page: foundPage
           });
         }
       }
     }
 
-    const totalHits = srvPrimary + srvSyn + srvCat;
-    if (totalHits === 0) continue;
-
-    // Negativo contextual específico do serviço ou NR genérica em obra civil
+    const totalLexicalHits = srvPrimary + srvSyn + srvCat;
     const blockedByGenericNr = (srv.id === 'srv-nr13' || srv.id === 'srv-nr20') && isGenericNrClause;
+    const blockedByLeisure = srv.id === 'srv-saneamento' && isLeisurePoolWater;
 
-    if (srvNegs.length > 0 || blockedByGenericNr || isPurePurchase) {
+    // Camada Semântica complementar (quando lexical não encontrou termo exato, mas similaridade de cosseno é forte)
+    if (totalLexicalHits === 0) {
+      if (
+        semSim >= 0.24 &&
+        hasServiceVerb &&
+        !isPurePurchase &&
+        !blockedByGenericNr &&
+        !blockedByLeisure &&
+        srvNegs.length === 0 &&
+        contextualNegativeHits.length === 0
+      ) {
+        semanticHits += 1;
+        matchedServiceIds.push(srv.id);
+        matchedServiceNames.push(srv.name);
+        evidence.push({
+          service_id: srv.id,
+          term: `Similaridade semântica (${Math.round(semSim * 100)}%)`,
+          excerpt: originalCombined.slice(0, 160),
+          document: docPages.length > 0 ? (docAnalysis?.document_name || 'Termo de Referência') : 'Objeto do Edital',
+          page: docPages.length > 0 ? docPages[0].page : null
+        });
+      }
+      continue;
+    }
+
+    if (srvNegs.length > 0 || blockedByGenericNr || blockedByLeisure || isPurePurchase) {
       if (srvNegs.length > 0) contextualNegativeHits.push(...srvNegs);
       if (blockedByGenericNr) contextualNegativeHits.push('Menção genérica de NR em obra/serviço de outra natureza');
       if (isPurePurchase) contextualNegativeHits.push('Compra exclusiva de equipamento/material sem prestação de serviço');
 
       // Regra V2 Seção 8: não excluir silenciosamente quando há mistura ambígua de termo positivo forte + negativo
-      if (srvPrimary > 0 && hasServiceVerb && !blockedByGenericNr) {
+      if (srvPrimary > 0 && hasServiceVerb && !blockedByGenericNr && !blockedByLeisure) {
         ambiguousSignals.push(
           `Ambiguidade em "${srv.name}": termo técnico presente junto a sinal negativo (${srvNegs[0] || 'aquisição'}).`
         );
@@ -302,18 +506,27 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
     catCodeHits += srvCat;
   }
 
-  // Extrai requisitos e dados faltantes
-  const requirements = [];
+  // Extrai requisitos e dados faltantes (combinando regex rápido + análise documental paginada)
+  const reqSet = new Set();
   for (const req of REQUIREMENT_PATTERNS) {
     if (req.regex.test(originalCombined)) {
-      requirements.push(req.label);
+      reqSet.add(req.label);
     }
   }
+  if (docAnalysis) {
+    for (const r of docAnalysis.qualification_requirements) reqSet.add(r);
+    for (const a of docAnalysis.technical_attestations) reqSet.add(a);
+    for (const eq of docAnalysis.required_equipment) reqSet.add(`Equipamento exigido: ${eq}`);
+  }
+  const requirements = Array.from(reqSet);
 
   const missingData = [];
   const risks = [];
+  if (docAnalysis) {
+    for (const rk of docAnalysis.risks_and_impediments) risks.push(rk);
+  }
 
-  if (!docExcerpt && !(Array.isArray(opp?.attachments) && opp.attachments.length > 0)) {
+  if (!docAnalysis?.has_sufficient_scope && !(Array.isArray(opp?.attachments) && opp.attachments.length > 0)) {
     missingData.push('Termo de Referência / anexos do edital ainda não analisados integralmente.');
   }
   if (!opp?.clientCnpj) {
@@ -338,6 +551,7 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
     else if (primaryTermHits === 1 && synonymHits >= 1) adherenceRaw = 0.88;
     else if (primaryTermHits === 1) adherenceRaw = 0.80;
     else if (synonymHits >= 2) adherenceRaw = 0.72;
+    else if (semanticHits >= 1) adherenceRaw = Math.min(0.78, Math.max(0.62, maxSemanticSimilarity + 0.35));
     else adherenceRaw = 0.48;
 
     if (ambiguousSignals.length > 0 && primaryTermHits === 0) {
@@ -476,9 +690,19 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
     suggestedAction = 'ANALISE_COMERCIAL';
   }
 
+  const companyName = companyId === V2_COMPANIES.EXCELENCIA.id
+    ? V2_COMPANIES.EXCELENCIA.name
+    : V2_COMPANIES.VEELUEN.name;
+
+  const justification = blockedReason
+    ? `${companyName}: bloqueada (${blockedReason})`
+    : matchedServiceNames.length > 0
+      ? `${companyName}: ${totalScore} pts (${scoreBand}) com aderência em ${matchedServiceNames.join(', ')}${semanticHits > 0 && primaryTermHits === 0 ? ' (via correspondência semântica)' : ''}; confiança ${confidence}.`
+      : `${companyName}: baixa aderência técnica (${totalScore} pts) — nenhum serviço da taxonomia confirmado no objeto.`;
+
   return {
     company_id: companyId,
-    company_name: companyId === V2_COMPANIES.EXCELENCIA.id ? V2_COMPANIES.EXCELENCIA.name : V2_COMPANIES.VEELUEN.name,
+    company_name: companyName,
     service_ids: matchedServiceIds,
     service_names: matchedServiceNames,
     score: totalScore,
@@ -491,6 +715,9 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
       prazo: { score_0_1: Number(deadlineRaw.toFixed(2)), weight: w.prazo, points: Number((deadlineRaw * w.prazo).toFixed(1)) }
     },
     confidence,
+    justification,
+    semantic_similarity: Number(maxSemanticSimilarity.toFixed(4)),
+    document_analysis: docAnalysis,
     evidence,
     requirements,
     risks,
@@ -502,7 +729,7 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
     needs_human_review: needsHumanReview,
     suggested_action: suggestedAction,
     model_version: QUALIFICATION_MODEL_VERSION,
-    provider_used: 'lexical_deterministic'
+    provider_used: semanticHits > 0 ? 'hybrid_lexical_semantic' : 'lexical_deterministic'
   };
 }
 
@@ -547,6 +774,7 @@ export async function qualifyOpportunityWithEvidence(opp, options = {}) {
     id: opp?.id || null,
     object: opp?.object || opp?.title || '',
     description: opp?.description || '',
+    extractedText: typeof opp?.extractedText === 'string' ? opp.extractedText.slice(0, 2000) : '',
     state: opp?.state || '',
     estimatedValue: opp?.estimatedValue || '',
     endDate: opp?.endDate || '',
@@ -661,7 +889,7 @@ export function evaluateLabeledDataset(labeledItems = [], options = {}) {
 
   const stats = {};
   for (const cid of companies) {
-    stats[cid] = { tp: 0, fp: 0, fn: 0, tn: 0, falsePositives: [], falseNegatives: [] };
+    stats[cid] = { tp: 0, fp: 0, fn: 0, tn: 0, semanticMatches: 0, falsePositives: [], falseNegatives: [] };
   }
 
   for (const item of Array.isArray(labeledItems) ? labeledItems : []) {
@@ -672,14 +900,17 @@ export function evaluateLabeledDataset(labeledItems = [], options = {}) {
       const compRes = res.byCompany[cid];
       const predictedPos = compRes.service_ids.length > 0 && compRes.score >= threshold;
       const expectedPos = expected.has(cid);
+      if (predictedPos && compRes.provider_used === 'hybrid_lexical_semantic') {
+        stats[cid].semanticMatches += 1;
+      }
 
       if (predictedPos && expectedPos) stats[cid].tp += 1;
       else if (predictedPos && !expectedPos) {
         stats[cid].fp += 1;
-        stats[cid].falsePositives.push({ id: item.id, object: item.object, score: compRes.score, services: compRes.service_ids });
+        stats[cid].falsePositives.push({ id: item.id, object: item.object, score: compRes.score, services: compRes.service_ids, provider: compRes.provider_used });
       } else if (!predictedPos && expectedPos) {
         stats[cid].fn += 1;
-        stats[cid].falseNegatives.push({ id: item.id, object: item.object, score: compRes.score, services: compRes.service_ids });
+        stats[cid].falseNegatives.push({ id: item.id, object: item.object, score: compRes.score, services: compRes.service_ids, semanticSimilarity: compRes.semantic_similarity });
       } else {
         stats[cid].tn += 1;
       }
@@ -695,6 +926,7 @@ export function evaluateLabeledDataset(labeledItems = [], options = {}) {
       fp: s.fp,
       fn: s.fn,
       tn: s.tn,
+      semanticMatches: s.semanticMatches || 0,
       precision: Number((precision * 100).toFixed(2)),
       recall: Number((recall * 100).toFixed(2)),
       f1: Number((f1 * 100).toFixed(2)),
@@ -713,6 +945,7 @@ export function evaluateLabeledDataset(labeledItems = [], options = {}) {
     fp: stats['excelencia-ambiental'].fp + stats['veeluen-solutions'].fp,
     fn: stats['excelencia-ambiental'].fn + stats['veeluen-solutions'].fn,
     tn: stats['excelencia-ambiental'].tn + stats['veeluen-solutions'].tn,
+    semanticMatches: stats['excelencia-ambiental'].semanticMatches + stats['veeluen-solutions'].semanticMatches,
     falsePositives: [],
     falseNegatives: []
   };

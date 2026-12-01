@@ -19,8 +19,8 @@ import { matchesCompanyScope } from '../services/authAccessService';
 import { ExportReportService } from '../services/exportReportService';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import { isFeatureEnabled } from '../config/featureFlags';
-import { qualifyOpportunitySync } from '../services/v2/qualificationEngineV2';
-import { V2_TAXONOMY_UPDATED_EVENT } from '../services/v2/taxonomyService';
+import { qualifyOpportunitySync, SCORE_BANDS } from '../services/v2/qualificationEngineV2';
+import { taxonomyService, V2_TAXONOMY_UPDATED_EVENT } from '../services/v2/taxonomyService';
 import {
   reviewQueueService,
   V2_REVIEW_QUEUE_UPDATED_EVENT
@@ -81,6 +81,9 @@ export default function OpportunitiesView({
     return 'ALL';
   });
   const [decisionFilter, setDecisionFilter] = useState('ALL');
+  const [filterService, setFilterService] = useState('ALL');
+  const [filterScoreBand, setFilterScoreBand] = useState('ALL');
+  const [filterKind, setFilterKind] = useState('ALL');
   const [dateField, setDateField] = useState('endDate'); // 'endDate' | 'publishDate'
   const [datePreset, setDatePreset] = useState('ALL'); // 'ALL' | 'TODAY' | 'NEXT_7' | 'NEXT_15' | 'NEXT_30' | 'LAST_7' | 'CUSTOM'
   const [dateFrom, setDateFrom] = useState('');
@@ -206,6 +209,9 @@ export default function OpportunitiesView({
     setFilterPortal('ALL');
     setFilterState('ALL');
     setDecisionFilter('ALL');
+    setFilterService('ALL');
+    setFilterScoreBand('ALL');
+    setFilterKind('ALL');
     setDatePreset('ALL');
     setDateFrom('');
     setDateTo('');
@@ -226,6 +232,17 @@ export default function OpportunitiesView({
   // Editais descartados ficam ocultos de todas as buscas padrão e contagens ativas
   const activeScopedOpportunities = scopedOpportunities.filter((item) => !isDiscarded(item));
   const discardedCount = scopedOpportunities.length - activeScopedOpportunities.length;
+
+  void v2RevisionTick;
+  const v2TaxonomyServices = qualificationV2Enabled
+    ? taxonomyService.listServices({ onlyEnabled: true })
+    : [];
+  const qualificationById = new Map();
+  if (qualificationV2Enabled) {
+    for (const item of scopedOpportunities) {
+      qualificationById.set(item.id, qualifyOpportunitySync(item));
+    }
+  }
 
   const fromTs = dateFrom ? OpportunityRepository.parseDateToTimestamp(dateFrom) : null;
   const toTs = dateTo ? OpportunityRepository.parseDateToTimestamp(dateTo) : null;
@@ -289,8 +306,27 @@ export default function OpportunitiesView({
     if (decisionFilter === 'REVISAO' && qualificationV2Enabled) {
       const reviewRecord = reviewQueueService.getReview(item.id);
       if (reviewRecord && reviewRecord.status !== 'pending') return false;
-      const qual = qualifyOpportunitySync(item);
+      const qual = qualificationById.get(item.id) || qualifyOpportunitySync(item);
       if (!qual.needsHumanReview) return false;
+    }
+
+    if (qualificationV2Enabled && filterService !== 'ALL') {
+      const qual = qualificationById.get(item.id) || qualifyOpportunitySync(item);
+      const matchedIds = [
+        ...(qual.byCompany?.['excelencia-ambiental']?.service_ids || []),
+        ...(qual.byCompany?.['veeluen-solutions']?.service_ids || [])
+      ];
+      if (!matchedIds.includes(filterService)) return false;
+    }
+
+    if (qualificationV2Enabled && filterScoreBand !== 'ALL') {
+      const qual = qualificationById.get(item.id) || qualifyOpportunitySync(item);
+      if (qual.primary?.score_band !== filterScoreBand) return false;
+    }
+
+    if (filterKind !== 'ALL') {
+      const itemKind = String(item.kind || (String(item.modality || '').toLowerCase().includes('dispensa') ? 'DISPENSA' : 'EDITAL')).toUpperCase();
+      if (itemKind !== filterKind) return false;
     }
 
     // Filtro por intervalo de datas (Encerramento ou Publicação)
@@ -590,6 +626,48 @@ export default function OpportunitiesView({
             <option value="ANALISE">Em análise</option>
             <option value="DESCARTADOS">Descartados / Ocultos ({discardedCount})</option>
           </select>
+
+          {qualificationV2Enabled && (
+            <>
+              <select
+                className="v-select v-select-inline"
+                value={filterService}
+                onChange={(e) => setFilterService(e.target.value)}
+                aria-label="Filtrar por serviço da taxonomia V2"
+              >
+                <option value="ALL">Todos os serviços (V2)</option>
+                {v2TaxonomyServices.map((srv) => (
+                  <option key={srv.id} value={srv.id}>
+                    {srv.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="v-select v-select-inline"
+                value={filterScoreBand}
+                onChange={(e) => setFilterScoreBand(e.target.value)}
+                aria-label="Filtrar por faixa de score V2"
+              >
+                <option value="ALL">Todas as faixas de score</option>
+                <option value={SCORE_BANDS.PRIORIDADE_ALTA}>Prioridade alta (80–100)</option>
+                <option value={SCORE_BANDS.ANALISE_COMERCIAL}>Análise comercial (60–79)</option>
+                <option value={SCORE_BANDS.REVISAO}>Revisão necessária (40–59)</option>
+                <option value={SCORE_BANDS.BAIXA_ADERENCIA}>Baixa aderência (&lt;40)</option>
+              </select>
+
+              <select
+                className="v-select v-select-inline"
+                value={filterKind}
+                onChange={(e) => setFilterKind(e.target.value)}
+                aria-label="Filtrar por tipo de contratação"
+              >
+                <option value="ALL">Todos os tipos</option>
+                <option value="EDITAL">Edital / Pregão</option>
+                <option value="DISPENSA">Dispensa</option>
+              </select>
+            </>
+          )}
         </div>
 
         <div className="v-date-filter-row">
@@ -729,17 +807,41 @@ export default function OpportunitiesView({
 
                       <td>
                         <div className="opp-cell-stack">
-                          <span
-                            className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`}
-                            style={{ width: 'fit-content' }}
-                            title={opp.recommendedCompany || 'Veeluen Solutions'}
-                          >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                             <span
-                              className="v-dot"
-                              style={{ background: isExcel ? 'var(--company-excelencia)' : 'var(--company-veeluen)' }}
-                            />
-                            {isExcel ? 'Excelência' : 'Veeluen'}
-                          </span>
+                              className={`v-tag ${isExcel ? 'v-tag-excelencia' : 'v-tag-veeluen'}`}
+                              style={{ width: 'fit-content' }}
+                              title={opp.recommendedCompany || 'Veeluen Solutions'}
+                            >
+                              <span
+                                className="v-dot"
+                                style={{ background: isExcel ? 'var(--company-excelencia)' : 'var(--company-veeluen)' }}
+                              />
+                              {isExcel ? 'Excelência' : 'Veeluen'}
+                            </span>
+                            {qualificationV2Enabled && (() => {
+                              const qual = qualificationById.get(opp.id);
+                              if (!qual) return null;
+                              const sc = qual.primary?.score ?? 0;
+                              const bandCls = sc >= 80 ? 'v-tag-success' : sc >= 60 ? 'v-tag-info' : sc >= 40 ? 'v-tag-warning' : '';
+                              return (
+                                <>
+                                  <span
+                                    className={`v-tag ${bandCls} tabular`}
+                                    style={{ fontSize: '0.67rem' }}
+                                    title={qual.primary?.justification || `Score V2: ${sc}/100`}
+                                  >
+                                    {sc} pts
+                                  </span>
+                                  {qual.appliesToBothCompanies && (
+                                    <span className="v-tag v-tag-info" style={{ fontSize: '0.66rem' }}>
+                                      Ambas
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </div>
                           <span className="opp-service-sub" title={opp.primaryService}>{opp.primaryService}</span>
                         </div>
                       </td>

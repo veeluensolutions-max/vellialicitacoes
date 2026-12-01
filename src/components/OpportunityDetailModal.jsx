@@ -68,6 +68,8 @@ export default function OpportunityDetailModal({
   const [reviewRecord, setReviewRecord] = useState(null);
   const [reviewJustification, setReviewJustification] = useState('');
   const [reviewFeedback, setReviewFeedback] = useState('');
+  const [trAnalysisText, setTrAnalysisText] = useState('');
+  const [showDocAnalyzer, setShowDocAnalyzer] = useState(false);
 
   // Estado dos anexos oficiais (PDF/TR) e itens do PNCP
   const [officialDetails, setOfficialDetails] = useState(null);
@@ -93,6 +95,8 @@ export default function OpportunityDetailModal({
         setReviewRecord(existingRev);
         setReviewJustification(existingRev?.justification || '');
         setReviewFeedback('');
+        setTrAnalysisText('');
+        setShowDocAnalyzer(false);
       }
     }
   }, [isOpen, opportunityId, opportunity]);
@@ -450,6 +454,7 @@ export default function OpportunityDetailModal({
             const qual = qualifyOpportunitySync({
               ...opp,
               attachments,
+              extractedText: trAnalysisText || opp.extractedText || '',
               isExpired
             });
             const primary = qual.primary;
@@ -534,20 +539,84 @@ export default function OpportunityDetailModal({
                   ))}
                 </div>
 
+                {primary.justification && (
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '0 0 10px 0', lineHeight: 1.45 }}>
+                    {primary.justification}
+                  </p>
+                )}
+
                 {primary.evidence.length > 0 && (
                   <div style={{ marginBottom: '10px' }}>
                     <div style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: '4px', color: 'var(--text-secondary)' }}>
                       Evidências literais extraídas
                     </div>
                     <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '0.76rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      {primary.evidence.slice(0, 4).map((ev, idx) => (
+                      {primary.evidence.slice(0, 5).map((ev, idx) => (
                         <li key={`${ev.term}-${idx}`}>
-                          <strong>{ev.term}</strong> ({ev.document}): "{ev.excerpt}"
+                          <strong>{ev.term}</strong> ({ev.document}{ev.page ? ` • Pág. ${ev.page}` : ''}): "{ev.excerpt}"
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
+
+                {primary.document_analysis && primary.document_analysis.pages_analyzed > 0 && (
+                  <div
+                    style={{
+                      marginBottom: '10px',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-default)',
+                      fontSize: '0.75rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px'
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                      Análise Documental Estruturada ({primary.document_analysis.pages_analyzed} página(s) analisada(s))
+                    </div>
+                    {primary.document_analysis.required_equipment.length > 0 && (
+                      <div><strong>Equipamentos exigidos:</strong> {primary.document_analysis.required_equipment.join('; ')}</div>
+                    )}
+                    {primary.document_analysis.technical_attestations.length > 0 && (
+                      <div><strong>Atestados / Acervo:</strong> {primary.document_analysis.technical_attestations.join('; ')}</div>
+                    )}
+                    {primary.document_analysis.execution_location && (
+                      <div><strong>Local de execução:</strong> {primary.document_analysis.execution_location}</div>
+                    )}
+                    {primary.document_analysis.execution_deadline && (
+                      <div><strong>Prazo / Vigência:</strong> {primary.document_analysis.execution_deadline}</div>
+                    )}
+                    {primary.document_analysis.payment_terms && (
+                      <div><strong>Pagamento:</strong> {primary.document_analysis.payment_terms}</div>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    className="v-btn v-btn-ghost v-btn-sm"
+                    onClick={() => setShowDocAnalyzer((v) => !v)}
+                  >
+                    <FileText size={12} />
+                    <span>{showDocAnalyzer ? 'Ocultar analisador de Termo de Referência' : 'Analisar texto do Edital / Termo de Referência (IA)'}</span>
+                  </button>
+                  {showDocAnalyzer && (
+                    <div style={{ marginTop: '8px' }}>
+                      <textarea
+                        className="v-input"
+                        rows={4}
+                        style={{ fontSize: '0.76rem', width: '100%', resize: 'vertical' }}
+                        placeholder="Cole aqui trechos do Termo de Referência / Edital (aceita marcadores '--- Página 4 ---') para extração estruturada de equipamentos, atestados, prazos, riscos e citações por página..."
+                        value={trAnalysisText}
+                        onChange={(e) => setTrAnalysisText(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </div>
 
                 {primary.missing_data.length > 0 && (
                   <div style={{ marginBottom: '10px' }}>

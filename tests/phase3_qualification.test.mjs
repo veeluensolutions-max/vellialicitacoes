@@ -1,8 +1,8 @@
 /**
  * VELLIA LICITAÇÕES V2 — SUÍTE DE TESTES AUTOMATIZADOS DA FASE 3
- * Taxonomia editável, deduplicação conservadora, qualificação com evidência em 5 dimensões,
- * proteção contra prompt injection, fallback lexical de IA, cache por hash/versão,
- * fila de revisão humana e avaliação real de Precisão/Recall/F1 em 108 exemplos rotulados (fixture).
+ * Taxonomia editável, deduplicação conservadora, qualificação híbrida lexical+semântica em 5 dimensões,
+ * análise documental paginada (Edital/TR), adaptador LLM opcional com anti-SSRF, proteção contra prompt injection,
+ * cache por hash/versão, fila de revisão humana e avaliação real de Precisão/Recall/F1 em 120 exemplos rotulados (fixture).
  */
 
 import test from 'node:test';
@@ -29,6 +29,11 @@ import {
   evaluateLabeledDataset,
   clearQualificationCache
 } from '../src/services/v2/qualificationEngineV2.js';
+import {
+  analyzeOpportunityDocument,
+  splitDocumentIntoPages,
+  createOptionalLlmProvider
+} from '../src/services/v2/documentAnalysisService.js';
 import { ReviewQueueService, REVIEW_STATUS } from '../src/services/v2/reviewQueueService.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -236,20 +241,179 @@ test('Fila de revisão humana exige justificativa ao ajustar/rejeitar e persiste
 });
 
 // ============================================================================
-// 4. BENCHMARK REAL DE PRECISÃO, RECALL E F1 EM 108 EXEMPLOS ROTULADOS (FIXTURE)
+// 4. CLASSIFICAÇÃO SEMÂNTICA, ANÁLISE DOCUMENTAL PAGINADA E ADAPTADOR LLM ANTI-SSRF
 // ============================================================================
 
-test('Benchmark rotulado (108 exemplos em fixture): Precisão >= 85% e Recall >= 80% por empresa', () => {
+test('Classificação híbrida lexical+semântica: captura paráfrases técnicas e bloqueia piscina recreativa / compra pura', () => {
+  // Paráfrase sem termo lexical exato da taxonomia -> capturada pela camada semântica
+  const paraphrased = qualifyOpportunitySync({
+    id: 'sem-1',
+    state: 'PE',
+    daysLeft: 14,
+    estimatedValue: 'R$ 320.000,00',
+    object: 'Serviços técnicos de operação e manutenção de estação elevatória para depuração de águas residuárias em sistema de lodo ativado.'
+  });
+  const ve = paraphrased.byCompany['veeluen-solutions'];
+  assert.equal(ve.provider_used, 'hybrid_lexical_semantic');
+  assert.ok(ve.service_ids.includes('srv-saneamento'));
+  assert.ok(ve.score >= 60, `Esperado score >= 60 na correspondência semântica, obtido ${ve.score}`);
+  assert.ok(ve.semantic_similarity >= 0.24);
+  assert.ok(ve.justification.includes('correspondência semântica'));
+
+  // Negativo contextual: tratamento de água de piscina recreativa NÃO deve casar com Veeluen
+  const pool = qualifyOpportunitySync({
+    id: 'neg-pool',
+    state: 'PE',
+    daysLeft: 15,
+    estimatedValue: 'R$ 80.000,00',
+    object: 'Prestação de serviços de tratamento químico e manutenção de água de piscina recreativa em clube municipal.'
+  });
+  assert.equal(pool.byCompany['veeluen-solutions'].service_ids.length, 0);
+  assert.ok(pool.byCompany['veeluen-solutions'].score < 40);
+});
+
+test('Análise documental paginada (Edital/TR): extrai equipamentos, atestados, local, prazo, pagamento, riscos e página exata nas evidências', () => {
+  const sampleTr = [
+    '--- Página 1 ---',
+    'Objeto: Contratação de laboratório acreditado ISO/IEC 17025 para amostragem isocinética em chaminés industriais.',
+    'Local de execução: Complexo Industrial Portuário de Suape - Ipojuca/PE.',
+    'Prazo de execução: 12 (doze) meses corridos a partir da ordem de serviço.',
+    '--- Página 4 ---',
+    'Habilitação Técnica: exigir atestado de capacidade técnica (CAT emitida pelo CREA) com quantitativo mínimo de 50% do objeto.',
+    'Equipamentos obrigatórios: amostrador isocinético com tubo de pitot e analisador de gases de combustão calibrado RBC.',
+    '--- Página 7 ---',
+    'Condições de pagamento: faturamento por medição mensal em até 30 dias após nota fiscal atestada.',
+    'Cláusulas restritivas: visita técnica obrigatória e vedada a participação de empresas em consórcio.'
+  ].join('\n');
+
+  const pages = splitDocumentIntoPages(sampleTr);
+  assert.equal(pages.length, 3);
+  assert.deepEqual(pages.map((p) => p.page), [1, 4, 7]);
+
+  const docAnalysis = analyzeOpportunityDocument(sampleTr, { documentName: 'TR-Suape-2026.pdf' });
+  assert.equal(docAnalysis.pages_analyzed, 3);
+  assert.equal(docAnalysis.has_sufficient_scope, true);
+  assert.ok(docAnalysis.execution_location?.includes('Suape'));
+  assert.ok(docAnalysis.execution_deadline?.includes('12'));
+  assert.ok(docAnalysis.payment_terms?.includes('30 dias'));
+  assert.ok(docAnalysis.technical_attestations.length >= 2);
+  assert.ok(docAnalysis.required_equipment.length >= 2);
+  assert.ok(docAnalysis.risks_and_impediments.some((r) => /visita/i.test(r)));
+  assert.ok(docAnalysis.risks_and_impediments.some((r) => /consórcio/i.test(r)));
+  assert.ok(docAnalysis.evidence_citations.some((c) => c.page === 4 && c.topic === 'equipamento'));
+  assert.ok(docAnalysis.evidence_citations.some((c) => c.page === 7 && c.topic === 'risco_impedimento'));
+
+  // Integrado ao motor de qualificação: preenche page real nas evidências e incorpora requisitos/riscos
+  const qual = qualifyOpportunitySync({
+    id: 'tr-doc-1',
+    state: 'PE',
+    daysLeft: 18,
+    estimatedValue: 'R$ 380.000,00',
+    object: 'Serviço técnico especializado ambiental conforme Termo de Referência anexo.',
+    documentName: 'TR-Suape-2026.pdf',
+    extractedText: sampleTr
+  });
+  const ex = qual.byCompany['excelencia-ambiental'];
+  assert.ok(ex.service_ids.includes('srv-emissoes-atmosfericas'));
+  assert.ok(ex.evidence.some((e) => e.page === 1), 'Evidência lexical deve citar página 1 do TR');
+  assert.ok(ex.document_analysis?.pages_analyzed === 3);
+  assert.ok(ex.requirements.some((r) => /Equipamento exigido:/i.test(r)));
+  assert.ok(ex.risks.some((r) => /consórcio/i.test(r)));
+});
+
+test('Adaptador LLM opcional: bloqueia SSRF em IP privado, delimita texto não confiável e valida saída JSON', async () => {
+  clearQualificationCache();
+
+  // 1. Rejeita URLs locais / metadados cloud (anti-SSRF)
+  assert.throws(
+    () => createOptionalLlmProvider({ endpoint: 'http://127.0.0.1:8080/v1/chat', apiKey: 'test-key' }),
+    /anti-SSRF/i
+  );
+  assert.throws(
+    () => createOptionalLlmProvider({ endpoint: 'http://169.254.169.254/latest/meta-data', apiKey: 'test-key' }),
+    /anti-SSRF/i
+  );
+
+  // 2. Com fetch simulado em endpoint HTTPS público: verifica delimitador anti-prompt-injection e merge seguro
+  let capturedBody = null;
+  const mockProvider = createOptionalLlmProvider({
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+    apiKey: 'fake-unit-test-token',
+    maxInputChars: 500,
+    fetchImpl: async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  company_id: 'excelencia-ambiental',
+                  service_ids: ['srv-emissoes-atmosfericas'],
+                  score: 88,
+                  score_components: {
+                    aderencia_tecnica: { score_0_1: 0.95, weight: 40, points: 38 },
+                    capacidade_habilitacao: { score_0_1: 0.8, weight: 20, points: 16 },
+                    logistica: { score_0_1: 1.0, weight: 15, points: 15 },
+                    economia: { score_0_1: 0.9, weight: 15, points: 13.5 },
+                    prazo: { score_0_1: 0.55, weight: 10, points: 5.5 }
+                  },
+                  confidence: 'alta',
+                  evidence: [{ term: 'amostragem isocinética', excerpt: 'amostragem isocinética em chaminés', document: 'Objeto', page: 1 }],
+                  requirements: ['ISO/IEC 17025'],
+                  risks: [],
+                  missing_data: [],
+                  suggested_action: 'PRIORIZAR_ANALISE_CONCORRER',
+                  justification: 'Alta aderência técnica validada via IA.'
+                })
+              }
+            }
+          ]
+        })
+      };
+    }
+  });
+
+  // Mesmo com LLM sugerindo PRIORIZAR, se o prazo estiver encerrado o bloqueio determinístico prevalece!
+  const res = await qualifyOpportunityWithEvidence(
+    {
+      id: 'llm-expired-1',
+      state: 'PE',
+      daysLeft: -3,
+      isExpired: true,
+      object: 'Amostragem isocinética em chaminés industriais.'
+    },
+    { bypassCache: true, llmProvider: mockProvider }
+  );
+
+  assert.equal(res.fallbackUsed, false);
+  assert.ok(capturedBody?.messages?.[1]?.content?.includes('<UNTRUSTED_TENDER_DOCUMENT>'));
+  assert.equal(res.byCompany['excelencia-ambiental'].provider_used, 'llm_validated');
+  assert.equal(res.byCompany['excelencia-ambiental'].suggested_action, 'BLOQUEADA_NAO_CONCORRER');
+  assert.ok(res.byCompany['excelencia-ambiental'].blocked_reason);
+});
+
+// ============================================================================
+// 5. BENCHMARK REAL DE PRECISÃO, RECALL E F1 EM 120 EXEMPLOS ROTULADOS (FIXTURE)
+// ============================================================================
+
+test('Benchmark rotulado (120 exemplos em fixture): Precisão >= 85%, Recall >= 80%, F1 >= 82% por empresa e camada semântica ativa', () => {
   assert.equal(labeledFixture.isTestFixtureOnly, true);
   assert.ok(labeledFixture.items.length >= 100, `Mínimo 100 exemplos; atual: ${labeledFixture.items.length}`);
+  assert.equal(labeledFixture.items.length, 120);
 
   const report = evaluateLabeledDataset(labeledFixture.items, { positiveThreshold: 45 });
 
   const exc = report.byCompany['excelencia-ambiental'];
   const vee = report.byCompany['veeluen-solutions'];
 
+  assert.ok(report.overall.semanticMatches >= 4, `Esperado >= 4 correspondências semânticas; obtido: ${report.overall.semanticMatches}`);
   assert.ok(exc.precision >= 85, `Precisão Excelência abaixo de 85%: ${exc.precision}% (FPs: ${JSON.stringify(exc.falsePositives)})`);
   assert.ok(exc.recall >= 80, `Recall Excelência abaixo de 80%: ${exc.recall}% (FNs: ${JSON.stringify(exc.falseNegatives)})`);
+  assert.ok(exc.f1 >= 82, `F1 Excelência abaixo de 82%: ${exc.f1}%`);
   assert.ok(vee.precision >= 85, `Precisão Veeluen abaixo de 85%: ${vee.precision}% (FPs: ${JSON.stringify(vee.falsePositives)})`);
   assert.ok(vee.recall >= 80, `Recall Veeluen abaixo de 80%: ${vee.recall}% (FNs: ${JSON.stringify(vee.falseNegatives)})`);
+  assert.ok(vee.f1 >= 82, `F1 Veeluen abaixo de 82%: ${vee.f1}%`);
 });

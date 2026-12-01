@@ -7,16 +7,21 @@ import {
   Globe2,
   Send,
   XCircle,
-  RotateCcw
+  RotateCcw,
+  Sliders
 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
 import { matchesCompanyScope } from '../services/authAccessService';
 import { SERVICE_CATALOG } from '../services/semanticEngine';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
+import { isFeatureEnabled } from '../config/featureFlags';
+import { taxonomyService, V2_TAXONOMY_UPDATED_EVENT } from '../services/v2/taxonomyService';
+import { qualifyOpportunitySync } from '../services/v2/qualificationEngineV2';
 import PncpIntegrationModal from './PncpIntegrationModal';
 import OpportunityDetailModal from './OpportunityDetailModal';
 import MorningDigestModal from './MorningDigestModal';
+import TaxonomyManagerModal from './TaxonomyManagerModal';
 
 export default function RadarConsolidatedView({
   onNavigateToOpportunities,
@@ -24,9 +29,12 @@ export default function RadarConsolidatedView({
   searchQuery = '',
   permissions = null
 }) {
+  const qualificationV2Enabled = isFeatureEnabled('v2QualificationEngine');
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [isPncpModalOpen, setIsPncpModalOpen] = useState(false);
   const [isDigestModalOpen, setIsDigestModalOpen] = useState(false);
+  const [isTaxonomyModalOpen, setIsTaxonomyModalOpen] = useState(false);
+  const [taxonomyTick, setTaxonomyTick] = useState(0);
   const [selectedDetailId, setSelectedDetailId] = useState(null);
   const [lastDiscarded, setLastDiscarded] = useState(null);
 
@@ -41,9 +49,14 @@ export default function RadarConsolidatedView({
 
   useEffect(() => {
     const unsub = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, reloadData);
-    return unsub;
+    const unsubTax = EventBus.subscribe(V2_TAXONOMY_UPDATED_EVENT, () => setTaxonomyTick((t) => t + 1));
+    return () => {
+      if (typeof unsub === 'function') unsub();
+      if (typeof unsubTax === 'function') unsubTax();
+    };
   }, []);
 
+  void taxonomyTick;
   // Oculta editais descartados de todas as visões e contagens do Radar
   const nonDiscardedOpportunities = opportunities.filter(
     (o) => !OpportunityRepository.isDiscardedItem(o)
@@ -52,8 +65,38 @@ export default function RadarConsolidatedView({
     ? nonDiscardedOpportunities.filter((o) => matchesCompanyScope(o, lockedScope))
     : nonDiscardedOpportunities;
 
-  const veeluenServices = SERVICE_CATALOG.filter(s => s.company === 'Veeluen Solutions');
-  const excelenciaServices = SERVICE_CATALOG.filter(s => s.company === 'Excelência Ambiental');
+  const v2EnabledServices = qualificationV2Enabled
+    ? taxonomyService.listServices({ onlyEnabled: true })
+    : [];
+
+  const veeluenServices = qualificationV2Enabled
+    ? v2EnabledServices
+        .filter((s) => s.companyIds.includes('veeluen-solutions'))
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          keywords: [...(s.terms || []), ...(s.synonyms || [])],
+          technicalDescription: s.notes || `Termos: ${(s.terms || []).slice(0, 4).join(', ')}`
+        }))
+    : SERVICE_CATALOG.filter((s) => s.company === 'Veeluen Solutions');
+
+  const excelenciaServices = qualificationV2Enabled
+    ? v2EnabledServices
+        .filter((s) => s.companyIds.includes('excelencia-ambiental'))
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          keywords: [...(s.terms || []), ...(s.synonyms || [])],
+          technicalDescription: s.notes || `Termos: ${(s.terms || []).slice(0, 4).join(', ')}`
+        }))
+    : SERVICE_CATALOG.filter((s) => s.company === 'Excelência Ambiental');
+
+  const qualificationByOppId = new Map();
+  if (qualificationV2Enabled) {
+    for (const opp of scopedOpportunities) {
+      qualificationByOppId.set(opp.id, qualifyOpportunitySync(opp));
+    }
+  }
 
   const matchesSearch = (opp) => {
     const q = (searchQuery || '').trim().toLowerCase();
@@ -68,12 +111,18 @@ export default function RadarConsolidatedView({
     );
   };
 
-  const veeluenOpps = scopedOpportunities.filter(
-    o => ((o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany) && matchesSearch(o)
-  );
-  const excelenciaOpps = scopedOpportunities.filter(
-    o => (o.recommendedCompany || '').toLowerCase().includes('excel') && matchesSearch(o)
-  );
+  const veeluenOpps = scopedOpportunities.filter((o) => {
+    if (!matchesSearch(o)) return false;
+    const qual = qualificationByOppId.get(o.id);
+    if (qual?.matchedCompanies?.includes('veeluen-solutions')) return true;
+    return (o.recommendedCompany || '').toLowerCase().includes('veeluen') || !o.recommendedCompany;
+  });
+  const excelenciaOpps = scopedOpportunities.filter((o) => {
+    if (!matchesSearch(o)) return false;
+    const qual = qualificationByOppId.get(o.id);
+    if (qual?.matchedCompanies?.includes('excelencia-ambiental')) return true;
+    return (o.recommendedCompany || '').toLowerCase().includes('excel');
+  });
 
   const isParticipating = (opp) => {
     return opp.decision === 'GO' || opp.status === 'Participando' || opp.status === 'Interessante' || opp.status === 'Go';
@@ -84,11 +133,21 @@ export default function RadarConsolidatedView({
 
   const countByService = (companyOpps, service) => {
     const sName = service.name.toLowerCase();
-    return companyOpps.filter(opp => {
+    return companyOpps.filter((opp) => {
+      if (qualificationV2Enabled) {
+        const qual = qualificationByOppId.get(opp.id);
+        if (qual) {
+          const allMatchedIds = [
+            ...(qual.byCompany?.['excelencia-ambiental']?.service_ids || []),
+            ...(qual.byCompany?.['veeluen-solutions']?.service_ids || [])
+          ];
+          if (allMatchedIds.includes(service.id)) return true;
+        }
+      }
       const primary = (opp.primaryService || '').toLowerCase();
       const obj = (opp.object || '').toLowerCase();
       if (primary === sName || primary.includes(sName)) return true;
-      return (service.keywords || []).some(kw => obj.includes(kw.toLowerCase()));
+      return (service.keywords || []).some((kw) => obj.includes(kw.toLowerCase()));
     }).length;
   };
 
@@ -195,6 +254,17 @@ export default function RadarConsolidatedView({
         </div>
 
         <div className="v-actions">
+          {qualificationV2Enabled && canDecide && (
+            <button
+              type="button"
+              className="v-btn v-btn-secondary"
+              onClick={() => setIsTaxonomyModalOpen(true)}
+              title="Editar taxonomia de serviços, sinônimos, negativos contextuais e pesos por empresa"
+            >
+              <Sliders size={14} strokeWidth={1.8} />
+              <span>Taxonomia &amp; Pesos</span>
+            </button>
+          )}
           <button
             type="button"
             className="v-btn v-btn-secondary"
@@ -504,6 +574,13 @@ export default function RadarConsolidatedView({
         opportunities={scopedOpportunities}
         companyScope={effectiveScope}
       />
+
+      {qualificationV2Enabled && (
+        <TaxonomyManagerModal
+          isOpen={isTaxonomyModalOpen}
+          onClose={() => setIsTaxonomyModalOpen(false)}
+        />
+      )}
     </div>
   );
 }
