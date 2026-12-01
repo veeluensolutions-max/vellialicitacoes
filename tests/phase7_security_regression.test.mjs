@@ -534,6 +534,18 @@ test('Code Review Hardening — SupabaseClient JWT, RBAC em authAccessService e 
   assert.equal(client.hasAuthenticatedJwt(), false);
   assert.equal(client.getHeaders().Authorization, 'Bearer anon-key-public');
 
+  // Nova Secret API Key do Supabase (sb_secret_*) deve trafegar apenas em apikey (sem Authorization Bearer)
+  client.saveConfig('https://example.supabase.co', 'sb_secret_test_only_not_a_jwt', { persistToBrowser: false });
+  const secretHeaders = client.getHeaders();
+  assert.equal(secretHeaders.apikey, 'sb_secret_test_only_not_a_jwt');
+  assert.equal('Authorization' in secretHeaders, false);
+
+  // Chave service_role JWT legada (eyJ...) continua enviando apikey + Authorization Bearer
+  client.saveConfig('https://example.supabase.co', 'eyJhbGciOiJIUzI1NiJ9.payload.sig', { persistToBrowser: false });
+  const legacyHeaders = client.getHeaders();
+  assert.equal(legacyHeaders.apikey, 'eyJhbGciOiJIUzI1NiJ9.payload.sig');
+  assert.equal(legacyHeaders.Authorization, 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig');
+
   // Simetria de matchesCompanyScope para oportunidade sem empresa atribuída
   assert.equal(matchesCompanyScope({ recommendedCompany: '' }, 'veeluen-solutions'), false);
   assert.equal(matchesCompanyScope({ recommendedCompany: '' }, 'excelencia-ambiental'), false);

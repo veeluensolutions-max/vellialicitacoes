@@ -102,13 +102,22 @@ export class SupabaseClient {
   }
 
   getHeaders(customHeaders = {}) {
-    const bearerToken = this.accessToken || this.config.anonKey;
-    return {
-      'apikey': this.config.anonKey,
-      'Authorization': `Bearer ${bearerToken}`,
+    const apiKey = this.config.anonKey;
+    const isOpaqueSecretKey = /^sb_secret_/i.test(apiKey);
+    const headers = {
+      'apikey': apiKey,
       'Content-Type': 'application/json',
       ...customHeaders
     };
+    // Novas chaves opacas sb_secret_* do Supabase não são JWTs e devem trafegar apenas em `apikey`.
+    if (!('Authorization' in customHeaders)) {
+      if (this.accessToken) {
+        headers.Authorization = `Bearer ${this.accessToken}`;
+      } else if (apiKey && !isOpaqueSecretKey) {
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+    }
+    return headers;
   }
 
   /**

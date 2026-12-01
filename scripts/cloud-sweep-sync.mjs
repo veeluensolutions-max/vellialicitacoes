@@ -44,7 +44,7 @@ import { qualifyOpportunitySync } from '../src/services/v2/qualificationEngineV2
 import { redactSecretsFromObject } from '../src/services/v2/securityGuardService.js';
 
 function configureSupabaseFromEnv() {
-  const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || supabaseClient.config?.url;
   const envKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_ANON_KEY ||
