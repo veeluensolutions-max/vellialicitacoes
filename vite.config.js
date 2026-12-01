@@ -10,7 +10,7 @@ export default defineConfig({
         target: 'https://pncp.gov.br/api/consulta',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api-pncp/, ''),
-        secure: false,
+        secure: true,
       }
     }
   }

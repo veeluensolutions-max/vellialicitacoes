@@ -28,6 +28,10 @@ import {
 } from '../src/services/v2/securityGuardService.js';
 import { hashPassword, verifyPassword, isPasswordHash } from '../src/services/passwordCrypto.js';
 import { ExportReportService } from '../src/services/exportReportService.js';
+import { CommercialPipelineService, computeCommercialIndicators } from '../src/services/v2/commercialPipelineService.js';
+import { PrivateProcurementService, PRIVATE_SUPPLIER_STATUS } from '../src/services/v2/privateProcurementService.js';
+import { AlertCenterV2Service } from '../src/services/v2/alertCenterV2Service.js';
+import { evaluateLabeledDataset } from '../src/services/v2/qualificationEngineV2.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -176,11 +180,21 @@ test('Hardening de Credenciais: zero senha em texto puro hardcoded em authAccess
   assert.equal(bad.valid, false);
 });
 
-test('Auditoria de Acessibilidade e Segurança de Interface: zero dangerouslySetInnerHTML, links seguros e landmarks', () => {
+test('Auditoria de Acessibilidade, Responsividade e Segurança de Interface: todos os 16 componentes ativos, zero dangerouslySetInnerHTML/eval, links seguros e media queries', () => {
   const uiFiles = [
     'src/App.jsx',
     'src/components/Sidebar.jsx',
     'src/components/Header.jsx',
+    'src/components/LoginView.jsx',
+    'src/components/RadarConsolidatedView.jsx',
+    'src/components/OpportunitiesView.jsx',
+    'src/components/OpportunityDetailModal.jsx',
+    'src/components/ExpiredOpportunitiesView.jsx',
+    'src/components/IntegratedCalendarView.jsx',
+    'src/components/DocumentVaultView.jsx',
+    'src/components/TeamChatView.jsx',
+    'src/components/AccessManagementView.jsx',
+    'src/components/AuditLogsView.jsx',
     'src/components/ConnectedPortalsView.jsx',
     'src/components/FutureRadarView.jsx',
     'src/components/PrivateProcurementView.jsx',
@@ -194,6 +208,11 @@ test('Auditoria de Acessibilidade e Segurança de Interface: zero dangerouslySet
       false,
       `Uso proibido de dangerouslySetInnerHTML encontrado em ${rel}`
     );
+    assert.equal(
+      /\beval\s*\(|new\s+Function\s*\(/.test(content),
+      false,
+      `Uso inseguro de eval/new Function encontrado em ${rel}`
+    );
 
     // Todo target="_blank" deve trazer rel="noopener noreferrer" próximo
     const blankMatches = [...content.matchAll(/target="_blank"[\s\S]{0,160}/g)];
@@ -205,13 +224,141 @@ test('Auditoria de Acessibilidade e Segurança de Interface: zero dangerouslySet
     }
   }
 
-  // Landmarks semânticos essenciais
+  // Landmarks semânticos essenciais, lang pt-BR, viewport e CSS responsivo
+  const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
   const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');
   const headerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/Header.jsx'), 'utf8');
   const sidebarSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/Sidebar.jsx'), 'utf8');
+  const appCss = fs.readFileSync(path.join(ROOT_DIR, 'src/App.css'), 'utf8');
+  const sidebarCss = fs.readFileSync(path.join(ROOT_DIR, 'src/components/Sidebar.css'), 'utf8');
+
+  assert.ok(indexHtml.includes('lang="pt-BR"'));
+  assert.ok(indexHtml.includes('name="viewport"'));
   assert.ok(appSrc.includes('<main'));
   assert.ok(headerSrc.includes('<header'));
   assert.ok(sidebarSrc.includes('<aside') && sidebarSrc.includes('<nav'));
+  assert.ok(appCss.includes('@media') && sidebarCss.includes('@media'), 'CSS responsivo @media obrigatório para mobile');
+});
+
+test('Auditoria de Segredos e Configuração Segura: zero chaves privadas hardcoded e TLS ativo no Vite', () => {
+  const viteCfg = fs.readFileSync(path.join(ROOT_DIR, 'vite.config.js'), 'utf8');
+  assert.equal(viteCfg.includes('secure: false'), false, 'vite.config.js não deve desabilitar verificação TLS');
+
+  const scanDirs = [path.join(ROOT_DIR, 'src'), path.join(ROOT_DIR, 'scripts')];
+  const secretPatterns = [
+    /sb_secret_[A-Za-z0-9_-]{12,}/,
+    /sk-[A-Za-z0-9]{20,}/,
+    /ghp_[A-Za-z0-9]{20,}/,
+    /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/
+  ];
+
+  const walkFiles = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkFiles(full));
+      else if (/\.(js|jsx|mjs|ts|tsx)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+
+  for (const dir of scanDirs) {
+    for (const file of walkFiles(dir)) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const rx of secretPatterns) {
+        assert.equal(rx.test(src), false, `Possível segredo hardcoded encontrado em ${path.relative(ROOT_DIR, file)}`);
+      }
+    }
+  }
+});
+
+test('Isolamento Multi-Módulo entre Empresas: Excelência Ambiental e Veeluen Solutions permanecem segregadas no Funil, Privadas e Alertas', () => {
+  // 1. Funil Comercial
+  const pipe = new CommercialPipelineService();
+  pipe.upsertItem({ entityKind: 'EDITAL', entityId: 'ISO-EX-1', companyId: 'excelencia-ambiental', title: 'Amostragem Isocinética', buyerName: 'SUAPE', stage: 'qualificada' });
+  pipe.upsertItem({ entityKind: 'EDITAL', entityId: 'ISO-VE-1', companyId: 'veeluen-solutions', title: 'Operação de ETE', buyerName: 'COMPESA', stage: 'qualificada' });
+
+  const onlyExcPipe = pipe.listAll('excelencia-ambiental');
+  const onlyVeePipe = pipe.listAll('veeluen-solutions');
+  assert.equal(onlyExcPipe.length, 1);
+  assert.equal(onlyExcPipe[0].entityId, 'ISO-EX-1');
+  assert.equal(onlyVeePipe.length, 1);
+  assert.equal(onlyVeePipe[0].entityId, 'ISO-VE-1');
+
+  // 2. Compras Privadas (homologação independente por empresa)
+  const priv = new PrivateProcurementService();
+  priv.updateCompanyHomologation('tgt-gerdau', 'excelencia-ambiental', PRIVATE_SUPPLIER_STATUS.HOMOLOGADO);
+  assert.equal(priv.getMetrics('excelencia-ambiental').homologatedCount, 1);
+  assert.equal(priv.getMetrics('veeluen-solutions').homologatedCount, 0);
+
+  // 3. Central de Alertas
+  const alerts = new AlertCenterV2Service();
+  alerts.evaluateAndDispatch({
+    userId: 'usr-iso',
+    companyScope: 'ALL',
+    opportunities: [
+      { id: 'op-ex', canonicalKey: 'pncp:ex', client: 'SUAPE', recommendedCompany: 'Excelência Ambiental', v2Score: 90, daysLeft: 2 },
+      { id: 'op-ve', canonicalKey: 'pncp:ve', client: 'COMPESA', recommendedCompany: 'Veeluen Solutions', v2Score: 90, daysLeft: 2 }
+    ]
+  });
+  const excAlerts = alerts.listAlerts('usr-iso', 'excelencia-ambiental');
+  const veeAlerts = alerts.listAlerts('usr-iso', 'veeluen-solutions');
+  assert.ok(excAlerts.length > 0 && excAlerts.every((a) => a.companyId === 'excelencia-ambiental' || a.companyId === 'ALL'));
+  assert.ok(veeAlerts.length > 0 && veeAlerts.every((a) => a.companyId === 'veeluen-solutions' || a.companyId === 'ALL'));
+  assert.equal(excAlerts.some((a) => a.companyId === 'veeluen-solutions'), false);
+  assert.equal(veeAlerts.some((a) => a.companyId === 'excelencia-ambiental'), false);
+});
+
+test('Desempenho Real (SLA): qualificação de 120 exemplos, 8 indicadores sobre 500 itens, alertas e exportações dentro do orçamento de latência', () => {
+  const fixture = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, 'tests/fixtures/labeled_opportunities_100.json'), 'utf8')
+  );
+
+  // 1. Qualificação híbrida lexical+semântica (120 itens)
+  const t0 = performance.now();
+  const bench = evaluateLabeledDataset(fixture.items, { positiveThreshold: 45 });
+  const qualMs = performance.now() - t0;
+  assert.equal(bench.totalExamples, 120);
+  assert.ok(qualMs < 3000, `Qualificação de 120 itens excedeu 3000ms (${qualMs.toFixed(1)}ms)`);
+
+  // 2. Cálculo de 8 indicadores + desempenho de fontes sobre 500 itens sintéticos em memória
+  const syntheticPipeline = Array.from({ length: 500 }, (_, i) => ({
+    id: `PIPE-PERF-${i}`,
+    entityKind: i % 3 === 0 ? 'CONVITE' : 'EDITAL',
+    entityId: `E-${i}`,
+    canonicalKey: `perf:KEY-${i}`,
+    companyId: i % 2 === 0 ? 'excelencia-ambiental' : 'veeluen-solutions',
+    buyerName: `Comprador ${i}`,
+    title: `Serviço Técnico ${i}`,
+    sourceId: i % 2 === 0 ? 'source-pncp' : 'source-comprasgov',
+    uf: 'PE',
+    stage: i % 5 === 0 ? 'ganha' : i % 4 === 0 ? 'perdida' : 'enviada',
+    proposedValue: 150000,
+    estimatedCost: 105000,
+    wonValue: i % 5 === 0 ? 145000 : null,
+    realizedCost: i % 5 === 0 ? 102000 : null,
+    stageUpdatedAt: '2026-12-01T10:00:00Z'
+  }));
+
+  const t1 = performance.now();
+  const ind = computeCommercialIndicators({
+    sources: [
+      { id: 'source-pncp', shortName: 'PNCP', status: 'ativa', isActive: true, lastSuccessAt: '2026-12-01T08:00:00Z' },
+      { id: 'source-comprasgov', shortName: 'Compras.gov.br', status: 'ativa', isActive: true, lastSuccessAt: '2026-12-01T08:00:00Z' }
+    ],
+    pipelineItems: syntheticPipeline
+  });
+  const indMs = performance.now() - t1;
+  assert.equal(ind.totalPipelineItems, 500);
+  assert.ok(indMs < 500, `Cálculo de indicadores (500 itens) excedeu 500ms (${indMs.toFixed(1)}ms)`);
+
+  // 3. Exportação CSV + PDF sobre 200 itens
+  const t2 = performance.now();
+  const csv = ExportReportService.buildCommercialPipelineCsv(syntheticPipeline.slice(0, 200), ind);
+  const pdfHtml = ExportReportService.buildCommercialIndicatorsPdfHtml(syntheticPipeline.slice(0, 200), ind);
+  const expMs = performance.now() - t2;
+  assert.ok(csv.length > 5000 && pdfHtml.length > 5000);
+  assert.ok(expMs < 500, `Exportação CSV+PDF (200 itens) excedeu 500ms (${expMs.toFixed(1)}ms)`);
 });
 
 test('Integridade de Migrações (001–011): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
@@ -278,7 +425,17 @@ test('Integridade de Migrações (001–011): cada migração aditiva possui rol
   for (const legacy of legacyTables) {
     assert.equal(bundleUpLower.includes(`drop table if exists public.${legacy}`), false);
     assert.equal(bundleDownLower.includes(`drop table if exists public.${legacy}`), false);
+    assert.equal(bundleUpLower.includes(`truncate table public.${legacy}`), false);
+    assert.equal(bundleDownLower.includes(`truncate table public.${legacy}`), false);
   }
+  assert.equal(bundleUpLower.includes('delete from public.opportunities'), false);
+  assert.equal(bundleDownLower.includes('delete from public.opportunities'), false);
+
+  // Valida hardening RLS e LGPD da Migração 007
+  const mig007 = fs.readFileSync(path.join(ROOT_DIR, 'migrations/007_v2_security_rls_hardening.sql'), 'utf8');
+  assert.ok(mig007.includes('(SELECT auth.uid())'), 'RLS 007 deve usar (SELECT auth.uid()) para initPlan caching');
+  assert.ok(mig007.includes('SET search_path = public, pg_temp'), 'Funções SECURITY DEFINER devem fixar search_path');
+  assert.ok(mig007.includes('data_retention_policies'), 'Migração 007 deve incluir políticas de retenção LGPD');
 });
 
 test('Regressão de Exportações Legadas: CSV e PDF de editais abertos permanecem íntegros', () => {

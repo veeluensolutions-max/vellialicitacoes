@@ -1,19 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
-import OpportunitiesView from './components/OpportunitiesView';
-import ExpiredOpportunitiesView from './components/ExpiredOpportunitiesView';
 import RadarConsolidatedView from './components/RadarConsolidatedView';
-import ConnectedPortalsView from './components/ConnectedPortalsView';
-import AccessManagementView from './components/AccessManagementView';
-import AuditLogsView from './components/AuditLogsView';
-import TeamChatView from './components/TeamChatView';
-import DocumentVaultView from './components/DocumentVaultView';
-import IntegratedCalendarView from './components/IntegratedCalendarView';
-import FutureRadarView from './components/FutureRadarView';
-import PrivateProcurementView from './components/PrivateProcurementView';
-import CommercialPipelineView from './components/CommercialPipelineView';
 import LoginView from './components/LoginView';
+
+const OpportunitiesView = lazy(() => import('./components/OpportunitiesView'));
+const ExpiredOpportunitiesView = lazy(() => import('./components/ExpiredOpportunitiesView'));
+const ConnectedPortalsView = lazy(() => import('./components/ConnectedPortalsView'));
+const AccessManagementView = lazy(() => import('./components/AccessManagementView'));
+const AuditLogsView = lazy(() => import('./components/AuditLogsView'));
+const TeamChatView = lazy(() => import('./components/TeamChatView'));
+const DocumentVaultView = lazy(() => import('./components/DocumentVaultView'));
+const IntegratedCalendarView = lazy(() => import('./components/IntegratedCalendarView'));
+const FutureRadarView = lazy(() => import('./components/FutureRadarView'));
+const PrivateProcurementView = lazy(() => import('./components/PrivateProcurementView'));
+const CommercialPipelineView = lazy(() => import('./components/CommercialPipelineView'));
 import { authAccessService, getUserPermissions } from './services/authAccessService';
 import { internalChatService } from './services/internalChatService';
 import { userPresenceService } from './services/userPresenceService';
@@ -318,7 +319,14 @@ export default function App() {
           permissions={permissions}
         />
 
-        <main className="content-area">
+        <main className="content-area" aria-label="Conteúdo principal">
+          <Suspense
+            fallback={
+              <div className="v-page" role="status" aria-live="polite" style={{ padding: '40px 24px', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                Carregando módulo...
+              </div>
+            }
+          >
           {activeTab === 'oportunidades' ? (
             <OpportunitiesView
               selectedCompanyScope={effectiveCompanyScope}
@@ -433,6 +441,7 @@ export default function App() {
               }}
             />
           )}
+          </Suspense>
         </main>
 
         {/* Rodapé Simples */}
