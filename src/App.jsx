@@ -236,7 +236,7 @@ export default function App() {
     const isReset = options?.reset === true;
     setSyncToast({
       type: 'info',
-      message: 'Buscando editais nos portais PNCP, Compras.gov.br e Petronect...'
+      message: 'Buscando editais nas fontes públicas ativas (PNCP & Compras.gov.br)...'
     });
 
     try {
@@ -442,7 +442,7 @@ export default function App() {
               <strong>Vellia Licitações</strong> • Radar de Serviços & Editais para Concorrer
             </span>
             <div className="footer-meta">
-              <span>Portais: Petronect, PNCP & Compras.gov.br</span>
+              <span>APIs ativas: PNCP & Compras.gov.br • Catálogo V2 de Fontes & Compradores</span>
               <span>•</span>
               <span>Veeluen Solutions & Excelência Ambiental</span>
             </div>

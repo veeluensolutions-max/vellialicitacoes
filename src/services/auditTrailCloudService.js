@@ -85,6 +85,22 @@ export function getActiveActorName() {
 }
 
 /**
+ * Detecta execução sob testes automatizados (Node --test / NODE_ENV=test)
+ * para impedir qualquer gravação de dados de teste na trilha de produção.
+ */
+export function isAutomatedTestRuntime() {
+  try {
+    if (typeof process !== 'undefined' && process) {
+      if (process.env?.NODE_ENV === 'test' || process.env?.NODE_TEST_CONTEXT) return true;
+      if (Array.isArray(process.execArgv) && process.execArgv.some((arg) => arg === '--test' || arg.startsWith('--test-'))) {
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
+/**
  * Grava evento real e imutável em public.audit_logs (não bloqueante)
  */
 export function recordAuditEvent({
@@ -96,6 +112,7 @@ export function recordAuditEvent({
   diffAfter = null,
   result = 'SUCESSO'
 }) {
+  if (isAutomatedTestRuntime()) return;
   if (!supabaseClient.isConfigured()) return;
   const actor = userName || getActiveActorName();
   const safeBefore = diffBefore ? redactSecretsFromObject(diffBefore) : null;

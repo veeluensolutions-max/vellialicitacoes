@@ -28,7 +28,9 @@ import {
   SOURCE_STATUS_META,
   SOURCE_TYPE_META,
   BUYER_SEGMENT_META,
-  SUPPLIER_STATUS_META
+  SUPPLIER_STATUS_META,
+  CONSOLE_EDITABLE_SOURCE_STATUSES,
+  VALIDATED_PUBLIC_SOURCE_IDS
 } from '../services/v2/v2CatalogModels';
 import {
   sourceCatalogService,
@@ -107,6 +109,28 @@ export default function ConnectedPortalsView({
   const [syncingId, setSyncingId] = useState(null);
   const [feedbackBanner, setFeedbackBanner] = useState(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isAddSourceModalOpen, setIsAddSourceModalOpen] = useState(false);
+  const [expandedBuyerId, setExpandedBuyerId] = useState(null);
+  const [buyerTrackingDraft, setBuyerTrackingDraft] = useState({
+    commercialOwner: '',
+    nextAction: '',
+    supplierPortalUrl: '',
+    contactChannel: 'Portal / E-mail',
+    contactName: '',
+    contactSummary: ''
+  });
+
+  const [newSourceForm, setNewSourceForm] = useState({
+    name: '',
+    shortName: '',
+    sourceType: 'public_portal',
+    uf: 'BR',
+    priority: 'P2',
+    esfera: 'ALL',
+    baseUrl: '',
+    method: '',
+    termsNotes: ''
+  });
 
   const [newBuyerForm, setNewBuyerForm] = useState({
     name: '',
@@ -368,10 +392,83 @@ export default function ConnectedPortalsView({
     }
   };
 
-  const handleUpdateSupplierStatus = async (buyer, nextStatus) => {
+  const handleUpdateCompanyHomologation = async (buyer, companyId, nextStatus) => {
     try {
-      await buyerCatalogService.updateSupplierStatus(
+      await buyerCatalogService.updateCompanyHomologation(
         buyer.id,
+        companyId,
+        nextStatus,
+        currentUser?.name || 'Operador'
+      );
+      reloadAll();
+      const companyLabel = companyId === 'excelencia-ambiental' ? 'Excelência Ambiental' : 'Veeluen Solutions';
+      showFeedback(
+        'success',
+        `Homologação (${companyLabel}) em "${buyer.tradeName}" atualizada para "${SUPPLIER_STATUS_META[nextStatus]?.label || nextStatus}".`
+      );
+    } catch (err) {
+      showFeedback('error', err.message);
+    }
+  };
+
+  const handleToggleBuyerTracking = (buyer) => {
+    if (expandedBuyerId === buyer.id) {
+      setExpandedBuyerId(null);
+      return;
+    }
+    setExpandedBuyerId(buyer.id);
+    setBuyerTrackingDraft({
+      commercialOwner: buyer.commercialOwner || '',
+      nextAction: buyer.nextAction || '',
+      supplierPortalUrl: buyer.supplierPortalUrl || buyer.officialUrl || '',
+      contactChannel: 'Portal / E-mail',
+      contactName: '',
+      contactSummary: ''
+    });
+  };
+
+  const handleSaveBuyerTracking = async (buyer) => {
+    try {
+      await buyerCatalogService.updateCommercialTracking(
+        buyer.id,
+        {
+          commercialOwner: buyerTrackingDraft.commercialOwner,
+          nextAction: buyerTrackingDraft.nextAction,
+          supplierPortalUrl: buyerTrackingDraft.supplierPortalUrl
+        },
+        currentUser?.name || 'Operador'
+      );
+      reloadAll();
+      showFeedback('success', `Acompanhamento comercial de "${buyer.tradeName}" salvo.`);
+    } catch (err) {
+      showFeedback('error', err.message);
+    }
+  };
+
+  const handleAddBuyerContact = async (buyer) => {
+    if (!buyerTrackingDraft.contactSummary.trim()) return;
+    try {
+      await buyerCatalogService.addContactHistoryEntry(
+        buyer.id,
+        {
+          channel: buyerTrackingDraft.contactChannel,
+          contactName: buyerTrackingDraft.contactName,
+          summary: buyerTrackingDraft.contactSummary
+        },
+        currentUser?.name || 'Operador'
+      );
+      setBuyerTrackingDraft((prev) => ({ ...prev, contactName: '', contactSummary: '' }));
+      reloadAll();
+      showFeedback('success', `Contato registrado no histórico de "${buyer.tradeName}".`);
+    } catch (err) {
+      showFeedback('error', err.message);
+    }
+  };
+
+  const handleUpdateSourceStatus = async (source, nextStatus) => {
+    try {
+      await sourceCatalogService.updateSourceStatus(
+        source.id,
         nextStatus,
         null,
         currentUser?.name || 'Operador'
@@ -379,7 +476,49 @@ export default function ConnectedPortalsView({
       reloadAll();
       showFeedback(
         'success',
-        `Homologação de "${buyer.tradeName}" atualizada para "${SUPPLIER_STATUS_META[nextStatus]?.label || nextStatus}".`
+        `Estado de "${source.shortName}" alterado para "${SOURCE_STATUS_META[nextStatus]?.label || nextStatus}".`
+      );
+    } catch (err) {
+      showFeedback('error', err.message);
+    }
+  };
+
+  const handleCreateSource = async (e) => {
+    e.preventDefault();
+    if (!newSourceForm.name.trim()) return;
+    try {
+      const created = await sourceCatalogService.createSource(
+        {
+          name: newSourceForm.name.trim(),
+          shortName: newSourceForm.shortName.trim() || newSourceForm.name.trim(),
+          sourceType: newSourceForm.sourceType,
+          uf: newSourceForm.uf,
+          priority: newSourceForm.priority,
+          esfera: newSourceForm.sourceType === 'private_platform' ? 'PRIV' : newSourceForm.esfera,
+          baseUrl: newSourceForm.baseUrl.trim(),
+          method: newSourceForm.method.trim() || undefined,
+          termsNotes: newSourceForm.termsNotes.trim() || undefined
+        },
+        currentUser?.name || 'Operador'
+      );
+      setNewSourceForm({
+        name: '',
+        shortName: '',
+        sourceType: 'public_portal',
+        uf: 'BR',
+        priority: 'P2',
+        esfera: 'ALL',
+        baseUrl: '',
+        method: '',
+        termsNotes: ''
+      });
+      setIsAddSourceModalOpen(false);
+      setV2Tab('sources');
+      setCategoryFilter('TO_VALIDATE');
+      reloadAll();
+      showFeedback(
+        'success',
+        `Fonte "${created.shortName}" cadastrada obrigatoriamente como "A validar" (inativa até verificação técnica).`
       );
     } catch (err) {
       showFeedback('error', err.message);
@@ -720,7 +859,9 @@ export default function ConnectedPortalsView({
   const filteredV2Sources = v2Sources.filter((s) => {
     if (categoryFilter === 'ACTIVE' && s.status !== SOURCE_STATUS.ATIVA) return false;
     if (categoryFilter === 'TO_VALIDATE' && s.status !== SOURCE_STATUS.A_VALIDAR) return false;
+    if (categoryFilter === 'MANUAL' && s.status !== SOURCE_STATUS.DISPONIVEL_MANUALMENTE) return false;
     if (categoryFilter === 'PRIVATE' && s.sourceType !== 'private_platform') return false;
+    if (categoryFilter === 'ESTADUAL_NE' && s.category !== 'PORTAL_ESTADUAL') return false;
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
       return (
@@ -735,10 +876,11 @@ export default function ConnectedPortalsView({
 
   const filteredV2Buyers = v2Buyers.filter((b) => {
     if (buyerSegmentFilter === 'SANEAMENTO' && !b.segment.startsWith('SANEAMENTO')) return false;
+    if (buyerSegmentFilter === 'ENERGIA_GAS' && b.segment !== 'ENERGIA_GAS') return false;
+    if (buyerSegmentFilter === 'INDUSTRIA' && b.segment !== 'INDUSTRIA') return false;
+    if (buyerSegmentFilter === 'PORTOS_INFRA' && b.segment !== 'PORTOS_INFRA') return false;
+    if (buyerSegmentFilter === 'SUCROENERGIA' && b.segment !== 'SUCROENERGIA') return false;
     if (buyerSegmentFilter === 'MUNICIPAL' && b.segment !== 'PREFEITURA_SAAE') return false;
-    if (buyerSegmentFilter === 'INFRA_ENERGIA' && b.segment !== 'PORTOS_INFRA' && b.segment !== 'ENERGIA_GAS') {
-      return false;
-    }
     if (buyerSegmentFilter === 'PRIVADO' && b.esfera !== 'PRIV') return false;
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
@@ -747,7 +889,8 @@ export default function ConnectedPortalsView({
         (b.legalName || '').toLowerCase().includes(q) ||
         (b.city || '').toLowerCase().includes(q) ||
         (b.uf || '').toLowerCase().includes(q) ||
-        (b.groupName || '').toLowerCase().includes(q)
+        (b.groupName || '').toLowerCase().includes(q) ||
+        (b.commercialOwner || '').toLowerCase().includes(q)
       );
     }
     return true;
@@ -770,7 +913,7 @@ export default function ConnectedPortalsView({
         <div className="v-banner v-banner-info">
           <Info size={15} />
           <span>
-            Catálogo V2 em modo local compatível: aplique <code>migrations/001_v2_foundation.sql</code> no Supabase para ativar persistência em nuvem de fontes, compradores e logs de execução.
+            Catálogo V2 em modo local compatível: aplique <code>migrations/000_all_v2_migrations_bundle.sql</code> no Supabase para ativar persistência em nuvem de fontes, compradores, homologações por empresa e logs de execução.
           </span>
         </div>
       )}
@@ -797,14 +940,24 @@ export default function ConnectedPortalsView({
           )}
 
           {canManagePortals && (
-            <button
-              type="button"
-              className="v-btn v-btn-primary"
-              onClick={() => setIsAddModalOpen(true)}
-            >
-              <Plus size={15} strokeWidth={1.9} />
-              <span>Cadastrar comprador / prefeitura</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="v-btn v-btn-secondary"
+                onClick={() => setIsAddSourceModalOpen(true)}
+              >
+                <Plug size={14} strokeWidth={1.8} />
+                <span>Nova fonte (a validar)</span>
+              </button>
+              <button
+                type="button"
+                className="v-btn v-btn-primary"
+                onClick={() => setIsAddModalOpen(true)}
+              >
+                <Plus size={15} strokeWidth={1.9} />
+                <span>Cadastrar comprador / prefeitura</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -905,7 +1058,9 @@ export default function ConnectedPortalsView({
               { id: 'ALL', label: `Todos (${v2Sources.length})` },
               { id: 'ACTIVE', label: `Ativos (${coverage.active})` },
               { id: 'TO_VALIDATE', label: `A validar (${coverage.toValidate})` },
-              { id: 'PRIVATE', label: `Privados B2B (${coverage.manual})` }
+              { id: 'MANUAL', label: `Fluxo manual (${coverage.manual})` },
+              { id: 'PRIVATE', label: `Privados B2B (${v2Sources.filter((s) => s.sourceType === 'private_platform').length})` },
+              { id: 'ESTADUAL_NE', label: `Estaduais (${v2Sources.filter((s) => s.category === 'PORTAL_ESTADUAL').length})` }
             ].map((f) => (
               <button
                 key={f.id}
@@ -1067,7 +1222,25 @@ export default function ConnectedPortalsView({
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', gap: '4px' }}>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        {canManagePortals && (
+                          <select
+                            aria-label={`Estado de integração de ${source.shortName}`}
+                            className="v-select"
+                            style={{ width: 'auto', fontSize: '0.72rem', padding: '3px 6px' }}
+                            value={source.status}
+                            onChange={(e) => handleUpdateSourceStatus(source, e.target.value)}
+                          >
+                            {(VALIDATED_PUBLIC_SOURCE_IDS.includes(source.id)
+                              ? [SOURCE_STATUS.ATIVA, ...CONSOLE_EDITABLE_SOURCE_STATUSES]
+                              : CONSOLE_EDITABLE_SOURCE_STATUSES
+                            ).map((st) => (
+                              <option key={st} value={st}>
+                                {SOURCE_STATUS_META[st]?.label || st}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         {source.docsUrl && (
                           <a
                             href={source.docsUrl}
@@ -1107,7 +1280,10 @@ export default function ConnectedPortalsView({
             {[
               { id: 'ALL', label: `Todos (${v2Buyers.length})` },
               { id: 'SANEAMENTO', label: `Saneamento (${buyerMetrics.saneamento})` },
-              { id: 'INFRA_ENERGIA', label: 'Portos, Energia & Gás' },
+              { id: 'ENERGIA_GAS', label: `Energia & Gás (${v2Buyers.filter((b) => b.segment === 'ENERGIA_GAS').length})` },
+              { id: 'INDUSTRIA', label: `Indústria (${v2Buyers.filter((b) => b.segment === 'INDUSTRIA').length})` },
+              { id: 'PORTOS_INFRA', label: `Portos & Infra (${v2Buyers.filter((b) => b.segment === 'PORTOS_INFRA').length})` },
+              { id: 'SUCROENERGIA', label: `Sucroenergia (${v2Buyers.filter((b) => b.segment === 'SUCROENERGIA').length})` },
               { id: 'MUNICIPAL', label: 'Prefeituras & SAAEs' },
               { id: 'PRIVADO', label: `Privados (${buyerMetrics.privados})` }
             ].map((f) => (
@@ -1188,9 +1364,9 @@ export default function ConnectedPortalsView({
                     <div
                       style={{
                         display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '8px 12px',
+                        flexDirection: 'column',
+                        gap: '8px',
+                        padding: '10px 12px',
                         borderRadius: 'var(--radius-md)',
                         background: 'var(--bg-subtle)',
                         border: '1px solid var(--border-default)',
@@ -1198,36 +1374,164 @@ export default function ConnectedPortalsView({
                         fontSize: '0.78rem'
                       }}
                     >
-                      <div>
-                        <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.69rem' }}>Editais no radar</span>
-                        <strong className="tabular" style={{ color: editalCount > 0 ? 'var(--status-success)' : 'var(--text-secondary)' }}>
-                          {editalCount} {editalCount === 1 ? 'edital' : 'editais'}
-                        </strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.69rem' }}>Editais no radar</span>
+                          <strong className="tabular" style={{ color: editalCount > 0 ? 'var(--status-success)' : 'var(--text-secondary)' }}>
+                            {editalCount} {editalCount === 1 ? 'edital' : 'editais'}
+                          </strong>
+                        </div>
+                        {buyer.commercialOwner && (
+                          <div style={{ textAlign: 'right' }}>
+                            <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.69rem' }}>Responsável</span>
+                            <span style={{ fontSize: '0.74rem', fontWeight: 600 }}>{buyer.commercialOwner}</span>
+                          </div>
+                        )}
                       </div>
 
-                      {canManagePortals ? (
-                        <select
-                          aria-label={`Status de homologação de ${buyer.tradeName}`}
-                          className="v-select"
-                          style={{ width: 'auto', fontSize: '0.73rem', padding: '4px 8px' }}
-                          value={buyer.supplierStatus}
-                          onChange={(e) => handleUpdateSupplierStatus(buyer, e.target.value)}
-                        >
-                          {Object.entries(SUPPLIER_STATUS_META).map(([key, meta]) => (
-                            <option key={key} value={key}>
-                              {meta.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                          {supMeta.label}
-                        </span>
+                      {/* Homologação separada por empresa (Excelência Ambiental x Veeluen Solutions) */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                        {[
+                          { cid: 'excelencia-ambiental', label: 'Excelência Amb.' },
+                          { cid: 'veeluen-solutions', label: 'Veeluen Sol.' }
+                        ].map(({ cid, label }) => {
+                          const compStatus = buyer.supplierStatusByCompany?.[cid] || buyer.supplierStatus || 'alvo_identificado';
+                          return (
+                            <div key={cid}>
+                              <span style={{ display: 'block', fontSize: '0.67rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
+                                {label}
+                              </span>
+                              {canManagePortals ? (
+                                <select
+                                  aria-label={`Homologação ${label} em ${buyer.tradeName}`}
+                                  className="v-select"
+                                  style={{ width: '100%', fontSize: '0.71rem', padding: '3px 6px' }}
+                                  value={compStatus}
+                                  onChange={(e) => handleUpdateCompanyHomologation(buyer, cid, e.target.value)}
+                                >
+                                  {Object.entries(SUPPLIER_STATUS_META).map(([key, meta]) => (
+                                    <option key={key} value={key}>
+                                      {meta.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                  {SUPPLIER_STATUS_META[compStatus]?.label || compStatus}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {buyer.nextAction && (
+                        <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', borderTop: '1px solid var(--border-default)', paddingTop: '6px' }}>
+                          <strong>Próxima ação:</strong> {buyer.nextAction}
+                        </div>
                       )}
                     </div>
 
+                    {expandedBuyerId === buyer.id && canManagePortals && (
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--border-default)',
+                          background: 'var(--bg-surface)',
+                          marginBottom: '10px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                          fontSize: '0.76rem'
+                        }}
+                      >
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                          <div>
+                            <label className="v-label" style={{ fontSize: '0.69rem' }}>Responsável comercial</label>
+                            <input
+                              type="text"
+                              className="v-input"
+                              style={{ fontSize: '0.76rem', padding: '5px 8px' }}
+                              placeholder="Ex: Equipe Comercial PE"
+                              value={buyerTrackingDraft.commercialOwner}
+                              onChange={(e) =>
+                                setBuyerTrackingDraft((prev) => ({ ...prev, commercialOwner: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="v-label" style={{ fontSize: '0.69rem' }}>Portal de fornecedores</label>
+                            <input
+                              type="url"
+                              className="v-input"
+                              style={{ fontSize: '0.76rem', padding: '5px 8px' }}
+                              placeholder="https://..."
+                              value={buyerTrackingDraft.supplierPortalUrl}
+                              onChange={(e) =>
+                                setBuyerTrackingDraft((prev) => ({ ...prev, supplierPortalUrl: e.target.value }))
+                              }
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="v-label" style={{ fontSize: '0.69rem' }}>Próxima ação comercial</label>
+                          <input
+                            type="text"
+                            className="v-input"
+                            style={{ fontSize: '0.76rem', padding: '5px 8px' }}
+                            placeholder="Ex: Solicitar cadastro de fornecedor e enviar CATs"
+                            value={buyerTrackingDraft.nextAction}
+                            onChange={(e) =>
+                              setBuyerTrackingDraft((prev) => ({ ...prev, nextAction: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="v-btn v-btn-primary v-btn-sm"
+                            onClick={() => handleSaveBuyerTracking(buyer)}
+                          >
+                            Salvar acompanhamento
+                          </button>
+                        </div>
+
+                        <div style={{ borderTop: '1px solid var(--border-default)', paddingTop: '8px' }}>
+                          <div style={{ fontWeight: 600, fontSize: '0.72rem', marginBottom: '5px' }}>
+                            Histórico de contatos ({(buyer.contactHistory || []).length})
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', marginBottom: '6px' }}>
+                            <input
+                              type="text"
+                              className="v-input"
+                              style={{ fontSize: '0.74rem', padding: '4px 7px', flex: 1 }}
+                              placeholder="Registrar contato / retorno..."
+                              value={buyerTrackingDraft.contactSummary}
+                              onChange={(e) =>
+                                setBuyerTrackingDraft((prev) => ({ ...prev, contactSummary: e.target.value }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="v-btn v-btn-secondary v-btn-sm"
+                              onClick={() => handleAddBuyerContact(buyer)}
+                              disabled={!buyerTrackingDraft.contactSummary.trim()}
+                            >
+                              Registrar
+                            </button>
+                          </div>
+                          {(buyer.contactHistory || []).slice(0, 3).map((c) => (
+                            <div key={c.id} style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginBottom: '3px' }}>
+                              <strong>{formatDateTimeBr(c.date)}</strong> • {c.summary} ({c.actor})
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                      <div style={{ display: 'flex', gap: '6px' }}>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         {canSyncPortals && buyer.esfera !== 'PRIV' && (
                           <button
                             type="button"
@@ -1237,6 +1541,16 @@ export default function ConnectedPortalsView({
                           >
                             <RefreshCw size={12} className={isSyncingThis ? 'spinning' : ''} />
                             <span>{isSyncingThis ? 'Buscando...' : 'Buscar PNCP'}</span>
+                          </button>
+                        )}
+
+                        {canManagePortals && (
+                          <button
+                            type="button"
+                            className="v-btn v-btn-ghost v-btn-sm"
+                            onClick={() => handleToggleBuyerTracking(buyer)}
+                          >
+                            <span>{expandedBuyerId === buyer.id ? 'Fechar gestão' : 'Gestão comercial'}</span>
                           </button>
                         )}
 
@@ -1258,9 +1572,9 @@ export default function ConnectedPortalsView({
                         </button>
                       </div>
 
-                      {buyer.officialUrl && (
+                      {(buyer.supplierPortalUrl || buyer.officialUrl) && (
                         <a
-                          href={buyer.officialUrl}
+                          href={buyer.supplierPortalUrl || buyer.officialUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="v-btn v-btn-ghost v-btn-sm v-btn-icon"
@@ -1499,6 +1813,121 @@ export default function ConnectedPortalsView({
                 </button>
                 <button type="submit" className="v-btn v-btn-primary">
                   Cadastrar comprador
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Cadastrar Nova Fonte / Plataforma (nasce obrigatoriamente como A VALIDAR) */}
+      {isAddSourceModalOpen && (
+        <div className="v-modal-backdrop" onClick={() => setIsAddSourceModalOpen(false)}>
+          <div className="v-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h2 style={{ fontSize: '1.08rem', margin: 0 }}>Cadastrar Nova Fonte / Plataforma</h2>
+              <button type="button" className="v-btn v-btn-ghost v-btn-icon" onClick={() => setIsAddSourceModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="v-banner v-banner-info" style={{ marginBottom: '12px', fontSize: '0.78rem' }}>
+              <Info size={14} />
+              <span>
+                Regra V2 Fase 1: toda nova fonte nasce obrigatoriamente no estado <strong>A validar</strong> (inativa) até validação técnica de API/termos.
+              </span>
+            </div>
+
+            <form onSubmit={handleCreateSource} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: '10px' }}>
+                <div>
+                  <label className="v-label">Nome oficial da fonte ou plataforma *</label>
+                  <input
+                    type="text"
+                    required
+                    className="v-input"
+                    placeholder="Ex: Comprasnet Bahia"
+                    value={newSourceForm.name}
+                    onChange={(e) => setNewSourceForm({ ...newSourceForm, name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="v-label">Nome curto</label>
+                  <input
+                    type="text"
+                    className="v-input"
+                    placeholder="Ex: Comprasnet BA"
+                    value={newSourceForm.shortName}
+                    onChange={(e) => setNewSourceForm({ ...newSourceForm, shortName: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 86px 1fr', gap: '10px' }}>
+                <div>
+                  <label className="v-label">Tipo</label>
+                  <select
+                    className="v-select"
+                    value={newSourceForm.sourceType}
+                    onChange={(e) => setNewSourceForm({ ...newSourceForm, sourceType: e.target.value })}
+                  >
+                    {Object.entries(SOURCE_TYPE_META).map(([key, meta]) => (
+                      <option key={key} value={key}>{meta.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="v-label">UF</label>
+                  <select
+                    className="v-select"
+                    value={newSourceForm.uf}
+                    onChange={(e) => setNewSourceForm({ ...newSourceForm, uf: e.target.value })}
+                  >
+                    {UF_LIST.map((uf) => <option key={uf} value={uf}>{uf}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="v-label">Prioridade</label>
+                  <select
+                    className="v-select"
+                    value={newSourceForm.priority}
+                    onChange={(e) => setNewSourceForm({ ...newSourceForm, priority: e.target.value })}
+                  >
+                    <option value="P1">P1 — 1ª Onda</option>
+                    <option value="P2">P2 — 2ª Onda</option>
+                    <option value="P3">P3 — Expansão</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="v-label">URL inicial (deixe vazio se ainda a localizar)</label>
+                <input
+                  type="url"
+                  className="v-input"
+                  placeholder="https://..."
+                  value={newSourceForm.baseUrl}
+                  onChange={(e) => setNewSourceForm({ ...newSourceForm, baseUrl: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <label className="v-label">Método candidato / notas de validação</label>
+                <input
+                  type="text"
+                  className="v-input"
+                  placeholder="Ex: Verificar se publica no PNCP e consultar robots.txt"
+                  value={newSourceForm.termsNotes}
+                  onChange={(e) => setNewSourceForm({ ...newSourceForm, termsNotes: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <button type="button" className="v-btn v-btn-secondary" onClick={() => setIsAddSourceModalOpen(false)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="v-btn v-btn-primary">
+                  Cadastrar como A validar
                 </button>
               </div>
             </form>

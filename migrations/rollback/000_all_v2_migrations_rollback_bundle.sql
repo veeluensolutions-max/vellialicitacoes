@@ -1,13 +1,183 @@
 -- ============================================================================
--- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 008 A 001)
--- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 008).
+-- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 009 A 001)
+-- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 009).
 -- Preserva 100% intactas todas as tabelas e registros legados originais.
 -- ============================================================================
 
 BEGIN;
 
 -- ############################################################################
--- ROLLBACK 1/8 — 008_v2_wave1_source_evidence_down.sql
+-- ROLLBACK 1/9 — 009_v2_phase1_catalog_expansion_down.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 009 (EXPANSÃO CATÁLOGO FASE 1)
+-- Remove exclusivamente os seeds aditivos e colunas introduzidos pela Migração 009.
+-- Preserva integralmente os registros das Migrações 001-008 e todas as tabelas legadas.
+-- ============================================================================
+
+DELETE FROM public.buyer_sources
+WHERE buyer_id IN (
+  'buyer-agespisa',
+  'buyer-caema',
+  'buyer-sanesul',
+  'buyer-cosanpa',
+  'buyer-gs-inima',
+  'buyer-aguas-do-brasil',
+  'buyer-aguas-de-manaus',
+  'buyer-aguas-do-rio',
+  'buyer-aguas-de-teresina',
+  'buyer-ambiental-ceara',
+  'buyer-aguas-do-sertao',
+  'buyer-verde-alagoas',
+  'buyer-axia-energia',
+  'buyer-tag',
+  'buyer-nts',
+  'buyer-tbg',
+  'buyer-engie',
+  'buyer-termopernambuco',
+  'buyer-copergas',
+  'buyer-equatorial',
+  'buyer-energisa',
+  'buyer-vale',
+  'buyer-gerdau',
+  'buyer-braskem',
+  'buyer-stellantis',
+  'buyer-votorantim-cimentos',
+  'buyer-cimento-nacional',
+  'buyer-dexco',
+  'buyer-pepsico',
+  'buyer-ambev',
+  'buyer-heineken',
+  'buyer-grupo-petropolis',
+  'buyer-suzano',
+  'buyer-dnit',
+  'buyer-tecon-suape',
+  'buyer-wilson-sons',
+  'buyer-infraero',
+  'buyer-aena-brasil',
+  'buyer-porto-maceio',
+  'buyer-porto-cabedelo',
+  'buyer-porto-pecem',
+  'buyer-portos-bahia',
+  'buyer-sao-martinho',
+  'buyer-raizen',
+  'buyer-coruripe',
+  'buyer-tercio-wanderley',
+  'buyer-caete',
+  'buyer-trapiche',
+  'buyer-petribu',
+  'buyer-usina-sao-jose'
+) OR source_id IN (
+  'source-nimbi',
+  'source-bionexo',
+  'source-oracle-supplier',
+  'source-bbmnet',
+  'source-compras-br',
+  'source-licita-mais-brasil',
+  'source-licitacoes-caixa',
+  'source-sistema-s',
+  'source-m2a-compras',
+  'source-pregao-banrisul',
+  'source-portal-estadual-al',
+  'source-portal-estadual-pb',
+  'source-portal-estadual-rn',
+  'source-portal-estadual-ce',
+  'source-portal-estadual-ba',
+  'source-portal-estadual-se',
+  'source-portal-estadual-pi',
+  'source-portal-estadual-ma'
+);
+
+DELETE FROM public.buyers
+WHERE id IN (
+  'buyer-agespisa',
+  'buyer-caema',
+  'buyer-sanesul',
+  'buyer-cosanpa',
+  'buyer-gs-inima',
+  'buyer-aguas-do-brasil',
+  'buyer-aguas-de-manaus',
+  'buyer-aguas-do-rio',
+  'buyer-aguas-de-teresina',
+  'buyer-ambiental-ceara',
+  'buyer-aguas-do-sertao',
+  'buyer-verde-alagoas',
+  'buyer-axia-energia',
+  'buyer-tag',
+  'buyer-nts',
+  'buyer-tbg',
+  'buyer-engie',
+  'buyer-termopernambuco',
+  'buyer-copergas',
+  'buyer-equatorial',
+  'buyer-energisa',
+  'buyer-vale',
+  'buyer-gerdau',
+  'buyer-braskem',
+  'buyer-stellantis',
+  'buyer-votorantim-cimentos',
+  'buyer-cimento-nacional',
+  'buyer-dexco',
+  'buyer-pepsico',
+  'buyer-ambev',
+  'buyer-heineken',
+  'buyer-grupo-petropolis',
+  'buyer-suzano',
+  'buyer-dnit',
+  'buyer-tecon-suape',
+  'buyer-wilson-sons',
+  'buyer-infraero',
+  'buyer-aena-brasil',
+  'buyer-porto-maceio',
+  'buyer-porto-cabedelo',
+  'buyer-porto-pecem',
+  'buyer-portos-bahia',
+  'buyer-sao-martinho',
+  'buyer-raizen',
+  'buyer-coruripe',
+  'buyer-tercio-wanderley',
+  'buyer-caete',
+  'buyer-trapiche',
+  'buyer-petribu',
+  'buyer-usina-sao-jose'
+);
+
+DELETE FROM public.sources
+WHERE id IN (
+  'source-nimbi',
+  'source-bionexo',
+  'source-oracle-supplier',
+  'source-bbmnet',
+  'source-compras-br',
+  'source-licita-mais-brasil',
+  'source-licitacoes-caixa',
+  'source-sistema-s',
+  'source-m2a-compras',
+  'source-pregao-banrisul',
+  'source-portal-estadual-al',
+  'source-portal-estadual-pb',
+  'source-portal-estadual-rn',
+  'source-portal-estadual-ce',
+  'source-portal-estadual-ba',
+  'source-portal-estadual-se',
+  'source-portal-estadual-pi',
+  'source-portal-estadual-ma'
+);
+
+DROP INDEX IF EXISTS public.idx_buyers_commercial_owner;
+DROP INDEX IF EXISTS public.idx_buyers_segment_priority;
+
+ALTER TABLE public.buyers
+  DROP COLUMN IF EXISTS contact_history,
+  DROP COLUMN IF EXISTS next_action,
+  DROP COLUMN IF EXISTS commercial_owner,
+  DROP COLUMN IF EXISTS service_ids,
+  DROP COLUMN IF EXISTS supplier_status_by_company,
+  DROP COLUMN IF EXISTS supplier_portal_url,
+  DROP COLUMN IF EXISTS units;
+
+-- ############################################################################
+-- ROLLBACK 2/9 — 008_v2_wave1_source_evidence_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 008 — EVIDÊNCIAS DA 1ª ONDA
@@ -34,7 +204,7 @@ UPDATE public.buyers SET
 WHERE id = 'buyer-brk';
 
 -- ############################################################################
--- ROLLBACK 2/8 — 007_v2_security_rls_hardening_down.sql
+-- ROLLBACK 3/9 — 007_v2_security_rls_hardening_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 007 — HARDENING AUTH/RLS E RETENÇÃO LGPD (FASE 7)
@@ -59,7 +229,7 @@ DROP TABLE IF EXISTS public.data_retention_policies;
 DROP TABLE IF EXISTS public.user_profiles_rbac;
 
 -- ############################################################################
--- ROLLBACK 3/8 — 006_v2_commercial_pipeline_down.sql
+-- ROLLBACK 4/9 — 006_v2_commercial_pipeline_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 006 — FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
@@ -75,7 +245,7 @@ DROP TABLE IF EXISTS public.v2_alerts;
 DROP TABLE IF EXISTS public.v2_alert_preferences;
 
 -- ############################################################################
--- ROLLBACK 4/8 — 005_v2_private_procurement_down.sql
+-- ROLLBACK 5/9 — 005_v2_private_procurement_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 005 (FASE 5)
@@ -96,7 +266,7 @@ DROP TABLE IF EXISTS public.private_target_accounts;
 DROP TABLE IF EXISTS public.private_platforms;
 
 -- ############################################################################
--- ROLLBACK 5/8 — 004_v2_future_radar_down.sql
+-- ROLLBACK 6/9 — 004_v2_future_radar_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 004 (FASE 4)
@@ -120,7 +290,7 @@ DROP TABLE IF EXISTS public.public_contracts;
 DROP TABLE IF EXISTS public.procurement_plans;
 
 -- ############################################################################
--- ROLLBACK 6/8 — 003_v2_qualification_taxonomy_down.sql
+-- ROLLBACK 7/9 — 003_v2_qualification_taxonomy_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 003 (FASE 3)
@@ -142,7 +312,7 @@ DROP TABLE IF EXISTS public.opportunity_matches;
 DROP TABLE IF EXISTS public.service_taxonomy;
 
 -- ############################################################################
--- ROLLBACK 7/8 — 002_v2_validated_public_sources_down.sql
+-- ROLLBACK 8/9 — 002_v2_validated_public_sources_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 002 (FASE 2)
@@ -166,7 +336,7 @@ SET
 WHERE id = 'source-comprasgov';
 
 -- ############################################################################
--- ROLLBACK 8/8 — 001_v2_foundation_down.sql
+-- ROLLBACK 9/9 — 001_v2_foundation_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK SEGURO DA MIGRAÇÃO 001 (FASE 1: FUNDAÇÃO)

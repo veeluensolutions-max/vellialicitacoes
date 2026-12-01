@@ -6,7 +6,9 @@
 
 import { supabaseClient } from '../cloud/supabaseClient.js';
 import { EventBus } from '../eventBus.js';
-import { CANONICAL_V2_SOURCES, SOURCE_STATUS } from './v2CatalogModels.js';
+import { recordAuditEvent, isAutomatedTestRuntime } from '../auditTrailCloudService.js';
+import { CANONICAL_V2_SOURCES, SOURCE_STATUS, VALIDATED_PUBLIC_SOURCE_IDS } from './v2CatalogModels.js';
+import { normalizeTextToken } from './provenanceService.js';
 
 const SOURCES_STORAGE_KEY = 'vellia_v2_sources_catalog_v1';
 const RUNS_STORAGE_KEY = 'vellia_v2_source_runs_v1';
@@ -21,7 +23,7 @@ function cloneSeedSources() {
     lastSuccessAt: null,
     lastErrorAt: null,
     lastErrorMessage: null,
-    termsCheckedAt: null,
+    termsCheckedAt: s.termsCheckedAt || null,
     credentialRef: null,
     metadata: {}
   }));
@@ -306,18 +308,96 @@ export class SourceCatalogService {
     }
   }
 
-  async updateSourceStatus(id, status, notes = null) {
+  async createSource(payload, actor = null) {
+    const name = String(payload?.name || '').trim();
+    if (!name) {
+      throw new Error('Nome da fonte/plataforma é obrigatório.');
+    }
+    const shortName = String(payload?.shortName || name).trim().slice(0, 48);
+    const baseSlug = normalizeTextToken(shortName || name, 40) || `fonte-${Date.now()}`;
+    const slugExists = this.sources.some((s) => s.slug === baseSlug);
+    const slug = slugExists ? `${baseSlug}-${Date.now().toString().slice(-4)}` : baseSlug;
+
+    const allowedTypes = ['public_api', 'public_portal', 'private_platform', 'manual'];
+    const sourceType = allowedTypes.includes(payload?.sourceType) ? payload.sourceType : 'public_portal';
+
+    // REGRA INEGOCIÁVEL V2 (FASE 1): toda nova fonte nasce obrigatoriamente como 'a_validar' e inativa
+    const created = {
+      id: `source-${slug}`,
+      slug,
+      name,
+      shortName,
+      sourceType,
+      category: String(payload?.category || (sourceType === 'private_platform' ? 'PLATAFORMA_PRIVADA' : 'PLATAFORMA_DISPUTA')).trim(),
+      baseUrl: String(payload?.baseUrl || '').trim(),
+      docsUrl: String(payload?.docsUrl || '').trim() || null,
+      method: String(payload?.method || 'Candidato recém-cadastrado — validar documentação, termos e permissão de coleta').trim(),
+      status: SOURCE_STATUS.A_VALIDAR,
+      priority: ['P1', 'P2', 'P3'].includes(payload?.priority) ? payload.priority : 'P2',
+      uf: String(payload?.uf || 'BR').toUpperCase().slice(0, 2),
+      esfera: ['ALL', 'F', 'E', 'M', 'PRIV'].includes(payload?.esfera) ? payload.esfera : 'ALL',
+      scheduleCron: null,
+      scheduleIntervalMinutes: null,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      lastErrorMessage: null,
+      termsCheckedAt: null,
+      termsNotes: String(payload?.termsNotes || 'Cadastrada como a_validar na Fase 1; aguarda verificação técnica e de termos.').trim(),
+      credentialRef: null,
+      isActive: false,
+      metadata: payload?.metadata && typeof payload.metadata === 'object' ? payload.metadata : {},
+      updatedAt: new Date().toISOString()
+    };
+
+    this.sources = [...this.sources, created];
+    this.saveLocalSources();
+    EventBus.emit(V2_SOURCES_UPDATED_EVENT, this.listSources());
+
+    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured() && !isAutomatedTestRuntime()) {
+      try {
+        await fetch(`${supabaseClient.config.url}/rest/v1/sources`, {
+          method: 'POST',
+          headers: supabaseClient.getHeaders({
+            Prefer: 'resolution=merge-duplicates, return=minimal'
+          }),
+          body: JSON.stringify(mapSourceToDb(created))
+        });
+      } catch {}
+    }
+
+    if (actor) {
+      recordAuditEvent({
+        userName: actor.name || actor,
+        module: 'Catálogo de Fontes V2',
+        action: 'FONTE_CADASTRADA_A_VALIDAR',
+        object: `${created.name} (${created.uf})`,
+        diffAfter: { id: created.id, status: created.status, sourceType: created.sourceType, priority: created.priority }
+      });
+    }
+
+    return created;
+  }
+
+  async updateSourceStatus(id, status, notes = null, actor = null) {
     if (!Object.values(SOURCE_STATUS).includes(status)) {
       throw new Error(`Status de fonte inválido: ${status}`);
     }
     const idx = this.sources.findIndex((s) => s.id === id);
     if (idx === -1) return null;
 
+    // Impede marcar como 'ativa' fonte sem adaptador oficial validado
+    if (status === SOURCE_STATUS.ATIVA && !VALIDATED_PUBLIC_SOURCE_IDS.includes(id)) {
+      throw new Error(
+        `A fonte "${this.sources[idx].shortName}" não possui adaptador oficial validado; utilize "a_validar", "disponivel_manualmente", "autorizada" ou "em_teste".`
+      );
+    }
+
+    const before = this.sources[idx];
     const updated = {
-      ...this.sources[idx],
+      ...before,
       status,
       isActive: status === SOURCE_STATUS.ATIVA,
-      termsNotes: notes !== null ? notes : this.sources[idx].termsNotes,
+      termsNotes: notes !== null ? notes : before.termsNotes,
       updatedAt: new Date().toISOString()
     };
 
@@ -325,7 +405,7 @@ export class SourceCatalogService {
     this.saveLocalSources();
     EventBus.emit(V2_SOURCES_UPDATED_EVENT, this.listSources());
 
-    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured()) {
+    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured() && !isAutomatedTestRuntime()) {
       try {
         await fetch(`${supabaseClient.config.url}/rest/v1/sources`, {
           method: 'POST',
@@ -335,6 +415,17 @@ export class SourceCatalogService {
           body: JSON.stringify(mapSourceToDb(updated))
         });
       } catch {}
+    }
+
+    if (actor) {
+      recordAuditEvent({
+        userName: actor.name || actor,
+        module: 'Catálogo de Fontes V2',
+        action: 'FONTE_STATUS_ALTERADO',
+        object: updated.name,
+        diffBefore: { status: before.status, isActive: before.isActive },
+        diffAfter: { status: updated.status, isActive: updated.isActive }
+      });
     }
 
     return updated;
@@ -396,7 +487,7 @@ export class SourceCatalogService {
 
     EventBus.emit(V2_RUNS_UPDATED_EVENT, this.listRuns());
 
-    if (supabaseClient.isConfigured() && this.cloudMode !== 'migration_pending') {
+    if (supabaseClient.isConfigured() && this.cloudMode === 'cloud_synced' && !isAutomatedTestRuntime()) {
       try {
         const res = await fetch(`${supabaseClient.config.url}/rest/v1/source_runs`, {
           method: 'POST',

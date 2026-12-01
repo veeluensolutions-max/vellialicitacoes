@@ -43,6 +43,9 @@ import {
 
 import { getUserPermissions, matchesCompanyScope } from '../src/services/authAccessService.js';
 import { OpportunityRepository } from '../src/services/opportunityRepository.js';
+import { isAutomatedTestRuntime } from '../src/services/auditTrailCloudService.js';
+import { SourceCatalogService } from '../src/services/v2/sourceCatalogService.js';
+import { BuyerCatalogService } from '../src/services/v2/buyerCatalogService.js';
 
 // ============================================================================
 // 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
@@ -53,21 +56,39 @@ test('Catálogo V2: somente fontes oficialmente validadas (PNCP e Compras.gov.br
   const activeIds = activeSources.map((s) => s.id).sort();
   assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp']);
 
-  // Todos os candidatos (ex.: PE-Integrado, BLL, BNC, Licitanet, Licitar Digital, PCP, BB, Petronect, Websupply)
+  // Todos os candidatos (Onda 1 auditados, Onda 2, Estaduais NE e Plataformas Privadas B2B)
   // devem permanecer a_validar ou disponivel_manualmente com isActive === false
   const nonValidated = CANONICAL_V2_SOURCES.filter(
     (s) => s.id !== 'source-pncp' && s.id !== 'source-comprasgov'
   );
-  assert.equal(nonValidated.length, 12);
+  assert.equal(CANONICAL_V2_SOURCES.length, 32);
+  assert.equal(nonValidated.length, 30);
   for (const cand of nonValidated) {
     assert.notEqual(cand.status, SOURCE_STATUS.ATIVA, `Candidato não validado não pode ser ativo: ${cand.id}`);
     assert.equal(cand.isActive, false, `Candidato não validado não pode ter isActive=true: ${cand.id}`);
   }
+
+  // As 18 novas fontes da Fase 1 (Onda 2, Estaduais NE e B2B adicionais) devem estar estritamente como a_validar
+  const newPhase1Sources = [
+    'source-nimbi', 'source-bionexo', 'source-oracle-supplier',
+    'source-bbmnet', 'source-compras-br', 'source-licita-mais-brasil',
+    'source-licitacoes-caixa', 'source-sistema-s', 'source-m2a-compras', 'source-pregao-banrisul',
+    'source-portal-estadual-al', 'source-portal-estadual-pb', 'source-portal-estadual-rn',
+    'source-portal-estadual-ce', 'source-portal-estadual-ba', 'source-portal-estadual-se',
+    'source-portal-estadual-pi', 'source-portal-estadual-ma'
+  ];
+  for (const sid of newPhase1Sources) {
+    const found = CANONICAL_V2_SOURCES.find((s) => s.id === sid);
+    assert.ok(found, `Nova fonte Fase 1 ausente: ${sid}`);
+    assert.equal(found.status, SOURCE_STATUS.A_VALIDAR, `Nova fonte deve nascer a_validar: ${sid}`);
+    assert.equal(found.isActive, false, `Nova fonte deve nascer inativa: ${sid}`);
+  }
 });
 
-test('Catálogo V2: plataformas municipais desmembradas e todas as fontes/compradores da 1ª onda presentes', () => {
+test('Catálogo V2: plataformas municipais desmembradas e todos os 74 compradores estratégicos das Seções 3 e 4 presentes', () => {
   const sourceIds = new Set(CANONICAL_V2_SOURCES.map((s) => s.id));
   const buyerIds = new Set(CANONICAL_V2_BUYERS.map((b) => b.id));
+  assert.equal(CANONICAL_V2_BUYERS.length, 74);
 
   // Desmembramento obrigatório de plataformas antes agrupadas
   for (const requiredSource of [
@@ -84,27 +105,77 @@ test('Catálogo V2: plataformas municipais desmembradas e todas as fontes/compra
     'source-ariba',
     'source-mercado-eletronico',
     'source-coupa',
-    'source-websupply'
+    'source-websupply',
+    'source-nimbi',
+    'source-bionexo',
+    'source-oracle-supplier',
+    'source-bbmnet',
+    'source-compras-br',
+    'source-licitacoes-caixa'
   ]) {
     assert.ok(sourceIds.has(requiredSource), `Fonte obrigatória ausente: ${requiredSource}`);
   }
 
-  // Compradores prioritários da 1ª onda V2 separados de conectores
+  // Compradores prioritários da 1ª onda + expansão completa Seções 3 e 4
   for (const requiredBuyer of [
-    'buyer-compesa',
-    'buyer-embasa',
-    'buyer-cagece',
-    'buyer-suape',
-    'buyer-porto-recife',
-    'buyer-transpetro',
-    'buyer-neoenergia',
-    'buyer-aegea',
-    'buyer-brk',
-    'buyer-igua',
-    'buyer-prefeituras-saaes'
+    'buyer-compesa', 'buyer-embasa', 'buyer-cagece', 'buyer-agespisa', 'buyer-caema',
+    'buyer-sanesul', 'buyer-cosanpa', 'buyer-aguas-de-manaus', 'buyer-aguas-do-brasil',
+    'buyer-suape', 'buyer-porto-recife', 'buyer-dnit', 'buyer-infraero',
+    'buyer-porto-maceio', 'buyer-porto-cabedelo', 'buyer-porto-pecem', 'buyer-portos-bahia',
+    'buyer-transpetro', 'buyer-neoenergia', 'buyer-axia-energia', 'buyer-nts', 'buyer-tbg',
+    'buyer-equatorial', 'buyer-energisa', 'buyer-aegea', 'buyer-brk', 'buyer-igua',
+    'buyer-votorantim-cimentos', 'buyer-cimento-nacional', 'buyer-dexco', 'buyer-pepsico',
+    'buyer-grupo-petropolis', 'buyer-sao-martinho', 'buyer-usina-sao-jose', 'buyer-prefeituras-saaes'
   ]) {
     assert.ok(buyerIds.has(requiredBuyer), `Comprador obrigatório ausente: ${requiredBuyer}`);
   }
+});
+
+test('Fase 1 Governança: createSource força status a_validar, bloqueia ativação não validada e protege auditoria em testes', async () => {
+  assert.equal(isAutomatedTestRuntime(), true, 'Runner node --test deve ser detectado para bloquear escrita em produção');
+
+  const svc = new SourceCatalogService();
+  const created = await svc.createSource({
+    name: 'Portal Municipal Teste',
+    shortName: 'Portal Teste',
+    status: SOURCE_STATUS.ATIVA, // tentativa de forçar ativo deve ser ignorada
+    isActive: true,
+    uf: 'PE',
+    priority: 'P2'
+  });
+
+  assert.equal(created.status, SOURCE_STATUS.A_VALIDAR);
+  assert.equal(created.isActive, false);
+
+  await assert.rejects(
+    () => svc.updateSourceStatus(created.id, SOURCE_STATUS.ATIVA),
+    /não possui adaptador oficial validado/
+  );
+
+  const paused = await svc.updateSourceStatus(created.id, SOURCE_STATUS.DISPONIVEL_MANUALMENTE, 'Validado manualmente');
+  assert.equal(paused.status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
+  assert.equal(paused.isActive, false);
+});
+
+test('Fase 1 Compradores: homologação independente por empresa (Excelência x Veeluen), acompanhamento e histórico de contatos', async () => {
+  const bSvc = new BuyerCatalogService();
+  const updatedExc = await bSvc.updateCompanyHomologation('buyer-compesa', 'excelencia-ambiental', 'homologado');
+  assert.equal(updatedExc.supplierStatusByCompany['excelencia-ambiental'], 'homologado');
+  assert.equal(updatedExc.supplierStatusByCompany['veeluen-solutions'], 'alvo_identificado');
+
+  const tracked = await bSvc.updateCommercialTracking('buyer-compesa', {
+    commercialOwner: 'Equipe Comercial NE',
+    nextAction: 'Renovar cadastro anual de fornecedores'
+  });
+  assert.equal(tracked.commercialOwner, 'Equipe Comercial NE');
+  assert.equal(tracked.nextAction, 'Renovar cadastro anual de fornecedores');
+
+  const contact = await bSvc.addContactHistoryEntry('buyer-compesa', {
+    channel: 'E-mail',
+    summary: 'Enviada documentação técnica e CATs da Excelência'
+  }, 'Analista Teste');
+  assert.ok(contact.id.startsWith('cnt-'));
+  assert.equal(bSvc.getBuyerById('buyer-compesa').contactHistory.length, 1);
 });
 
 // ============================================================================

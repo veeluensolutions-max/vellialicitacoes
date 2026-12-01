@@ -67,8 +67,8 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   const seedB = buildIdempotentCatalogSeed({ allToValidate: true });
 
   assert.deepEqual(seedA, seedB, 'Seed deve ser 100% determinístico e idempotente');
-  assert.equal(seedA.sources.length, 14);
-  assert.equal(seedA.buyers.length, 24);
+  assert.equal(seedA.sources.length, 32);
+  assert.equal(seedA.buyers.length, 74);
   assert.equal(
     seedA.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA || s.isActive).length,
     0

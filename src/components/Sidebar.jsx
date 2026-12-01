@@ -25,6 +25,10 @@ import { OpportunityService } from '../services/opportunityService';
 import { OpportunityRepository } from '../services/opportunityRepository';
 import { ExpiredOpportunitiesService } from '../services/expiredOpportunitiesService';
 import { sourceRepository } from '../services/sourceRepository';
+import {
+  sourceCatalogService,
+  V2_SOURCES_UPDATED_EVENT
+} from '../services/v2/sourceCatalogService';
 import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
 import { internalChatService } from '../services/internalChatService';
 import { documentVaultCloudService } from '../services/documentVaultCloudService';
@@ -48,7 +52,12 @@ export default function Sidebar({
   const [localCollapsed, setLocalCollapsed] = useState(false);
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
   const [expiredList, setExpiredList] = useState(() => ExpiredOpportunitiesService.listAll());
-  const [activePortalsCount, setActivePortalsCount] = useState(() => sourceRepository.getActive().length);
+  const resolveActivePortalsCount = () =>
+    isFeatureEnabled('v2SourceCatalog')
+      ? sourceCatalogService.getCoverageMetrics().active
+      : sourceRepository.getActive().length;
+
+  const [activePortalsCount, setActivePortalsCount] = useState(resolveActivePortalsCount);
   const [loginsCount, setLoginsCount] = useState(() => authAccessService.getUsers().length);
   const [chatUnreadTick, setChatUnreadTick] = useState(0);
   const [vaultTick, setVaultTick] = useState(0);
@@ -61,7 +70,10 @@ export default function Sidebar({
       setExpiredList(ExpiredOpportunitiesService.listAll());
     });
     const unsubSources = EventBus.subscribe('vellia-sources-updated', () => {
-      setActivePortalsCount(sourceRepository.getActive().length);
+      setActivePortalsCount(resolveActivePortalsCount());
+    });
+    const unsubV2Sources = EventBus.subscribe(V2_SOURCES_UPDATED_EVENT, () => {
+      setActivePortalsCount(resolveActivePortalsCount());
     });
     const unsubUsers = EventBus.subscribe('vellia-access-users-updated', () => {
       setLoginsCount(authAccessService.getUsers().length);
@@ -79,6 +91,7 @@ export default function Sidebar({
       if (typeof unsubOpps === 'function') unsubOpps();
       if (typeof unsubExpired === 'function') unsubExpired();
       if (typeof unsubSources === 'function') unsubSources();
+      if (typeof unsubV2Sources === 'function') unsubV2Sources();
       if (typeof unsubUsers === 'function') unsubUsers();
       if (typeof unsubChat === 'function') unsubChat();
       if (typeof unsubUnread === 'function') unsubUnread();
