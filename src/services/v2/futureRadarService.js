@@ -12,6 +12,7 @@
  */
 
 import { EventBus } from '../eventBus.js';
+import { supabaseClient } from '../cloud/supabaseClient.js';
 import { recordAuditEvent } from '../auditTrailCloudService.js';
 import { qualifyOpportunitySync } from './qualificationEngineV2.js';
 import { computeJaccardSimilarity } from './conservativeDedupService.js';
@@ -269,6 +270,210 @@ export class FutureRadarService {
   constructor() {
     this.items = this.loadLocalItems();
     this.alertWindowsDays = this.loadAlertWindows();
+    this.cloudMode = 'local_fallback'; // 'local_fallback' | 'migration_pending' | 'cloud_synced'
+  }
+
+  getCloudMode() {
+    return this.cloudMode;
+  }
+
+  _mapRowFromCloud(entityType, row) {
+    if (!row || !row.id) return null;
+    const knownVal =
+      entityType === FUTURE_ENTITY_TYPE.PCA
+        ? Number(row.estimated_value) || null
+        : entityType === FUTURE_ENTITY_TYPE.CONTRATO
+          ? Number(row.current_value ?? row.initial_value) || null
+          : Number(row.total_value) || null;
+    return {
+      id: row.id,
+      entityType,
+      sourceId: row.source_id || 'manual',
+      externalId: row.external_id || row.id,
+      pncpPurchaseId: row.pncp_purchase_id || null,
+      buyerName: row.buyer_name || 'Órgão Público',
+      buyerCnpj: row.buyer_cnpj || '',
+      uf: row.uf || 'BR',
+      city: row.city || 'Nacional',
+      pcaYear: row.pca_year || null,
+      contractNumber: row.contract_number || null,
+      ataNumber: row.ata_number || null,
+      object: row.object || '',
+      winnerSupplierName: row.winner_supplier_name || row.supplier_name || null,
+      plannedDate: row.planned_date || null,
+      startDate: row.start_date || null,
+      endDate: row.end_date || row.planned_date || null,
+      originalEndDate: row.original_end_date || row.end_date || null,
+      estimatedValue: entityType === FUTURE_ENTITY_TYPE.PCA ? knownVal : null,
+      currentValue: entityType === FUTURE_ENTITY_TYPE.CONTRATO ? knownVal : null,
+      totalValue: entityType === FUTURE_ENTITY_TYPE.ATA ? knownVal : null,
+      knownValue: knownVal,
+      amendmentsCount: Number(row.amendments_count) || 0,
+      amendmentsHistory: Array.isArray(row.amendments_history) ? row.amendments_history : [],
+      valueStatus: row.value_status || VALUE_STATUS.NAO_INFORMADO,
+      canceled: Boolean(row.canceled),
+      lifecycleStatus: row.lifecycle_status || FUTURE_LIFECYCLE.PREVISTO,
+      companyIds: Array.isArray(row.company_ids) ? row.company_ids : [],
+      serviceIds: Array.isArray(row.service_ids) ? row.service_ids : [],
+      confidence: row.confidence || 'media',
+      officialUrl: row.official_url || null,
+      linkedOpportunityId: row.linked_opportunity_id || null,
+      linkStatus: row.link_status || 'unlinked',
+      evidence: Array.isArray(row.evidence) ? row.evidence : [],
+      notes: row.notes || ''
+    };
+  }
+
+  _mapItemToCloud(item) {
+    const safeSourceId = item?.sourceId && String(item.sourceId).startsWith('source-') ? item.sourceId : null;
+    const base = {
+      id: item.id,
+      source_id: safeSourceId,
+      external_id: item.externalId || item.id,
+      buyer_name: item.buyerName || 'Órgão Público',
+      buyer_cnpj: item.buyerCnpj || null,
+      uf: item.uf || 'BR',
+      city: item.city || null,
+      object: item.object || '',
+      value_status: item.valueStatus || VALUE_STATUS.NAO_INFORMADO,
+      lifecycle_status: item.lifecycleStatus || FUTURE_LIFECYCLE.PREVISTO,
+      company_ids: Array.isArray(item.companyIds) ? item.companyIds : [],
+      service_ids: Array.isArray(item.serviceIds) ? item.serviceIds : [],
+      confidence: item.confidence || 'media',
+      official_url: item.officialUrl || null,
+      linked_opportunity_id: item.linkedOpportunityId || null,
+      link_status: item.linkStatus || 'unlinked',
+      evidence: Array.isArray(item.evidence) ? item.evidence : []
+    };
+
+    if (item.entityType === FUTURE_ENTITY_TYPE.PCA) {
+      return {
+        table: 'procurement_plans',
+        row: {
+          ...base,
+          pca_year: item.pcaYear || null,
+          planned_date: item.plannedDate || null,
+          estimated_value: item.estimatedValue ?? item.knownValue ?? null,
+          notes: item.notes || null
+        }
+      };
+    }
+    if (item.entityType === FUTURE_ENTITY_TYPE.CONTRATO) {
+      return {
+        table: 'public_contracts',
+        row: {
+          ...base,
+          pncp_purchase_id: item.pncpPurchaseId || null,
+          contract_number: item.contractNumber || null,
+          winner_supplier_name: item.winnerSupplierName || null,
+          start_date: item.startDate || null,
+          end_date: item.endDate || null,
+          original_end_date: item.originalEndDate || item.endDate || null,
+          initial_value: item.initialValue ?? item.currentValue ?? item.knownValue ?? null,
+          current_value: item.currentValue ?? item.knownValue ?? null,
+          amendments_count: Number(item.amendmentsCount) || 0,
+          amendments_history: Array.isArray(item.amendmentsHistory) ? item.amendmentsHistory : []
+        }
+      };
+    }
+    return {
+      table: 'price_registration_atas',
+      row: {
+        ...base,
+        pncp_purchase_id: item.pncpPurchaseId || null,
+        ata_number: item.ataNumber || null,
+        supplier_name: item.winnerSupplierName || null,
+        start_date: item.startDate || null,
+        end_date: item.endDate || null,
+        total_value: item.totalValue ?? item.knownValue ?? null,
+        canceled: Boolean(item.canceled)
+      }
+    };
+  }
+
+  async _persistItemToCloud(item, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!item || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    try {
+      const { table, row } = this._mapItemToCloud(item);
+      const res = await fetchImpl(`${client.config.url}/rest/v1/${table}`, {
+        method: 'POST',
+        headers: client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify(row)
+      });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async _persistBatchToCloud(items = [], { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!Array.isArray(items) || items.length === 0 || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) {
+      return false;
+    }
+    try {
+      const byTable = new Map();
+      for (const item of items) {
+        const { table, row } = this._mapItemToCloud(item);
+        if (!byTable.has(table)) byTable.set(table, []);
+        byTable.get(table).push(row);
+      }
+      const headers = client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' });
+      const results = await Promise.all(
+        Array.from(byTable.entries()).map(([table, rows]) =>
+          fetchImpl(`${client.config.url}/rest/v1/${table}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(rows)
+          })
+        )
+      );
+      return results.every((res) => Boolean(res?.ok));
+    } catch {
+      return false;
+    }
+  }
+
+  async syncWithCloud({ fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!client?.isConfigured()) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, count: this.items.length };
+    }
+    try {
+      const headers = client.getHeaders();
+      const [pcaRes, contrRes, ataRes] = await Promise.all([
+        fetchImpl(`${client.config.url}/rest/v1/procurement_plans?order=updated_at.desc&limit=150`, { method: 'GET', headers }),
+        fetchImpl(`${client.config.url}/rest/v1/public_contracts?order=updated_at.desc&limit=150`, { method: 'GET', headers }),
+        fetchImpl(`${client.config.url}/rest/v1/price_registration_atas?order=updated_at.desc&limit=150`, { method: 'GET', headers })
+      ]);
+
+      if (pcaRes.status === 404 || contrRes.status === 404 || ataRes.status === 404) {
+        this.cloudMode = 'migration_pending';
+        return { synced: false, mode: this.cloudMode, count: this.items.length };
+      }
+      if (!pcaRes.ok || !contrRes.ok || !ataRes.ok) {
+        this.cloudMode = 'local_fallback';
+        return { synced: false, mode: this.cloudMode, count: this.items.length };
+      }
+
+      const [pcas, contracts, atas] = await Promise.all([pcaRes.json(), contrRes.json(), ataRes.json()]);
+      const remoteItems = [
+        ...(Array.isArray(pcas) ? pcas.map((r) => this._mapRowFromCloud(FUTURE_ENTITY_TYPE.PCA, r)) : []),
+        ...(Array.isArray(contracts) ? contracts.map((r) => this._mapRowFromCloud(FUTURE_ENTITY_TYPE.CONTRATO, r)) : []),
+        ...(Array.isArray(atas) ? atas.map((r) => this._mapRowFromCloud(FUTURE_ENTITY_TYPE.ATA, r)) : [])
+      ].filter(Boolean);
+
+      this.cloudMode = 'cloud_synced';
+      if (remoteItems.length > 0) {
+        const byId = new Map(this.items.map((it) => [it.id, it]));
+        for (const r of remoteItems) byId.set(r.id, r);
+        this.items = Array.from(byId.values());
+        this.saveLocalItems();
+      }
+      return { synced: true, mode: this.cloudMode, count: this.items.length, remoteCount: remoteItems.length };
+    } catch (err) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, error: err.message, count: this.items.length };
+    }
   }
 
   loadLocalItems() {
@@ -347,6 +552,7 @@ export class FutureRadarService {
 
   upsertItems(incomingList = []) {
     const byId = new Map(this.items.map((it) => [it.id, it]));
+    const changed = [];
     let added = 0;
     let updated = 0;
 
@@ -355,23 +561,29 @@ export class FutureRadarService {
       if (!enriched || !enriched.id) continue;
       const existing = byId.get(enriched.id);
       if (existing) {
-        byId.set(enriched.id, {
+        const merged = {
           ...enriched,
           // Preserva trabalho humano (vínculo confirmado e aditivos manuais)
           linkedOpportunityId: existing.linkedOpportunityId || enriched.linkedOpportunityId,
           linkStatus: existing.linkStatus !== 'unlinked' ? existing.linkStatus : enriched.linkStatus,
           amendmentsHistory:
             existing.amendmentsHistory?.length > 0 ? existing.amendmentsHistory : enriched.amendmentsHistory
-        });
+        };
+        byId.set(enriched.id, merged);
+        changed.push(merged);
         updated += 1;
       } else {
         byId.set(enriched.id, enriched);
+        changed.push(enriched);
         added += 1;
       }
     }
 
     this.items = Array.from(byId.values());
     this.saveLocalItems();
+    if (changed.length > 0) {
+      this._persistBatchToCloud(changed).catch(() => {});
+    }
     return { added, updated, total: this.items.length };
   }
 
@@ -426,6 +638,7 @@ export class FutureRadarService {
 
     this.items = [record, ...this.items];
     this.saveLocalItems();
+    this._persistItemToCloud(record).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -445,6 +658,7 @@ export class FutureRadarService {
     const updated = applyContractAmendment(this.items[idx], amendment);
     this.items[idx] = updated;
     this.saveLocalItems();
+    this._persistItemToCloud(updated).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -471,6 +685,7 @@ export class FutureRadarService {
     };
     this.items[idx] = updated;
     this.saveLocalItems();
+    this._persistItemToCloud(updated).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -497,6 +712,7 @@ export class FutureRadarService {
     };
     this.items[idx] = updated;
     this.saveLocalItems();
+    this._persistItemToCloud(updated).catch(() => {});
 
     if (actor) {
       recordAuditEvent({

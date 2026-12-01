@@ -30,6 +30,10 @@ import { sourceCatalogService } from './services/v2/sourceCatalogService';
 import { buyerCatalogService } from './services/v2/buyerCatalogService';
 import { taxonomyService } from './services/v2/taxonomyService';
 import { reviewQueueService } from './services/v2/reviewQueueService';
+import { futureRadarService } from './services/v2/futureRadarService';
+import { privateProcurementService } from './services/v2/privateProcurementService';
+import { commercialPipelineService } from './services/v2/commercialPipelineService';
+import { alertCenterV2Service } from './services/v2/alertCenterV2Service';
 import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import './App.css';
 
@@ -139,6 +143,19 @@ export default function App() {
     if (isFeatureEnabled('v2QualificationEngine')) {
       taxonomyService.syncWithCloud().catch(() => {});
       reviewQueueService.syncWithCloud().catch(() => {});
+    }
+
+    if (isFeatureEnabled('v2FutureRadar')) {
+      futureRadarService.syncWithCloud().catch(() => {});
+    }
+
+    if (isFeatureEnabled('v2PrivateProcurement')) {
+      privateProcurementService.syncWithCloud().catch(() => {});
+    }
+
+    if (isFeatureEnabled('v2CommercialPipeline')) {
+      commercialPipelineService.syncWithCloud().catch(() => {});
+      alertCenterV2Service.syncWithCloud(currentUser.id).catch(() => {});
     }
 
     const runBrowserWorkers = isFeatureEnabled('browserHeavyWorkers');

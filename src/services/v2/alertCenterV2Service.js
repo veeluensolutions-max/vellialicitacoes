@@ -13,6 +13,7 @@
  */
 
 import { EventBus } from '../eventBus.js';
+import { supabaseClient } from '../cloud/supabaseClient.js';
 import { computeDaysUntilIsoDate } from './futureRadarService.js';
 import { normalizeCompanyId } from './commercialPipelineService.js';
 
@@ -246,6 +247,202 @@ export class AlertCenterV2Service {
   constructor() {
     this.alerts = this.loadAlerts();
     this.preferencesByUser = this.loadPreferences();
+    this.cloudMode = 'local_fallback'; // 'local_fallback' | 'migration_pending' | 'cloud_synced'
+  }
+
+  getCloudMode() {
+    return this.cloudMode;
+  }
+
+  _mapAlertFromCloud(row) {
+    if (!row || !row.id) return null;
+    return {
+      id: row.id,
+      dedupKey: row.dedup_key,
+      userId: row.user_id || 'default-user',
+      companyId: row.company_id || 'ALL',
+      entityKind: row.entity_kind || 'EDITAL',
+      entityId: row.entity_id || '',
+      ruleId: row.rule_id,
+      severity: row.severity || 'info',
+      channel: row.channel || 'in_app',
+      title: row.title || '',
+      message: row.message || '',
+      deliveryStatus: row.delivery_status || 'sent',
+      sentAt: row.sent_at || new Date().toISOString(),
+      readAt: row.read_at || null,
+      metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {}
+    };
+  }
+
+  _mapAlertToCloud(alert) {
+    return {
+      id: alert.id,
+      dedup_key: alert.dedupKey,
+      user_id: alert.userId || 'default-user',
+      company_id: alert.companyId || 'ALL',
+      entity_kind: alert.entityKind || 'EDITAL',
+      entity_id: String(alert.entityId || ''),
+      rule_id: alert.ruleId,
+      severity: alert.severity || 'info',
+      channel: alert.channel || 'in_app',
+      title: alert.title || '',
+      message: alert.message || '',
+      delivery_status: alert.deliveryStatus || 'sent',
+      sent_at: alert.sentAt || new Date().toISOString(),
+      read_at: alert.readAt || null,
+      metadata: alert.metadata && typeof alert.metadata === 'object' ? alert.metadata : {}
+    };
+  }
+
+  _mapPrefsFromCloud(row, existingLocal = null) {
+    if (!row || !row.user_id) return null;
+    return {
+      ...DEFAULT_ALERT_PREFERENCES,
+      ...(existingLocal || {}),
+      dailyDigestEnabled:
+        row.daily_digest_enabled !== undefined ? Boolean(row.daily_digest_enabled) : DEFAULT_ALERT_PREFERENCES.dailyDigestEnabled,
+      dailyDigestHour: row.daily_digest_hour || DEFAULT_ALERT_PREFERENCES.dailyDigestHour,
+      minHighAdherenceScore:
+        row.min_high_adherence_score !== undefined
+          ? Number(row.min_high_adherence_score)
+          : DEFAULT_ALERT_PREFERENCES.minHighAdherenceScore,
+      deadlineWindowsDays: Array.isArray(row.deadline_windows_days)
+        ? row.deadline_windows_days.map(Number).filter((n) => n > 0)
+        : DEFAULT_ALERT_PREFERENCES.deadlineWindowsDays,
+      sourceFailureThreshold:
+        row.source_failure_threshold !== undefined
+          ? Number(row.source_failure_threshold)
+          : DEFAULT_ALERT_PREFERENCES.sourceFailureThreshold
+    };
+  }
+
+  _mapPrefsToCloud(userId, prefs) {
+    // Mapeia estritamente as colunas existentes na Migração 006 (v2_alert_preferences)
+    return {
+      user_id: userId,
+      company_scope: prefs.companyScope && ['excelencia-ambiental', 'veeluen-solutions', 'ALL'].includes(prefs.companyScope)
+        ? prefs.companyScope
+        : 'ALL',
+      daily_digest_enabled: Boolean(prefs.dailyDigestEnabled),
+      daily_digest_hour: prefs.dailyDigestHour || DEFAULT_ALERT_PREFERENCES.dailyDigestHour,
+      min_high_adherence_score: Math.max(40, Math.min(100, Number(prefs.minHighAdherenceScore) || 80)),
+      deadline_windows_days: Array.isArray(prefs.deadlineWindowsDays) ? prefs.deadlineWindowsDays : [7, 3, 1],
+      source_failure_threshold: Math.max(1, Math.min(20, Number(prefs.sourceFailureThreshold) || 3))
+    };
+  }
+
+  async _persistAlertsToCloud(alerts = [], { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!Array.isArray(alerts) || alerts.length === 0 || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) {
+      return false;
+    }
+    try {
+      const res = await fetchImpl(`${client.config.url}/rest/v1/v2_alerts?on_conflict=dedup_key`, {
+        method: 'POST',
+        headers: client.getHeaders({ Prefer: 'resolution=ignore-duplicates, return=minimal' }),
+        body: JSON.stringify(alerts.map((a) => this._mapAlertToCloud(a)))
+      });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async _patchAlertStatusToCloud(alertId, patch, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!alertId || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    try {
+      const res = await fetchImpl(
+        `${client.config.url}/rest/v1/v2_alerts?id=eq.${encodeURIComponent(String(alertId))}`,
+        {
+          method: 'PATCH',
+          headers: client.getHeaders({ Prefer: 'return=minimal' }),
+          body: JSON.stringify(patch)
+        }
+      );
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async _persistPreferencesToCloud(userId, prefs, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!userId || !prefs || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    try {
+      const res = await fetchImpl(`${client.config.url}/rest/v1/v2_alert_preferences`, {
+        method: 'POST',
+        headers: client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify(this._mapPrefsToCloud(userId, prefs))
+      });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async syncWithCloud(userId = null, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!client?.isConfigured()) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, alertsCount: this.alerts.length };
+    }
+    try {
+      const headers = client.getHeaders();
+      const userFilter = userId ? `&user_id=eq.${encodeURIComponent(String(userId))}` : '';
+      const prefsQuery = userId ? `?user_id=eq.${encodeURIComponent(String(userId))}` : '?limit=50';
+
+      const [alertsRes, prefsRes] = await Promise.all([
+        fetchImpl(`${client.config.url}/rest/v1/v2_alerts?order=sent_at.desc&limit=200${userFilter}`, {
+          method: 'GET',
+          headers
+        }),
+        fetchImpl(`${client.config.url}/rest/v1/v2_alert_preferences${prefsQuery}`, {
+          method: 'GET',
+          headers
+        })
+      ]);
+
+      if (alertsRes.status === 404 || prefsRes.status === 404) {
+        this.cloudMode = 'migration_pending';
+        return { synced: false, mode: this.cloudMode, alertsCount: this.alerts.length };
+      }
+      if (!alertsRes.ok || !prefsRes.ok) {
+        this.cloudMode = 'local_fallback';
+        return { synced: false, mode: this.cloudMode, alertsCount: this.alerts.length };
+      }
+
+      const [remoteAlertsRaw, remotePrefsRaw] = await Promise.all([alertsRes.json(), prefsRes.json()]);
+      const remoteAlerts = (Array.isArray(remoteAlertsRaw) ? remoteAlertsRaw : [])
+        .map((r) => this._mapAlertFromCloud(r))
+        .filter(Boolean);
+
+      this.cloudMode = 'cloud_synced';
+
+      if (remoteAlerts.length > 0) {
+        const byDedup = new Map(this.alerts.map((a) => [a.dedupKey || a.id, a]));
+        for (const r of remoteAlerts) byDedup.set(r.dedupKey || r.id, r);
+        this.alerts = Array.from(byDedup.values())
+          .sort((a, b) => String(b.sentAt || '').localeCompare(String(a.sentAt || '')))
+          .slice(0, 500);
+        this.saveAlerts();
+      }
+
+      if (Array.isArray(remotePrefsRaw) && remotePrefsRaw.length > 0) {
+        for (const row of remotePrefsRaw) {
+          const mapped = this._mapPrefsFromCloud(row, this.preferencesByUser[row.user_id]);
+          if (mapped) this.preferencesByUser[row.user_id] = mapped;
+        }
+        this.savePreferences();
+      }
+
+      return {
+        synced: true,
+        mode: this.cloudMode,
+        alertsCount: this.alerts.length,
+        remoteAlertsCount: remoteAlerts.length
+      };
+    } catch (err) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, error: err.message, alertsCount: this.alerts.length };
+    }
   }
 
   loadAlerts() {
@@ -326,6 +523,7 @@ export class AlertCenterV2Service {
     };
     this.preferencesByUser[userId] = next;
     this.savePreferences();
+    this._persistPreferencesToCloud(userId, next).catch(() => {});
     return next;
   }
 
@@ -385,6 +583,7 @@ export class AlertCenterV2Service {
     if (created.length > 0) {
       this.alerts = [...created, ...this.alerts].slice(0, 500);
       this.saveAlerts();
+      this._persistAlertsToCloud(created).catch(() => {});
     }
 
     return {
@@ -398,12 +597,14 @@ export class AlertCenterV2Service {
   markRead(alertId) {
     const idx = this.alerts.findIndex((a) => a.id === alertId);
     if (idx === -1) return null;
+    const readAt = new Date().toISOString();
     this.alerts[idx] = {
       ...this.alerts[idx],
       deliveryStatus: 'read',
-      readAt: new Date().toISOString()
+      readAt
     };
     this.saveAlerts();
+    this._patchAlertStatusToCloud(alertId, { delivery_status: 'read', read_at: readAt }).catch(() => {});
     return this.alerts[idx];
   }
 
@@ -415,6 +616,7 @@ export class AlertCenterV2Service {
       deliveryStatus: 'dismissed'
     };
     this.saveAlerts();
+    this._patchAlertStatusToCloud(alertId, { delivery_status: 'dismissed' }).catch(() => {});
     return this.alerts[idx];
   }
 

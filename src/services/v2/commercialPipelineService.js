@@ -14,6 +14,7 @@
 
 import { EventBus } from '../eventBus.js';
 import { recordAuditEvent } from '../auditTrailCloudService.js';
+import { supabaseClient } from '../cloud/supabaseClient.js';
 import { buildCanonicalKey } from './provenanceService.js';
 import { SOURCE_STATUS, VALUE_STATUS } from './v2CatalogModels.js';
 
@@ -402,6 +403,173 @@ export function computeCommercialIndicators({
 export class CommercialPipelineService {
   constructor() {
     this.items = this.loadLocal();
+    this.cloudMode = 'local_fallback'; // 'local_fallback' | 'migration_pending' | 'cloud_synced'
+  }
+
+  getCloudMode() {
+    return this.cloudMode;
+  }
+
+  _mapHistoryFromCloud(row) {
+    if (!row || !row.id) return null;
+    return {
+      id: row.id,
+      fromStage: row.from_stage || null,
+      toStage: row.to_stage,
+      actorId: row.actor_id || null,
+      actorName: row.actor_name || 'Operador',
+      reason: row.reason || '',
+      changedAt: row.changed_at || new Date().toISOString()
+    };
+  }
+
+  _mapHistoryToCloud(pipelineId, entry) {
+    return {
+      id: entry.id,
+      pipeline_id: pipelineId,
+      from_stage: entry.fromStage || null,
+      to_stage: entry.toStage,
+      actor_id: entry.actorId || null,
+      actor_name: entry.actorName || 'Operador',
+      reason: entry.reason || 'Alteração registrada no funil',
+      metadata: entry.metadata || {},
+      changed_at: entry.changedAt || new Date().toISOString()
+    };
+  }
+
+  _mapPipelineFromCloud(row, historyRows = []) {
+    if (!row || !row.id) return null;
+    return {
+      id: row.id,
+      entityKind: row.entity_kind || 'EDITAL',
+      entityId: row.entity_id,
+      canonicalKey: row.canonical_key || null,
+      companyId: normalizeCompanyId(row.company_id),
+      title: row.title || '',
+      buyerName: row.buyer_name || 'Comprador não informado',
+      sourceId: row.source_id || 'manual',
+      uf: row.uf || 'BR',
+      ownerId: row.owner_id || null,
+      ownerName: row.owner_name || 'Operador',
+      stage: PIPELINE_STAGES.includes(row.stage) ? row.stage : 'captada',
+      estimatedCost: row.estimated_cost !== null && row.estimated_cost !== undefined ? Number(row.estimated_cost) : null,
+      proposedValue: row.proposed_value !== null && row.proposed_value !== undefined ? Number(row.proposed_value) : null,
+      wonValue: row.won_value !== null && row.won_value !== undefined ? Number(row.won_value) : null,
+      realizedCost: row.realized_cost !== null && row.realized_cost !== undefined ? Number(row.realized_cost) : null,
+      valueStatus: row.value_status || VALUE_STATUS.NAO_INFORMADO,
+      nextAction: row.next_action || '',
+      lossOrWithdrawReason: row.loss_or_withdraw_reason || null,
+      stageUpdatedAt: row.stage_updated_at || row.updated_at || new Date().toISOString(),
+      createdAt: row.created_at || new Date().toISOString(),
+      updatedAt: row.updated_at || new Date().toISOString(),
+      history: historyRows
+        .map((h) => this._mapHistoryFromCloud(h))
+        .filter(Boolean)
+        .sort((a, b) => String(a.changedAt).localeCompare(String(b.changedAt)))
+    };
+  }
+
+  _mapPipelineToCloud(item) {
+    return {
+      id: item.id,
+      entity_kind: item.entityKind || 'EDITAL',
+      entity_id: item.entityId,
+      canonical_key: item.canonicalKey || null,
+      company_id: normalizeCompanyId(item.companyId),
+      title: item.title,
+      buyer_name: item.buyerName || null,
+      source_id: item.sourceId || null,
+      uf: item.uf || 'BR',
+      owner_id: item.ownerId || null,
+      owner_name: item.ownerName || null,
+      stage: item.stage || 'captada',
+      estimated_cost: item.estimatedCost ?? null,
+      proposed_value: item.proposedValue ?? null,
+      won_value: item.wonValue ?? null,
+      realized_cost: item.realizedCost ?? null,
+      value_status: item.valueStatus || VALUE_STATUS.NAO_INFORMADO,
+      next_action: item.nextAction || null,
+      loss_or_withdraw_reason: item.lossOrWithdrawReason || null,
+      stage_updated_at: item.stageUpdatedAt || new Date().toISOString()
+    };
+  }
+
+  async _persistPipelineAndHistory(item, historyEntry = null, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!item || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    try {
+      const headers = client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' });
+      const pipeRes = await fetchImpl(`${client.config.url}/rest/v1/commercial_pipeline`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(this._mapPipelineToCloud(item))
+      });
+      if (!pipeRes?.ok) return false;
+
+      if (historyEntry) {
+        const histRes = await fetchImpl(`${client.config.url}/rest/v1/commercial_pipeline_history`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(this._mapHistoryToCloud(item.id, historyEntry))
+        });
+        return Boolean(histRes?.ok);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async syncWithCloud({ fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!client?.isConfigured()) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, count: this.items.length };
+    }
+    try {
+      const headers = client.getHeaders();
+      const [pipeRes, histRes] = await Promise.all([
+        fetchImpl(`${client.config.url}/rest/v1/commercial_pipeline?order=stage_updated_at.desc&limit=200`, {
+          method: 'GET',
+          headers
+        }),
+        fetchImpl(`${client.config.url}/rest/v1/commercial_pipeline_history?order=changed_at.asc&limit=500`, {
+          method: 'GET',
+          headers
+        })
+      ]);
+
+      if (pipeRes.status === 404 || histRes.status === 404) {
+        this.cloudMode = 'migration_pending';
+        return { synced: false, mode: this.cloudMode, count: this.items.length };
+      }
+      if (!pipeRes.ok || !histRes.ok) {
+        this.cloudMode = 'local_fallback';
+        return { synced: false, mode: this.cloudMode, count: this.items.length };
+      }
+
+      const [pipeRows, histRows] = await Promise.all([pipeRes.json(), histRes.json()]);
+      const historyByPipeline = new Map();
+      for (const h of Array.isArray(histRows) ? histRows : []) {
+        if (!h?.pipeline_id) continue;
+        if (!historyByPipeline.has(h.pipeline_id)) historyByPipeline.set(h.pipeline_id, []);
+        historyByPipeline.get(h.pipeline_id).push(h);
+      }
+
+      const remoteItems = (Array.isArray(pipeRows) ? pipeRows : [])
+        .map((row) => this._mapPipelineFromCloud(row, historyByPipeline.get(row.id) || []))
+        .filter(Boolean);
+
+      this.cloudMode = 'cloud_synced';
+      if (remoteItems.length > 0) {
+        const byId = new Map(this.items.map((it) => [it.id, it]));
+        for (const r of remoteItems) byId.set(r.id, r);
+        this.items = Array.from(byId.values());
+        this.saveLocal();
+      }
+      return { synced: true, mode: this.cloudMode, count: this.items.length, remoteCount: remoteItems.length };
+    } catch (err) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, error: err.message, count: this.items.length };
+    }
   }
 
   loadLocal() {
@@ -522,6 +690,7 @@ export class CommercialPipelineService {
 
     this.items = [created, ...this.items];
     this.saveLocal();
+    this._persistPipelineAndHistory(created, created.history[0]).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -598,6 +767,7 @@ export class CommercialPipelineService {
 
     this.items[idx] = updated;
     this.saveLocal();
+    this._persistPipelineAndHistory(updated, historyEntry).catch(() => {});
 
     if (actor) {
       recordAuditEvent({

@@ -9,6 +9,7 @@
  */
 
 import { EventBus } from '../eventBus.js';
+import { supabaseClient } from '../cloud/supabaseClient.js';
 import { recordAuditEvent } from '../auditTrailCloudService.js';
 import { normalizeTextToken } from './provenanceService.js';
 import { qualifyOpportunitySync } from './qualificationEngineV2.js';
@@ -258,6 +259,211 @@ export class PrivateProcurementService {
     this.platforms = [...CANONICAL_PRIVATE_PLATFORMS];
     this.accounts = this.loadLocalAccounts();
     this.invitations = this.loadLocalInvitations();
+    this.cloudMode = 'local_fallback'; // 'local_fallback' | 'migration_pending' | 'cloud_synced'
+  }
+
+  getCloudMode() {
+    return this.cloudMode;
+  }
+
+  _mapAccountFromCloud(row) {
+    if (!row || !row.id) return null;
+    return {
+      id: row.id,
+      slug: row.slug,
+      tradeName: row.trade_name,
+      legalName: row.legal_name || row.trade_name,
+      cnpj: row.cnpj || '',
+      economicGroup: row.economic_group || row.trade_name,
+      segment: row.segment || 'INDUSTRIA',
+      priority: row.priority || 'P2',
+      uf: row.uf || 'BR',
+      units: Array.isArray(row.units) ? row.units : [],
+      platformId: row.platform_id || null,
+      channelConfirmed: Boolean(row.channel_confirmed),
+      officialSupplierUrl: row.official_supplier_url || null,
+      supplierStatus: row.supplier_status || PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO,
+      companyIds: Array.isArray(row.company_ids) ? row.company_ids : [],
+      serviceIds: Array.isArray(row.service_ids) ? row.service_ids : [],
+      commercialOwner: row.commercial_owner || '',
+      nextAction: row.next_action || '',
+      contactHistory: Array.isArray(row.contact_history) ? row.contact_history : [],
+      notes: row.notes || '',
+      isTargetOnly: true,
+      updatedAt: row.updated_at || new Date().toISOString()
+    };
+  }
+
+  _mapAccountToCloud(acc) {
+    return {
+      id: acc.id,
+      slug: acc.slug,
+      trade_name: acc.tradeName,
+      legal_name: acc.legalName || acc.tradeName,
+      cnpj: acc.cnpj || null,
+      economic_group: acc.economicGroup || acc.tradeName,
+      segment: acc.segment || 'INDUSTRIA',
+      priority: acc.priority || 'P2',
+      uf: acc.uf || 'BR',
+      units: Array.isArray(acc.units) ? acc.units : [],
+      platform_id: acc.platformId || null,
+      channel_confirmed: Boolean(acc.channelConfirmed),
+      official_supplier_url: acc.officialSupplierUrl || null,
+      supplier_status: acc.supplierStatus || PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO,
+      company_ids: Array.isArray(acc.companyIds) ? acc.companyIds : [],
+      service_ids: Array.isArray(acc.serviceIds) ? acc.serviceIds : [],
+      commercial_owner: acc.commercialOwner || null,
+      next_action: acc.nextAction || null,
+      contact_history: Array.isArray(acc.contactHistory) ? acc.contactHistory : [],
+      notes: acc.notes || null
+    };
+  }
+
+  _mapInviteFromCloud(row) {
+    if (!row || !row.id) return null;
+    return {
+      id: row.id,
+      targetAccountId: row.target_account_id || null,
+      buyerName: row.buyer_name,
+      unitName: row.unit_name || null,
+      platformId: row.platform_id || null,
+      kind: row.kind || 'CONVITE',
+      externalRfqCode: row.external_rfq_code || null,
+      companyId: row.company_id || 'ALL',
+      serviceIds: Array.isArray(row.service_ids) ? row.service_ids : [],
+      title: row.title,
+      object: row.object,
+      receivedAt: row.received_at || new Date().toISOString(),
+      deadlineAt: row.deadline_at || null,
+      estimatedValue: row.estimated_value !== null && row.estimated_value !== undefined ? Number(row.estimated_value) : null,
+      proposedValue: row.proposed_value !== null && row.proposed_value !== undefined ? Number(row.proposed_value) : null,
+      valueStatus: row.value_status || VALUE_STATUS.NAO_INFORMADO,
+      inviteStatus: row.invite_status || PRIVATE_INVITE_STATUS.CONVITE_RECEBIDO,
+      importSource: row.import_source || 'manual',
+      consentRecorded: Boolean(row.consent_recorded),
+      consentActor: row.consent_actor || null,
+      consentAt: row.consent_at || null,
+      senderDomain: row.sender_domain || null,
+      ownerName: row.owner_name || null,
+      nextAction: row.next_action || '',
+      notes: row.notes || '',
+      updatedAt: row.updated_at || new Date().toISOString()
+    };
+  }
+
+  _mapInviteToCloud(inv) {
+    return {
+      id: inv.id,
+      target_account_id: inv.targetAccountId || null,
+      buyer_name: inv.buyerName,
+      unit_name: inv.unitName || null,
+      platform_id: inv.platformId || null,
+      kind: inv.kind || 'CONVITE',
+      external_rfq_code: inv.externalRfqCode || null,
+      company_id: inv.companyId || 'ALL',
+      service_ids: Array.isArray(inv.serviceIds) ? inv.serviceIds : [],
+      title: inv.title,
+      object: inv.object,
+      received_at: inv.receivedAt || new Date().toISOString(),
+      deadline_at: inv.deadlineAt || null,
+      estimated_value: inv.estimatedValue ?? null,
+      proposed_value: inv.proposedValue ?? null,
+      value_status: inv.valueStatus || VALUE_STATUS.NAO_INFORMADO,
+      invite_status: inv.inviteStatus || PRIVATE_INVITE_STATUS.CONVITE_RECEBIDO,
+      import_source: inv.importSource || 'manual',
+      consent_recorded: Boolean(inv.consentRecorded),
+      consent_actor: inv.consentActor || null,
+      consent_at: inv.consentAt || null,
+      sender_domain: inv.senderDomain || null,
+      owner_name: inv.ownerName || null,
+      next_action: inv.nextAction || null,
+      notes: inv.notes || null
+    };
+  }
+
+  async _persistAccountToCloud(acc, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!acc || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    try {
+      const res = await fetchImpl(`${client.config.url}/rest/v1/private_target_accounts`, {
+        method: 'POST',
+        headers: client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify(this._mapAccountToCloud(acc))
+      });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async _persistInvitationToCloud(inv, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!inv || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    try {
+      if (inv.targetAccountId) {
+        const parentAccount = this.accounts.find((a) => a.id === inv.targetAccountId);
+        if (parentAccount) {
+          await this._persistAccountToCloud(parentAccount, { fetchImpl, client });
+        }
+      }
+      const res = await fetchImpl(`${client.config.url}/rest/v1/private_invitations`, {
+        method: 'POST',
+        headers: client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify(this._mapInviteToCloud(inv))
+      });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async syncWithCloud({ fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!client?.isConfigured()) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode };
+    }
+    try {
+      const headers = client.getHeaders();
+      const [accRes, invRes] = await Promise.all([
+        fetchImpl(`${client.config.url}/rest/v1/private_target_accounts?order=priority.asc,trade_name.asc`, { method: 'GET', headers }),
+        fetchImpl(`${client.config.url}/rest/v1/private_invitations?order=updated_at.desc&limit=200`, { method: 'GET', headers })
+      ]);
+
+      if (accRes.status === 404 || invRes.status === 404) {
+        this.cloudMode = 'migration_pending';
+        return { synced: false, mode: this.cloudMode };
+      }
+      if (!accRes.ok || !invRes.ok) {
+        this.cloudMode = 'local_fallback';
+        return { synced: false, mode: this.cloudMode };
+      }
+
+      const [remoteAccsRaw, remoteInvsRaw] = await Promise.all([accRes.json(), invRes.json()]);
+      const remoteAccs = Array.isArray(remoteAccsRaw) ? remoteAccsRaw.map((r) => this._mapAccountFromCloud(r)).filter(Boolean) : [];
+      const remoteInvs = Array.isArray(remoteInvsRaw) ? remoteInvsRaw.map((r) => this._mapInviteFromCloud(r)).filter(Boolean) : [];
+
+      this.cloudMode = 'cloud_synced';
+      if (remoteAccs.length > 0) {
+        const byId = new Map(this.accounts.map((a) => [a.id, a]));
+        for (const r of remoteAccs) byId.set(r.id, r);
+        this.accounts = Array.from(byId.values());
+        this.saveLocalAccounts();
+      }
+      if (remoteInvs.length > 0) {
+        const byId = new Map(this.invitations.map((i) => [i.id, i]));
+        for (const r of remoteInvs) byId.set(r.id, r);
+        this.invitations = Array.from(byId.values());
+        this.saveLocalInvitations();
+      }
+
+      return {
+        synced: true,
+        mode: this.cloudMode,
+        accountsCount: this.accounts.length,
+        invitationsCount: this.invitations.length
+      };
+    } catch (err) {
+      this.cloudMode = 'local_fallback';
+      return { synced: false, mode: this.cloudMode, error: err.message };
+    }
   }
 
   loadLocalAccounts() {
@@ -403,6 +609,7 @@ export class PrivateProcurementService {
 
     this.accounts = [created, ...this.accounts];
     this.saveLocalAccounts();
+    this._persistAccountToCloud(created).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -438,6 +645,7 @@ export class PrivateProcurementService {
 
     this.accounts[idx] = updated;
     this.saveLocalAccounts();
+    this._persistAccountToCloud(updated).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -466,6 +674,7 @@ export class PrivateProcurementService {
         updatedAt: new Date().toISOString()
       };
       this.saveLocalAccounts();
+      this._persistAccountToCloud(this.accounts[idx]).catch(() => {});
       if (actor) {
         recordAuditEvent({
           userName: actor.name || actor,
@@ -525,6 +734,7 @@ export class PrivateProcurementService {
 
     this.invitations = [invite, ...this.invitations];
     this.saveLocalInvitations();
+    this._persistInvitationToCloud(invite).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
@@ -589,6 +799,7 @@ export class PrivateProcurementService {
 
     this.invitations[idx] = updated;
     this.saveLocalInvitations();
+    this._persistInvitationToCloud(updated).catch(() => {});
 
     if (actor) {
       recordAuditEvent({
