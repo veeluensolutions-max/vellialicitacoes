@@ -62,6 +62,8 @@ function classifyPncpKind(raw) {
 function classifyPncpPortal(raw) {
   const link = String(raw?.linkSistemaOrigem || '').toLowerCase();
   const orgao = String(raw?.orgaoEntidade?.razaoSocial || '').toUpperCase();
+  if (link.includes('comprasnet.ba')) return 'Comprasnet.BA';
+  if (link.includes('comprasnet.se')) return 'ComprasNet.SE';
   if (link.includes('comprasnet') || link.includes('compras.gov') || link.includes('cnetmobile')) {
     return 'Compras.gov.br';
   }
@@ -72,6 +74,15 @@ function classifyPncpPortal(raw) {
   if (link.includes('licitardigital')) return 'Licitar Digital';
   if (link.includes('licitacoes-e')) return 'Licitações-e (BB)';
   if (link.includes('peintegrado')) return 'PE-Integrado';
+  if (link.includes('bbmnet')) return 'BBMNET';
+  if (link.includes('comprasbr')) return 'Compras BR';
+  if (link.includes('licitamaisbrasil')) return 'Licita Mais Brasil';
+  if (link.includes('pregaobanrisul')) return 'Pregão Banrisul';
+  if (link.includes('m2atecnologia')) return 'M2A Compras';
+  if (link.includes('licitacoes.caixa')) return 'Licitações Caixa';
+  if (link.includes('compras.rn.gov.br')) return 'Compras RN';
+  if (link.includes('ce.gov.br')) return 'ComprasCE';
+  if (link.includes('compras.ma.gov.br')) return 'Compras MA';
   if (link.includes('petronect') || orgao.includes('PETROBRAS') || orgao.includes('TRANSPETRO')) {
     return 'Petronect';
   }
@@ -205,9 +216,14 @@ export function createPncpOfficialAdapter(options = {}) {
 
     async discover(cursorIn = null, ctx = {}) {
       const parsedCursor = parsePncpCursor(cursorIn) || {};
+      const endpointMode = ctx.endpointMode === 'proposta' || parsedCursor.endpointMode === 'proposta'
+        ? 'proposta'
+        : 'publicacao';
       const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const overlapDays = Math.max(0, Number(ctx.overlapDays ?? 0));
+      const lookbackDays = Number(ctx.lookbackDays) || 3;
       const defaultEnd = formatPncpYmd(ctx.dataFinal || parsedCursor.dataFinal || now);
-      const defaultStartDate = new Date(now.getTime() - (Number(ctx.lookbackDays) || 3) * 86400000);
+      const defaultStartDate = new Date(now.getTime() - (lookbackDays + overlapDays) * 86400000);
       const dataInicial = formatPncpYmd(ctx.dataInicial || parsedCursor.dataInicial || defaultStartDate);
       const dataFinal = defaultEnd;
       const modalidade = Number(ctx.codigoModalidadeContratacao ?? parsedCursor.modalidade ?? 6);
@@ -218,17 +234,21 @@ export function createPncpOfficialAdapter(options = {}) {
       );
 
       const params = new URLSearchParams({
-        dataInicial,
         dataFinal,
         codigoModalidadeContratacao: String(modalidade),
         pagina: String(pagina),
         tamanhoPagina: String(tamanhoPagina)
       });
 
+      if (endpointMode === 'publicacao') {
+        params.set('dataInicial', dataInicial);
+      }
+
       if (ctx.uf) params.set('uf', String(ctx.uf).toUpperCase());
       if (ctx.cnpj) params.set('cnpj', normalizeDigits(ctx.cnpj));
 
-      const url = `${consultaBaseUrl}/contratacoes/publicacao?${params.toString()}`;
+      const route = endpointMode === 'proposta' ? 'contratacoes/proposta' : 'contratacoes/publicacao';
+      const url = `${consultaBaseUrl}/${route}?${params.toString()}`;
       const response = await fetchImpl(url, {
         method: 'GET',
         signal: ctx.signal,
@@ -237,6 +257,7 @@ export function createPncpOfficialAdapter(options = {}) {
 
       if (response.status === 204) {
         const nextCursor = serializePncpCursor({
+          endpointMode,
           dataInicial,
           dataFinal,
           modalidade,
@@ -248,7 +269,7 @@ export function createPncpOfficialAdapter(options = {}) {
           nextCursor,
           warnings: ['HTTP 204 No Content: nenhum registro para a janela/filtro consultado.'],
           stats: { totalRead: 0, rejectedCount: 0 },
-          meta: { url, httpStatus: 204, totalRegistros: 0, totalPaginas: 0, paginasRestantes: 0 }
+          meta: { url, endpointMode, httpStatus: 204, totalRegistros: 0, totalPaginas: 0, paginasRestantes: 0 }
         };
       }
 
@@ -277,6 +298,7 @@ export function createPncpOfficialAdapter(options = {}) {
       const paginasRestantes = Number(payload?.paginasRestantes ?? 0);
       const hasMore = paginasRestantes > 0;
       const nextCursor = serializePncpCursor({
+        endpointMode,
         dataInicial,
         dataFinal,
         modalidade,
@@ -296,6 +318,7 @@ export function createPncpOfficialAdapter(options = {}) {
         },
         meta: {
           url,
+          endpointMode,
           httpStatus: response.status,
           totalRegistros: Number(payload?.totalRegistros ?? rawItems.length),
           totalPaginas: Number(payload?.totalPaginas ?? 1),
@@ -357,6 +380,56 @@ export function createPncpOfficialAdapter(options = {}) {
           officialUrl: doc.url || doc.uri,
           publishedAt: parseToIsoTimestamp(doc.dataPublicacaoPncp)
         }));
+    },
+
+    /**
+     * Consulta oficial da situação atual de uma contratação na fonte PNCP
+     * (evita encerrar automaticamente editais ausentes de uma consulta paginada).
+     */
+    async verifyOpportunityStatus(externalIdOrCoords, ctx = {}) {
+      let cnpj = '';
+      let ano = '';
+      let seq = '';
+      if (externalIdOrCoords && typeof externalIdOrCoords === 'object') {
+        cnpj = normalizeDigits(externalIdOrCoords.cnpj || externalIdOrCoords.clientCnpj);
+        ano = String(externalIdOrCoords.ano || externalIdOrCoords.anoCompra || '');
+        seq = String(externalIdOrCoords.sequencial || externalIdOrCoords.sequencialCompra || '');
+      } else {
+        const match = String(externalIdOrCoords || '').match(/^(\d{14})-\d+-0*(\d+)\/(\d{4})$/);
+        if (match) {
+          cnpj = match[1];
+          seq = match[2];
+          ano = match[3];
+        }
+      }
+      if (!cnpj || !ano || !seq) {
+        return { verified: false, reason: 'invalid_pncp_id' };
+      }
+
+      const url = `${consultaBaseUrl}/orgaos/${cnpj}/compras/${ano}/${seq}`;
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+
+      if (response.status === 404 || response.status === 204) {
+        return { verified: false, httpStatus: response.status, reason: 'not_found_mark_stale_only' };
+      }
+      if (!response.ok) {
+        throw buildHttpError(response.status, `PNCP situação retornou HTTP ${response.status}`, response);
+      }
+
+      const raw = await response.json();
+      const norm = normalize(raw);
+      return {
+        verified: true,
+        httpStatus: response.status,
+        situation: raw?.situacaoCompraNome || norm?.situation || null,
+        deadlineAt: norm?.deadlineAt || null,
+        canceled: /anulad|revogad|cancelad|suspens/i.test(String(raw?.situacaoCompraNome || '')),
+        normalized: norm
+      };
     },
 
     async fetchDetails(externalIdOrCoords, ctx = {}) {

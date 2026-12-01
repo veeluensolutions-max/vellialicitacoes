@@ -68,20 +68,29 @@ test('Catálogo V2: somente fontes oficialmente validadas (PNCP e Compras.gov.br
     assert.equal(cand.isActive, false, `Candidato não validado não pode ter isActive=true: ${cand.id}`);
   }
 
-  // As 18 novas fontes da Fase 1 (Onda 2, Estaduais NE e B2B adicionais) devem estar estritamente como a_validar
-  const newPhase1Sources = [
-    'source-nimbi', 'source-bionexo', 'source-oracle-supplier',
+  // As 3 novas plataformas privadas B2B (Nimbi, Bionexo, Oracle) + Websupply permanecem estritamente 'a_validar'
+  for (const sid of ['source-websupply', 'source-nimbi', 'source-bionexo', 'source-oracle-supplier']) {
+    const found = CANONICAL_V2_SOURCES.find((s) => s.id === sid);
+    assert.ok(found, `Plataforma B2B ausente: ${sid}`);
+    assert.equal(found.status, SOURCE_STATUS.A_VALIDAR, `Plataforma B2B não validada deve permanecer a_validar: ${sid}`);
+    assert.equal(found.isActive, false, `Plataforma B2B deve permanecer inativa: ${sid}`);
+  }
+
+  // As 15 fontes da Onda 2 + Estaduais NE foram auditadas na Fase 2 como disponivel_manualmente com evidência
+  const wave2AuditedSources = [
     'source-bbmnet', 'source-compras-br', 'source-licita-mais-brasil',
     'source-licitacoes-caixa', 'source-sistema-s', 'source-m2a-compras', 'source-pregao-banrisul',
     'source-portal-estadual-al', 'source-portal-estadual-pb', 'source-portal-estadual-rn',
     'source-portal-estadual-ce', 'source-portal-estadual-ba', 'source-portal-estadual-se',
     'source-portal-estadual-pi', 'source-portal-estadual-ma'
   ];
-  for (const sid of newPhase1Sources) {
+  for (const sid of wave2AuditedSources) {
     const found = CANONICAL_V2_SOURCES.find((s) => s.id === sid);
-    assert.ok(found, `Nova fonte Fase 1 ausente: ${sid}`);
-    assert.equal(found.status, SOURCE_STATUS.A_VALIDAR, `Nova fonte deve nascer a_validar: ${sid}`);
-    assert.equal(found.isActive, false, `Nova fonte deve nascer inativa: ${sid}`);
+    assert.ok(found, `Fonte Onda 2/NE ausente: ${sid}`);
+    assert.equal(found.status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE, `Fonte Onda 2 auditada deve ser disponivel_manualmente: ${sid}`);
+    assert.equal(found.isActive, false, `Fonte Onda 2 auditada não pode ser ativa sem API oficial: ${sid}`);
+    assert.ok(found.termsCheckedAt, `Evidência termsCheckedAt ausente para ${sid}`);
+    assert.ok(found.baseUrl && found.baseUrl.startsWith('https://'), `URL oficial ausente para ${sid}`);
   }
 });
 

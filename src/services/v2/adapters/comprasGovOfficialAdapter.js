@@ -226,10 +226,12 @@ export function createComprasGovOfficialAdapter(options = {}) {
     async discover(cursorIn = null, ctx = {}) {
       const parsedCursor = parseCursor(cursorIn) || {};
       const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const overlapDays = Math.max(0, Number(ctx.overlapDays ?? 0));
+      const lookbackDays = Number(ctx.lookbackDays) || 3;
       const dataPublicacaoPncpFinal = formatIsoDateYmd(
         ctx.dataPublicacaoPncpFinal || parsedCursor.dataPublicacaoPncpFinal || now
       );
-      const startDate = new Date(now.getTime() - (Number(ctx.lookbackDays) || 3) * 86400000);
+      const startDate = new Date(now.getTime() - (lookbackDays + overlapDays) * 86400000);
       const dataPublicacaoPncpInicial = formatIsoDateYmd(
         ctx.dataPublicacaoPncpInicial || parsedCursor.dataPublicacaoPncpInicial || startDate
       );
@@ -351,7 +353,16 @@ export function createComprasGovOfficialAdapter(options = {}) {
 
       const payload = await response.json();
       const first = Array.isArray(payload?.resultado) ? payload.resultado[0] : null;
-      return first ? normalize(first) : null;
+      if (!first) return null;
+      const normalized = normalize(first);
+      if (normalized && ctx.includeItems) {
+        try {
+          normalized.items = await this.listItems(code, ctx);
+        } catch {
+          normalized.items = [];
+        }
+      }
+      return normalized;
     },
 
     async listItems(idCompra, ctx = {}) {

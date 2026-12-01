@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 
 import {
   buildIdempotentCatalogSeed,
+  CANONICAL_V2_SOURCES,
   SOURCE_STATUS,
   VALUE_STATUS
 } from '../src/services/v2/v2CatalogModels.js';
@@ -29,7 +30,12 @@ import {
   createComprasGovOfficialAdapter,
   formatIsoDateYmd
 } from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
-import { runPublicIngestionPipeline } from '../src/services/v2/publicIngestionPipeline.js';
+import {
+  runPublicIngestionPipeline,
+  computeOverlappingWindow,
+  buildSourceSchedulePlan,
+  loadSourceCursor
+} from '../src/services/v2/publicIngestionPipeline.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pncpFixture = JSON.parse(
@@ -335,4 +341,197 @@ test('Pipeline V2: deduplica PNCP + Compras.gov.br preservando 2 proveniências,
   assert.equal(failCursor.lastStatus, 'failed');
   assert.equal(failCursor.lastErrorCode, '400');
   assert.equal(failCursor.cursorValue, '{"pagina":1}'); // Erro não corrompe nem avança cursor!
+});
+
+test('PNCP Fase 2: suporta endpoint /contratacoes/proposta, reconhece portais Onda 2 e verifica status na fonte sem encerramento cego', async () => {
+  const seenUrls = [];
+  const adapter = createPncpOfficialAdapter({
+    fetchImpl: async (url) => {
+      seenUrls.push(url);
+      if (url.includes('/contratacoes/proposta')) {
+        return createMockResponse({
+          status: 200,
+          jsonBody: {
+            data: [
+              {
+                numeroControlePNCP: '11222333000144-1-000012/2026',
+                anoCompra: 2026,
+                sequencialCompra: 12,
+                numeroCompra: '012',
+                objetoCompra: 'Operação e manutenção de ETE municipal',
+                modalidadeId: 6,
+                modalidadeNome: 'Pregão - Eletrônico',
+                linkSistemaOrigem: 'https://bbmnet.com.br/edital/123',
+                orgaoEntidade: { cnpj: '11222333000144', razaoSocial: 'SAAE Teste', esferaId: 'M' },
+                unidadeOrgao: { ufSigla: 'PE', municipioNome: 'Caruaru' }
+              }
+            ],
+            totalRegistros: 1,
+            totalPaginas: 1,
+            paginasRestantes: 0
+          }
+        });
+      }
+      if (url.includes('/orgaos/11222333000144/compras/2026/12')) {
+        return createMockResponse({
+          status: 200,
+          jsonBody: {
+            numeroControlePNCP: '11222333000144-1-000012/2026',
+            anoCompra: 2026,
+            sequencialCompra: 12,
+            objetoCompra: 'Operação e manutenção de ETE municipal',
+            situacaoCompraNome: 'Divulgada no PNCP',
+            orgaoEntidade: { cnpj: '11222333000144', razaoSocial: 'SAAE Teste' }
+          }
+        });
+      }
+      return createMockResponse({ status: 404, jsonBody: null });
+    }
+  });
+
+  const propRes = await adapter.discover(null, {
+    endpointMode: 'proposta',
+    dataFinal: '20261201',
+    codigoModalidadeContratacao: 6
+  });
+  assert.ok(seenUrls[0].includes('/contratacoes/proposta?'));
+  assert.equal(seenUrls[0].includes('dataInicial='), false);
+  assert.equal(propRes.items.length, 1);
+  assert.equal(propRes.items[0].portal, 'BBMNET');
+
+  const statusOk = await adapter.verifyOpportunityStatus('11222333000144-1-000012/2026');
+  assert.equal(statusOk.verified, true);
+  assert.equal(statusOk.canceled, false);
+
+  const statusMissing = await adapter.verifyOpportunityStatus('99999999000199-1-000001/2026');
+  assert.equal(statusMissing.verified, false);
+  assert.equal(statusMissing.reason, 'not_found_mark_stale_only');
+});
+
+test('Compras.gov.br Fase 2: fetchDetails com includeItems carrega itens CATSER/CATMAT', async () => {
+  const adapter = createComprasGovOfficialAdapter({
+    fetchImpl: async (url) => {
+      if (url.includes('1.1_consultarContratacoes')) {
+        return createMockResponse({
+          status: 200,
+          jsonBody: { resultado: [cgovFixture.resultado[0]] }
+        });
+      }
+      if (url.includes('2.1_consultarItensContratacoes')) {
+        return createMockResponse({
+          status: 200,
+          jsonBody: {
+            resultado: [
+              { numeroItem: 1, codigoItemCatalogo: 25135, descricaoResumida: 'Amostragem isocinética em chaminés' }
+            ]
+          }
+        });
+      }
+      return createMockResponse({ status: 404, jsonBody: null });
+    }
+  });
+
+  const detail = await adapter.fetchDetails(cgovFixture.resultado[0].idCompra, { includeItems: true });
+  assert.ok(detail);
+  assert.equal(detail.items.length, 1);
+  assert.equal(detail.items[0].codigoItemCatalogo, 25135);
+});
+
+test('Pipeline Fase 2: paginação multi-página retomável, falha parcial preserva cursor e reexecução é 100% idempotente', async () => {
+  const pageCalls = [];
+  const multiPageAdapter = {
+    sourceId: 'source-pncp',
+    healthCheck: async () => ({ ok: true }),
+    fetchDetails: async () => null,
+    discover: async (cursorIn) => {
+      const parsed = cursorIn ? JSON.parse(cursorIn) : { pagina: 1 };
+      pageCalls.push(parsed.pagina);
+      if (parsed.pagina === 1) {
+        return {
+          items: [{ id: 'P-1', externalId: 'E-1', idPncp: 'PNCP-1', canonicalKey: 'pncp:1', object: 'ETE 1', url: 'https://pncp.gov.br/1' }],
+          nextCursor: JSON.stringify({ pagina: 2, hasMore: true }),
+          stats: { totalRead: 1, rejectedCount: 0 }
+        };
+      }
+      if (parsed.pagina === 2) {
+        return {
+          items: [{ id: 'P-2', externalId: 'E-2', idPncp: 'PNCP-2', canonicalKey: 'pncp:2', object: 'ETE 2', url: 'https://pncp.gov.br/2' }],
+          nextCursor: JSON.stringify({ pagina: 3, hasMore: true }),
+          stats: { totalRead: 1, rejectedCount: 0 }
+        };
+      }
+      const err = new Error('Server overloaded on page 3');
+      err.status = 503;
+      err.retryable = false;
+      throw err;
+    }
+  };
+
+  // Execução 1: busca páginas 1, 2 e falha na página 3 => status='partial', cursor confirmado = página 3 (após pág 2)
+  const run1 = await runPublicIngestionPipeline(
+    [{ sourceId: 'source-pncp', adapter: multiPageAdapter, maxPages: 3, scopeKey: 'multi' }],
+    { persistToCloud: false, maxAttempts: 1, sleepFn: async () => {} }
+  );
+
+  assert.deepEqual(pageCalls, [1, 2, 3]);
+  assert.equal(run1.runs[0].status, 'partial');
+  assert.equal(run1.runs[0].pagesFetched, 2);
+  assert.equal(run1.summary.uniqueOpportunities, 2);
+  assert.equal(JSON.parse(run1.cursors[0].cursorValue).pagina, 3);
+
+  // Reexecução idempotente sobre as 2 primeiras páginas: ZERO novos registros duplicados!
+  const run2 = await runPublicIngestionPipeline(
+    [{ sourceId: 'source-pncp', adapter: multiPageAdapter, maxPages: 2, scopeKey: 'multi' }],
+    { persistToCloud: false, existingOpportunities: run1.opportunities, maxAttempts: 1, sleepFn: async () => {} }
+  );
+  assert.equal(run2.summary.totalNew, 0);
+  assert.equal(run2.summary.uniqueOpportunities, 2);
+});
+
+test('Agendamento, janela sobreposta e loadSourceCursor (404/200) funcionam de forma determinística', async () => {
+  const now = new Date('2026-12-01T15:00:00Z');
+  const win = computeOverlappingWindow({
+    lastCursor: JSON.stringify({ dataFinal: '20261201' }),
+    lookbackDays: 3,
+    overlapDays: 2,
+    now
+  });
+  assert.equal(win.overlapApplied, true);
+  assert.equal(win.startDate.toISOString().slice(0, 10), '2026-11-29');
+
+  const plan = buildSourceSchedulePlan(
+    CANONICAL_V2_SOURCES,
+    [{ sourceId: 'source-pncp', finishedAt: '2026-12-01T14:30:00Z' }],
+    now
+  );
+  const pncpPlan = plan.find((p) => p.sourceId === 'source-pncp');
+  const cgovPlan = plan.find((p) => p.sourceId === 'source-comprasgov');
+  const manualPlans = plan.filter((p) => p.mode === 'on_demand_only');
+
+  assert.equal(pncpPlan.due, false); // rodou há 30 min (< 300 min)
+  assert.equal(cgovPlan.due, true); // sem run recente -> pronto para rodar
+  assert.equal(manualPlans.length, 30); // nenhuma fonte manual ou a_validar é agendada automaticamente
+
+  const mockClient = {
+    config: { url: 'https://mock-supabase.local' },
+    isConfigured: () => true,
+    getHeaders: () => ({ apikey: 'k' })
+  };
+  const notMigrated = await loadSourceCursor('source-pncp', 'default', {
+    client: mockClient,
+    fetchImpl: async () => createMockResponse({ status: 404, jsonBody: null })
+  });
+  assert.equal(notMigrated.found, false);
+  assert.equal(notMigrated.reason, 'table_not_migrated');
+
+  const loaded = await loadSourceCursor('source-pncp', 'default', {
+    client: mockClient,
+    fetchImpl: async () =>
+      createMockResponse({
+        status: 200,
+        jsonBody: [{ cursor_value: '{"pagina":4}', cursor_state: { pagina: 4 }, last_status: 'success' }]
+      })
+  });
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.cursorValue, '{"pagina":4}');
 });

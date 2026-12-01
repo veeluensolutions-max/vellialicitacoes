@@ -33,8 +33,12 @@ import {
 import { createPncpOfficialAdapter } from '../src/services/v2/adapters/pncpOfficialAdapter.js';
 import { createComprasGovOfficialAdapter } from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
 import { createComprasGovArpAdapter } from '../src/services/v2/adapters/futureRadarAdapters.js';
-import { executeAdapterRun } from '../src/services/v2/ingestionRunnerContract.js';
-import { persistSourceCursor } from '../src/services/v2/publicIngestionPipeline.js';
+import {
+  persistSourceCursor,
+  loadSourceCursor,
+  computeOverlappingWindow,
+  runPublicIngestionPipeline
+} from '../src/services/v2/publicIngestionPipeline.js';
 import { qualifyOpportunitySync } from '../src/services/v2/qualificationEngineV2.js';
 import { redactSecretsFromObject } from '../src/services/v2/securityGuardService.js';
 
@@ -241,32 +245,57 @@ export async function runCloudSweep() {
   };
   const skipLegacySearch = String(process.env.SWEEP_SKIP_LEGACY_SEARCH || '').toLowerCase() === 'true';
 
-  // 3A-0. API Oficial PNCP Consulta v1 (OpenAPI 3.1.0, rápida e paginada com cursor)
+  // 3A-0. API Oficial PNCP Consulta v1 (OpenAPI 3.1.0, janela sobreposta + paginação retomável)
   let pncpOfficialRun = null;
+  const sweepLookbackDays = Number(process.env.SWEEP_LOOKBACK_DAYS || 3);
+  const sweepOverlapDays = Number(process.env.SWEEP_OVERLAP_DAYS || 1);
+  const sweepMaxPages = Math.max(1, Math.min(5, Number(process.env.SWEEP_MAX_PAGES || 2)));
+
   if (isFeatureEnabled('v2DirectPublicAdapters')) {
     try {
       const pncpOfficialAdapter = createPncpOfficialAdapter();
-      pncpOfficialRun = await executeAdapterRun('source-pncp', pncpOfficialAdapter, {
-        triggerType: dryRun ? 'test' : 'scheduled',
-        timeoutMs: 15000,
-        maxAttempts: 2,
-        context: {
-          lookbackDays: Number(process.env.SWEEP_LOOKBACK_DAYS || 3),
-          codigoModalidadeContratacao: 6,
-          pagina: 1,
-          tamanhoPagina: 50
-        }
+      const prevPncpCursor = dryRun
+        ? { found: false, cursorValue: null }
+        : await loadSourceCursor('source-pncp', 'cloud_sweep_mod6');
+      const pncpWindow = computeOverlappingWindow({
+        lastCursor: prevPncpCursor.cursorValue,
+        lookbackDays: sweepLookbackDays,
+        overlapDays: sweepOverlapDays
       });
-      if (pncpOfficialRun.status === 'success' || pncpOfficialRun.status === 'partial') {
+
+      const pncpPipe = await runPublicIngestionPipeline(
+        [
+          {
+            sourceId: 'source-pncp',
+            adapter: pncpOfficialAdapter,
+            scopeKey: 'cloud_sweep_mod6',
+            cursorIn: null,
+            maxPages: sweepMaxPages,
+            timeoutMs: 25000,
+            maxAttempts: 2,
+            context: {
+              dataInicial: pncpWindow.startDate,
+              dataFinal: pncpWindow.endDate,
+              endpointMode: 'publicacao',
+              codigoModalidadeContratacao: 6,
+              pagina: 1,
+              tamanhoPagina: 50
+            }
+          }
+        ],
+        { persistToCloud: false, triggerType: dryRun ? 'test' : 'scheduled' }
+      );
+      pncpOfficialRun = pncpPipe.runs[0] || null;
+      if (pncpOfficialRun && (pncpOfficialRun.status === 'success' || pncpOfficialRun.status === 'partial')) {
         sourceStats.pncp.officialApiRead = pncpOfficialRun.totalRead;
         sourceStats.pncp.scanned += pncpOfficialRun.totalRead;
-        for (const item of pncpOfficialRun.items) {
+        for (const item of pncpPipe.opportunities) {
           const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial PNCP Consulta v1');
           if (enriched && Number(enriched.score || 0) >= 40) {
             ingestCandidate(enriched);
           }
         }
-      } else {
+      } else if (pncpOfficialRun) {
         sourceStats.pncp.status = `AVISO_OFICIAL: ${pncpOfficialRun.errorMessage || pncpOfficialRun.errorCode}`;
       }
     } catch (err) {
@@ -295,28 +324,48 @@ export async function runCloudSweep() {
     }
   }
 
-  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side — sem CORS no navegador)
+  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side — janela sobreposta + paginação)
   let cgovOfficialRun = null;
   const cgovProvenanceCandidates = [];
   if (isFeatureEnabled('v2DirectPublicAdapters')) {
     try {
       const cgovOfficialAdapter = createComprasGovOfficialAdapter();
-      cgovOfficialRun = await executeAdapterRun('source-comprasgov', cgovOfficialAdapter, {
-        triggerType: dryRun ? 'test' : 'scheduled',
-        timeoutMs: 20000,
-        maxAttempts: 3,
-        context: {
-          lookbackDays: Number(process.env.SWEEP_LOOKBACK_DAYS || 3),
-          codigoModalidade: 6,
-          pagina: 1,
-          tamanhoPagina: 50
-        }
+      const prevCgovCursor = dryRun
+        ? { found: false, cursorValue: null }
+        : await loadSourceCursor('source-comprasgov', 'cloud_sweep_mod6');
+      const cgovWindow = computeOverlappingWindow({
+        lastCursor: prevCgovCursor.cursorValue,
+        lookbackDays: sweepLookbackDays,
+        overlapDays: sweepOverlapDays
       });
 
-      if (cgovOfficialRun.status === 'success' || cgovOfficialRun.status === 'partial') {
+      const cgovPipe = await runPublicIngestionPipeline(
+        [
+          {
+            sourceId: 'source-comprasgov',
+            adapter: cgovOfficialAdapter,
+            scopeKey: 'cloud_sweep_mod6',
+            cursorIn: null,
+            maxPages: sweepMaxPages,
+            timeoutMs: 25000,
+            maxAttempts: 3,
+            context: {
+              dataPublicacaoPncpInicial: cgovWindow.startDate,
+              dataPublicacaoPncpFinal: cgovWindow.endDate,
+              codigoModalidade: 6,
+              pagina: 1,
+              tamanhoPagina: 50
+            }
+          }
+        ],
+        { persistToCloud: false, triggerType: dryRun ? 'test' : 'scheduled' }
+      );
+      cgovOfficialRun = cgovPipe.runs[0] || null;
+
+      if (cgovOfficialRun && (cgovOfficialRun.status === 'success' || cgovOfficialRun.status === 'partial')) {
         sourceStats.comprasGov.officialApiRead = cgovOfficialRun.totalRead;
         sourceStats.comprasGov.scanned += cgovOfficialRun.totalRead;
-        for (const item of cgovOfficialRun.items) {
+        for (const item of cgovPipe.opportunities) {
           const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial Compras.gov.br Dados Abertos');
           if (enriched && Number(enriched.score || 0) >= 40) {
             if (ingestCandidate(enriched)) {
@@ -324,7 +373,7 @@ export async function runCloudSweep() {
             }
           }
         }
-      } else {
+      } else if (cgovOfficialRun) {
         sourceStats.comprasGov.status = `AVISO_OFICIAL: ${cgovOfficialRun.errorMessage || cgovOfficialRun.errorCode}`;
       }
     } catch (err) {

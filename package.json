@@ -14,6 +14,7 @@
     "eval:phase3": "node scripts/evaluate-phase3-benchmark.mjs",
     "verify:phase4:live": "node scripts/verify-phase4-live.mjs",
     "verify:wave1": "node scripts/verify-wave1-sources.mjs",
+    "verify:wave2": "node scripts/verify-wave2-sources.mjs",
     "sql:bundle": "node scripts/build-v2-sql-bundle.mjs",
     "sync:cloud": "node scripts/cloud-sweep-sync.mjs",
     "digest:send": "node scripts/morning-digest-dispatch.mjs"

@@ -1,13 +1,45 @@
 -- ============================================================================
--- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 009 A 001)
--- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 009).
+-- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 010 A 001)
+-- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 010).
 -- Preserva 100% intactas todas as tabelas e registros legados originais.
 -- ============================================================================
 
 BEGIN;
 
 -- ############################################################################
--- ROLLBACK 1/9 — 009_v2_phase1_catalog_expansion_down.sql
+-- ROLLBACK 1/10 — 010_v2_wave2_source_evidence_down.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 010 (EVIDÊNCIAS ONDA 2 & NORDESTE)
+-- Retorna as 15 fontes da Onda 2 e Portais Estaduais do Nordeste para 'a_validar'.
+-- Preserva integralmente PNCP, Compras.gov.br, Onda 1 e todas as tabelas legadas.
+-- ============================================================================
+
+UPDATE public.sources
+SET
+  status = 'a_validar',
+  is_active = false,
+  terms_checked_at = NULL
+WHERE id IN (
+  'source-bbmnet',
+  'source-compras-br',
+  'source-licita-mais-brasil',
+  'source-licitacoes-caixa',
+  'source-sistema-s',
+  'source-m2a-compras',
+  'source-pregao-banrisul',
+  'source-portal-estadual-al',
+  'source-portal-estadual-pb',
+  'source-portal-estadual-rn',
+  'source-portal-estadual-ce',
+  'source-portal-estadual-ba',
+  'source-portal-estadual-se',
+  'source-portal-estadual-pi',
+  'source-portal-estadual-ma'
+);
+
+-- ############################################################################
+-- ROLLBACK 2/10 — 009_v2_phase1_catalog_expansion_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 009 (EXPANSÃO CATÁLOGO FASE 1)
@@ -177,7 +209,7 @@ ALTER TABLE public.buyers
   DROP COLUMN IF EXISTS units;
 
 -- ############################################################################
--- ROLLBACK 2/9 — 008_v2_wave1_source_evidence_down.sql
+-- ROLLBACK 3/10 — 008_v2_wave1_source_evidence_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 008 — EVIDÊNCIAS DA 1ª ONDA
@@ -204,7 +236,7 @@ UPDATE public.buyers SET
 WHERE id = 'buyer-brk';
 
 -- ############################################################################
--- ROLLBACK 3/9 — 007_v2_security_rls_hardening_down.sql
+-- ROLLBACK 4/10 — 007_v2_security_rls_hardening_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 007 — HARDENING AUTH/RLS E RETENÇÃO LGPD (FASE 7)
@@ -229,7 +261,7 @@ DROP TABLE IF EXISTS public.data_retention_policies;
 DROP TABLE IF EXISTS public.user_profiles_rbac;
 
 -- ############################################################################
--- ROLLBACK 4/9 — 006_v2_commercial_pipeline_down.sql
+-- ROLLBACK 5/10 — 006_v2_commercial_pipeline_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 006 — FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
@@ -245,7 +277,7 @@ DROP TABLE IF EXISTS public.v2_alerts;
 DROP TABLE IF EXISTS public.v2_alert_preferences;
 
 -- ############################################################################
--- ROLLBACK 5/9 — 005_v2_private_procurement_down.sql
+-- ROLLBACK 6/10 — 005_v2_private_procurement_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 005 (FASE 5)
@@ -266,7 +298,7 @@ DROP TABLE IF EXISTS public.private_target_accounts;
 DROP TABLE IF EXISTS public.private_platforms;
 
 -- ############################################################################
--- ROLLBACK 6/9 — 004_v2_future_radar_down.sql
+-- ROLLBACK 7/10 — 004_v2_future_radar_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 004 (FASE 4)
@@ -290,7 +322,7 @@ DROP TABLE IF EXISTS public.public_contracts;
 DROP TABLE IF EXISTS public.procurement_plans;
 
 -- ############################################################################
--- ROLLBACK 7/9 — 003_v2_qualification_taxonomy_down.sql
+-- ROLLBACK 8/10 — 003_v2_qualification_taxonomy_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 003 (FASE 3)
@@ -312,7 +344,7 @@ DROP TABLE IF EXISTS public.opportunity_matches;
 DROP TABLE IF EXISTS public.service_taxonomy;
 
 -- ############################################################################
--- ROLLBACK 8/9 — 002_v2_validated_public_sources_down.sql
+-- ROLLBACK 9/10 — 002_v2_validated_public_sources_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 002 (FASE 2)
@@ -336,7 +368,7 @@ SET
 WHERE id = 'source-comprasgov';
 
 -- ############################################################################
--- ROLLBACK 9/9 — 001_v2_foundation_down.sql
+-- ROLLBACK 10/10 — 001_v2_foundation_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK SEGURO DA MIGRAÇÃO 001 (FASE 1: FUNDAÇÃO)
