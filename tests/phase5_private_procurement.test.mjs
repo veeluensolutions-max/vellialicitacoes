@@ -1,5 +1,5 @@
 /**
- * VELLIA LICITAÇÕES V2 — TESTES AUTOMATIZADOS DA FASE 5 (COMPRAS PRIVADAS & HOMOLOGAÇÃO)
+ * VELLIA LICITAÇÕES V2 — TESTES AUTOMATIZADOS DA FASE 5 (COMPRAS PRIVADAS & HOMOLOGAÇÃO POR EMPRESA)
  * Executa isoladamente em memória (sem modificar produção).
  */
 
@@ -12,13 +12,15 @@ import {
   PRIVATE_INVITE_STATUS,
   CANONICAL_PRIVATE_PLATFORMS,
   CANONICAL_PRIVATE_TARGETS,
+  MAX_AUTHORIZED_EMAIL_BYTES,
   redactSensitiveMessageLines,
+  extractTextFromEml,
   parseAuthorizedInviteMessage,
   PrivateProcurementService
 } from '../src/services/v2/privateProcurementService.js';
 import { VALUE_STATUS } from '../src/services/v2/v2CatalogModels.js';
 
-test('Política de Segurança V2 Seção 5: bloqueia toda automação restrita em portais privados', () => {
+test('Política de Segurança V2 Seção 5: bloqueia toda automação restrita em portais privados e valida URLs (anti-SSRF)', () => {
   assert.equal(PRIVATE_SECURITY_POLICY.allowAutomatedLogin, false);
   assert.equal(PRIVATE_SECURITY_POLICY.allowCaptchaOrMfaBypass, false);
   assert.equal(PRIVATE_SECURITY_POLICY.allowAutoBidOrProposal, false);
@@ -30,27 +32,148 @@ test('Política de Segurança V2 Seção 5: bloqueia toda automação restrita e
     assert.equal(plat.automationAllowed, false, `Plataforma ${plat.id} não pode permitir automação`);
     assert.notEqual(plat.status, 'ativa');
   }
+
+  const svc = new PrivateProcurementService();
+
+  // Proíbe criar ou atualizar plataforma privada com automação ou status 'ativa'
+  assert.throws(
+    () => svc.createPlatform({ name: 'Portal Teste', entryDomain: 'teste.com.br', automationAllowed: true }),
+    /automação restrita é proibida/i
+  );
+  assert.throws(
+    () => svc.createPlatform({ name: 'Portal Teste', entryDomain: 'teste.com.br', status: 'ativa' }),
+    /não podem ser ativadas/i
+  );
+  assert.throws(
+    () => svc.updatePlatformStatus('plat-ariba', 'ativa'),
+    /inválido/i
+  );
+
+  // Cadastro válido de nova plataforma B2B (sempre automationAllowed = false)
+  const sertras = svc.createPlatform(
+    {
+      name: 'Sertras Fornecedores',
+      entryDomain: 'https://compradores.sertras.com/brk-ambiental',
+      priority: 'P1',
+      status: 'disponivel_manualmente',
+      buyerReferences: 'BRK Ambiental'
+    },
+    'Analista Comercial'
+  );
+  assert.equal(sertras.automationAllowed, false);
+  assert.equal(sertras.entryDomain, 'compradores.sertras.com');
+  assert.equal(svc.listPlatforms().length, 8);
+
+  // Bloqueia URLs inseguras (SSRF/XSS) em cadastro de conta-alvo
+  assert.throws(
+    () => svc.createTargetAccount({ tradeName: 'Alvo SSRF', officialSupplierUrl: 'http://127.0.0.1:8080/login' }),
+    /política de segurança/i
+  );
+  assert.throws(
+    () => svc.createTargetAccount({ tradeName: 'Alvo XSS', officialSiteUrl: 'javascript:alert(1)' }),
+    /política de segurança/i
+  );
 });
 
-test('Inicialização limpa: 27 alvos marcados estritamente como isTargetOnly e ZERO convites fictícios', () => {
+test('Inicialização limpa: 45 alvos estratégicos (Seções 3 e 4) marcados como isTargetOnly e ZERO convites fictícios', () => {
   const svc = new PrivateProcurementService();
   const accounts = svc.listTargetAccounts();
   const invites = svc.listInvitations();
 
-  assert.equal(CANONICAL_PRIVATE_TARGETS.length, 27);
-  assert.equal(accounts.length, 27);
+  assert.equal(CANONICAL_PRIVATE_TARGETS.length, 45);
+  assert.equal(accounts.length, 45);
   assert.equal(invites.length, 0, 'Não pode haver convites fictícios na inicialização');
+
+  // Verifica cobertura dos novos compradores estratégicos privados/industriais da Spec V2
+  const mustExistIds = [
+    'tgt-aguas-do-brasil',
+    'tgt-ambiental-ceara',
+    'tgt-aguas-do-rio',
+    'tgt-aguas-de-teresina',
+    'tgt-aguas-de-manaus',
+    'tgt-axia-energia',
+    'tgt-nts',
+    'tgt-tbg',
+    'tgt-equatorial',
+    'tgt-energisa',
+    'tgt-votorantim-cimentos',
+    'tgt-cimento-nacional',
+    'tgt-dexco',
+    'tgt-pepsico',
+    'tgt-grupo-petropolis',
+    'tgt-sao-martinho',
+    'tgt-tercio-wanderley',
+    'tgt-usina-sao-jose'
+  ];
+  for (const id of mustExistIds) {
+    assert.ok(accounts.some((a) => a.id === id), `Comprador estratégico ausente: ${id}`);
+  }
 
   for (const acc of accounts) {
     assert.equal(acc.isTargetOnly, true);
     assert.equal(acc.supplierStatus, PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO);
+    assert.equal(acc.supplierStatusByCompany['excelencia-ambiental'], PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO);
+    assert.equal(acc.supplierStatusByCompany['veeluen-solutions'], PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO);
     assert.equal(acc.channelConfirmed, false);
   }
 
   // Verifica que alvos sem URL oficial na V2 mantêm officialSupplierUrl = null (zero URLs inventadas)
   const stellantis = accounts.find((a) => a.id === 'tgt-stellantis');
-  assert.ok(stellantis);
+  const pepsico = accounts.find((a) => a.id === 'tgt-pepsico');
+  assert.ok(stellantis && pepsico);
   assert.equal(stellantis.officialSupplierUrl, null);
+  assert.equal(pepsico.officialSupplierUrl, null);
+});
+
+test('Homologação independente por empresa (Excelência × Veeluen), ficha completa, unidades e histórico de contatos', () => {
+  const svc = new PrivateProcurementService();
+
+  // Evolui Excelência para homologado na Braskem e Veeluen para documentos_enviados (totalmente independentes!)
+  svc.updateCompanyHomologation('tgt-braskem', 'excelencia-ambiental', PRIVATE_SUPPLIER_STATUS.HOMOLOGADO, {
+    channelConfirmed: true
+  });
+  const braskem = svc.updateCompanyHomologation('tgt-braskem', 'veeluen-solutions', PRIVATE_SUPPLIER_STATUS.DOCUMENTOS_ENVIADOS);
+
+  assert.equal(braskem.supplierStatusByCompany['excelencia-ambiental'], 'homologado');
+  assert.equal(braskem.supplierStatusByCompany['veeluen-solutions'], 'documentos_enviados');
+  assert.equal(braskem.supplierStatus, 'homologado');
+  assert.equal(braskem.channelConfirmed, true);
+
+  // Métricas por escopo de empresa refletem a separação real
+  assert.equal(svc.getMetrics('excelencia-ambiental').homologatedCount, 1);
+  assert.equal(svc.getMetrics('veeluen-solutions').homologatedCount, 0);
+  assert.equal(svc.getMetrics('veeluen-solutions').inHomologationCount, 1);
+
+  // Atualiza ficha completa, adiciona/remove unidade e registra histórico de contatos
+  const edited = svc.updateTargetAccount(
+    'tgt-braskem',
+    {
+      cnpj: '42.150.391/0001-70',
+      commercialOwner: 'Ana Comercial',
+      nextAction: 'Aguardar aprovação técnica da Veeluen no Coupa'
+    },
+    'Ana Comercial'
+  );
+  assert.equal(edited.cnpj, '42150391000170');
+  assert.equal(edited.commercialOwner, 'Ana Comercial');
+
+  svc.addTargetUnit('tgt-braskem', 'Unidade Triunfo (RS)');
+  assert.ok(svc.listTargetAccounts().find((a) => a.id === 'tgt-braskem').units.includes('Unidade Triunfo (RS)'));
+  svc.removeTargetUnit('tgt-braskem', 'Unidade Triunfo (RS)');
+  assert.equal(svc.listTargetAccounts().find((a) => a.id === 'tgt-braskem').units.includes('Unidade Triunfo (RS)'), false);
+
+  const withContact = svc.addContactHistory(
+    'tgt-braskem',
+    {
+      date: '2026-12-01',
+      channel: 'Portal',
+      contactName: 'Suprimentos Camaçari',
+      summary: 'Documentação ISO 17025 e certidões negativas da Excelência aprovadas.'
+    },
+    'Ana Comercial'
+  );
+  assert.equal(withContact.contactHistory.length, 1);
+  assert.equal(withContact.contactHistory[0].channel, 'Portal');
 });
 
 test('Separação rigorosa: status de homologação (fornecedor) vs etapa de convite/cotação', () => {
@@ -108,6 +231,9 @@ test('Separação rigorosa: status de homologação (fornecedor) vs etapa de con
   assert.equal(sent.proposedValue, 91500);
   assert.equal(sent.valueStatus, VALUE_STATUS.PROPOSTO);
 
+  const won = svc.updateInviteStage(inv.id, PRIVATE_INVITE_STATUS.GANHA);
+  assert.equal(won.valueStatus, VALUE_STATUS.CONTRATADO);
+
   // Confirma que status da conta-alvo permanece independente
   const reloadedAcc = svc.listTargetAccounts().find((a) => a.id === acc.id);
   assert.equal(reloadedAcc.supplierStatus, 'homologado');
@@ -115,14 +241,15 @@ test('Separação rigorosa: status de homologação (fornecedor) vs etapa de con
   const metrics = svc.getMetrics();
   assert.equal(metrics.homologatedCount, 1);
   assert.equal(metrics.totalInvitations, 1);
-  assert.equal(metrics.activeInvitesCount, 1);
+  assert.equal(metrics.activeInvitesCount, 0);
 });
 
-test('Importação de mensagem autorizada: exige consentimento expresso e redige linhas com credenciais/tokens', () => {
+test('Importação de e-mail autorizado (.eml e texto): exige consentimento, neutraliza HTML/XSS e redige credenciais e tokens de URL', () => {
   const sampleEmail = [
     'De: compras@braskem.com.br',
     'Assunto: Convite Coupa RFQ-2026-5091 - Monitoramento de qualidade do ar e emissões',
     'Prezado fornecedor, convidamos para cotação de monitoramento de emissões atmosféricas e qualidade do ar em Camaçari.',
+    'Link do evento: https://supplier.coupa.com/event/5091?access_token=SECRET_MAGIC_999&sig=ABCDEF123',
     'Prazo para envio da proposta: 20/12/2026.',
     'Senha temporária: S3nh4SuperSecreta!',
     'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.FAKE',
@@ -148,20 +275,21 @@ test('Importação de mensagem autorizada: exige consentimento expresso e redige
   );
   assert.equal(svc.listInvitations().length, 0);
 
-  // 2. Sanitização remove 4 linhas sensíveis antes de extrair/salvar
-  const { sanitizedText, redactedCount } = redactSensitiveMessageLines(sampleEmail);
+  // 2. Sanitização remove 4 linhas sensíveis e redige query-string tokens de links mágicos
+  const { sanitizedText, redactedCount, redactedTokensCount } = redactSensitiveMessageLines(sampleEmail);
   assert.equal(redactedCount, 4);
+  assert.equal(redactedTokensCount, 2);
   assert.equal(sanitizedText.includes('S3nh4SuperSecreta'), false);
   assert.equal(sanitizedText.includes('Bearer'), false);
   assert.equal(sanitizedText.includes('session_id'), false);
   assert.equal(sanitizedText.includes('tok_live_99999'), false);
+  assert.equal(sanitizedText.includes('SECRET_MAGIC_999'), false);
+  assert.equal(sanitizedText.includes('ABCDEF123'), false);
 
-  // 3. Com consentimento expresso importa somente campos mínimos
+  // 3. Com consentimento expresso importa somente campos mínimos e auto-sugere conta Braskem
   const imported = svc.importAuthorizedInviteMessage(
     {
       rawMessage: sampleEmail,
-      buyerName: 'Braskem',
-      targetAccountId: 'tgt-braskem',
       consentConfirmed: true
     },
     'Analista Comercial'
@@ -169,11 +297,46 @@ test('Importação de mensagem autorizada: exige consentimento expresso e redige
 
   assert.equal(imported.importSource, 'authorized_email_import');
   assert.equal(imported.consentRecorded, true);
+  assert.equal(imported.targetAccountId, 'tgt-braskem');
+  assert.equal(imported.buyerName, 'Braskem');
   assert.equal(imported.externalRfqCode, 'RFQ-2026-5091');
   assert.equal(imported.deadlineAt, '2026-12-20');
   assert.equal(imported.platformId, 'plat-coupa');
   assert.equal(imported.senderDomain, 'braskem.com.br');
   assert.equal(imported.object.includes('S3nh4SuperSecreta'), false);
-  assert.equal(imported.object.includes('Bearer'), false);
+  assert.equal(imported.object.includes('SECRET_MAGIC_999'), false);
   assert.match(imported.notes, /4 linha\(s\) sensível\(is\) omitida\(s\)/i);
+
+  // 4. Parse de arquivo .eml MIME com HTML e tentativa de script XSS
+  const rawEml = [
+    'MIME-Version: 1.0',
+    'From: Suprimentos Gerdau <suprimentos@gerdau.com.br>',
+    'Subject: Convite SAP Ariba RFP-2026-774 - Amostragem Isocinetica Aconorte',
+    'Content-Type: text/html; charset=UTF-8',
+    '',
+    '<html><body><script>alert("xss")</script><p>Convidamos para cotacao de amostragem isocinetica em chamines industriais. Prazo: 2026-12-28.</p><p>Codigo de verificacao: 998877</p></body></html>'
+  ].join('\r\n');
+
+  const extracted = extractTextFromEml(rawEml);
+  assert.equal(extracted.includes('<script>'), false);
+
+  const importedEml = svc.importAuthorizedInviteMessage(
+    {
+      rawMessage: rawEml,
+      isEml: true,
+      consentConfirmed: true
+    },
+    'Analista Comercial'
+  );
+  assert.equal(importedEml.targetAccountId, 'tgt-gerdau');
+  assert.equal(importedEml.platformId, 'plat-ariba');
+  assert.equal(importedEml.externalRfqCode, 'RFP-2026-774');
+  assert.equal(importedEml.deadlineAt, '2026-12-28');
+  assert.equal(importedEml.object.includes('alert'), false);
+
+  // 5. Rejeita arquivo .eml acima do limite seguro (512 KB)
+  assert.throws(
+    () => extractTextFromEml('x'.repeat(MAX_AUTHORIZED_EMAIL_BYTES + 100)),
+    /excede o limite seguro/i
+  );
 });

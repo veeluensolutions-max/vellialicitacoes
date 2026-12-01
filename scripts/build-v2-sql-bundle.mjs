@@ -25,10 +25,12 @@ const UP_FILES = [
   '007_v2_security_rls_hardening.sql',
   '008_v2_wave1_source_evidence.sql',
   '009_v2_phase1_catalog_expansion.sql',
-  '010_v2_wave2_source_evidence.sql'
+  '010_v2_wave2_source_evidence.sql',
+  '011_v2_phase5_private_procurement_enhancements.sql'
 ];
 
 const DOWN_FILES = [
+  '011_v2_phase5_private_procurement_enhancements_down.sql',
   '010_v2_wave2_source_evidence_down.sql',
   '009_v2_phase1_catalog_expansion_down.sql',
   '008_v2_wave1_source_evidence_down.sql',
@@ -107,7 +109,7 @@ WHERE o.id = r.id
 
 function buildUpBundle() {
   const header = `-- ============================================================================
--- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 010)
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 011)
 -- Empresas: Excelência Ambiental & Veeluen Solutions
 --
 -- COMO USAR NO SUPABASE SQL EDITOR:
@@ -151,6 +153,7 @@ SELECT
   (SELECT COUNT(*) FROM public.opportunity_sources) AS v2_proveniencias,
   (SELECT COUNT(*) FROM public.service_taxonomy) AS v2_servicos_taxonomia,
   (SELECT COUNT(*) FROM public.private_platforms) AS v2_plataformas_privadas,
+  (SELECT COUNT(*) FROM public.private_target_accounts) AS v2_alvos_privados,
   (SELECT COUNT(*) FROM public.private_invitations) AS v2_convites_privados,
   (SELECT COUNT(*) FROM public.commercial_pipeline) AS v2_itens_funil,
   (SELECT COUNT(*) FROM public.data_retention_policies) AS v2_politicas_lgpd;
@@ -161,8 +164,8 @@ SELECT
 
 function buildDownBundle() {
   const header = `-- ============================================================================
--- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 010 A 001)
--- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 010).
+-- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 011 A 001)
+-- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 011).
 -- Preserva 100% intactas todas as tabelas e registros legados originais.
 -- ============================================================================
 

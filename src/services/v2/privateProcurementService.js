@@ -1,24 +1,30 @@
 /**
- * VELLIA LICITAÇÕES V2 — COMPRAS PRIVADAS, HOMOLOGAÇÃO E CONVITES (FASE 5)
+ * VELLIA LICITAÇÕES V2 — COMPRAS PRIVADAS, HOMOLOGAÇÃO POR EMPRESA E CONVITES (FASE 5)
  * Implementa as Seções 3, 4 e 5 da Especificação V2:
- * - Catálogo de 7 plataformas B2B privadas (ZERO automação de login, lances ou propostas).
- * - Contas-alvo, grupos econômicos, unidades e matriz de aderência (claramente ALVOS, não oportunidades).
- * - Separação rigorosa entre status de homologação (supplierStatus) e status de convite/cotação (inviteStatus).
- * - Cadastro manual de convites e importação de mensagens SOMENTE com consentimento expresso e escopo mínimo
- *   (com redação automática de linhas contendo credenciais/senhas/tokens).
+ * - Catálogo editável de plataformas B2B privadas (ZERO automação de login, lances ou propostas).
+ * - 45 contas-alvo estratégicas, grupos econômicos, unidades e matriz de aderência (ALVOS, não oportunidades).
+ * - Homologação independente por empresa (Excelência Ambiental × Veeluen Solutions).
+ * - Separação rigorosa entre status de homologação (fornecedor) e status de convite/cotação (oportunidade privada).
+ * - Cadastro manual de convites e importação de e-mails (.eml ou texto) SOMENTE com consentimento expresso,
+ *   escopo mínimo e redação automática de credenciais, senhas, tokens e links mágicos.
  */
 
 import { EventBus } from '../eventBus.js';
 import { supabaseClient } from '../cloud/supabaseClient.js';
-import { recordAuditEvent } from '../auditTrailCloudService.js';
+import { recordAuditEvent, isAutomatedTestRuntime } from '../auditTrailCloudService.js';
 import { normalizeTextToken } from './provenanceService.js';
 import { qualifyOpportunitySync } from './qualificationEngineV2.js';
 import { VALUE_STATUS } from './v2CatalogModels.js';
+import { validateExternalOfficialUrl, sanitizeUntrustedHtml } from './securityGuardService.js';
 
+const PLATFORMS_STORAGE_KEY = 'vellia_v2_private_platforms_v1';
 const ACCOUNTS_STORAGE_KEY = 'vellia_v2_private_targets_v1';
 const INVITES_STORAGE_KEY = 'vellia_v2_private_invites_v1';
 
 export const V2_PRIVATE_UPDATED_EVENT = 'vellia-v2-private-updated';
+export const MAX_AUTHORIZED_EMAIL_BYTES = 512 * 1024; // 512 KB
+
+const VALID_COMPANY_IDS = ['excelencia-ambiental', 'veeluen-solutions'];
 
 /**
  * Política inegociável de segurança da Fase 5 (V2 Seção 5)
@@ -31,6 +37,13 @@ export const PRIVATE_SECURITY_POLICY = Object.freeze({
   requireExplicitConsentForMessageImport: true
 });
 
+export const PRIVATE_PLATFORM_STATUS_META = Object.freeze({
+  a_validar: { label: 'A validar', tagClass: 'v-tag-warning' },
+  disponivel_manualmente: { label: 'Disponível manualmente', tagClass: 'v-tag-info' },
+  intervencao_necessaria: { label: 'Intervenção necessária (humano)', tagClass: 'v-tag-warning' },
+  pausada: { label: 'Pausada', tagClass: '' }
+});
+
 export const PRIVATE_SUPPLIER_STATUS = Object.freeze({
   ALVO_IDENTIFICADO: 'alvo_identificado',
   CADASTRO_SOLICITADO: 'cadastro_solicitado',
@@ -38,7 +51,8 @@ export const PRIVATE_SUPPLIER_STATUS = Object.freeze({
   HOMOLOGACAO_PENDENTE: 'homologacao_pendente',
   HOMOLOGADO: 'homologado',
   INTERVENCAO_NECESSARIA: 'intervencao_necessaria',
-  BLOQUEADO: 'bloqueado'
+  BLOQUEADO: 'bloqueado',
+  NAO_APLICAVEL: 'nao_aplicavel'
 });
 
 export const PRIVATE_SUPPLIER_STATUS_META = Object.freeze({
@@ -48,7 +62,8 @@ export const PRIVATE_SUPPLIER_STATUS_META = Object.freeze({
   homologacao_pendente: { label: 'Homologação pendente', tagClass: 'v-tag-warning' },
   homologado: { label: 'Homologado', tagClass: 'v-tag-success' },
   intervencao_necessaria: { label: 'Intervenção necessária (humano)', tagClass: 'v-tag-warning' },
-  bloqueado: { label: 'Bloqueado / Restrito', tagClass: 'v-tag-danger' }
+  bloqueado: { label: 'Bloqueado / Restrito', tagClass: 'v-tag-danger' },
+  nao_aplicavel: { label: 'Não aplicável', tagClass: '' }
 });
 
 export const PRIVATE_INVITE_STATUS = Object.freeze({
@@ -92,54 +107,121 @@ export const CANONICAL_PRIVATE_PLATFORMS = Object.freeze([
 ]);
 
 /**
- * Catálogo inicial de ALVOS PRIVADOS & INFRAESTRUTURA (V2 Seções 3 & 4).
+ * Catálogo completo de 45 ALVOS PRIVADOS & INFRAESTRUTURA (V2 Seções 3 & 4).
  * IMPORTANTE: São ALVOS de prospecção/homologação, nunca oportunidades confirmadas!
- * URLs preenchidas APENAS quando referenciadas na V2 (zero URLs inventadas).
+ * URLs preenchidas APENAS quando referenciadas na V2 ou auditadas (zero URLs inventadas).
  */
 export const CANONICAL_PRIVATE_TARGETS = Object.freeze([
-  // Saneamento Privado (P1/P2)
-  { id: 'tgt-aegea', slug: 'aegea', tradeName: 'Aegea', economicGroup: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', uf: 'BR', units: ['Corporativo', 'Águas do Rio', 'Águas de Teresina', 'Ambiental Ceará'], platformId: null, channelConfirmed: false, officialSupplierUrl: 'https://fornecedores.aegea.com.br/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto', 'srv-meio-ambiente'], notes: 'Validar portal vigente e requisitos por concessão.' },
-  { id: 'tgt-brk', slug: 'brk-ambiental', tradeName: 'BRK Ambiental', economicGroup: 'Grupo BRK', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', uf: 'PE', units: ['Região Metropolitana do Recife (PE)', 'Maceió (AL)'], platformId: null, channelConfirmed: false, officialSupplierUrl: 'https://compradores.sertras.com/brk-ambiental/fornecedores-locais/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto', 'srv-meio-ambiente'], notes: '1ª onda V2 auditada em 30/11/2026: fornecedoresbrk.com.br redireciona (HTTP 200) para Sertras (fornecedores locais); confirmar escopo com comprador.' },
-  { id: 'tgt-igua', slug: 'igua-saneamento', tradeName: 'Iguá Saneamento', economicGroup: 'Grupo Iguá', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', uf: 'BR', units: ['Operações Regionais'], platformId: null, channelConfirmed: false, officialSupplierUrl: 'https://www.igua.com.br/fornecedores', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: '1ª onda V2 — homologação de fornecedor.' },
-  { id: 'tgt-aguas-sertao', slug: 'aguas-do-sertao', tradeName: 'Águas do Sertão', economicGroup: 'Conasa / Águas do Sertão', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', uf: 'AL', units: ['Alagoas'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['veeluen-solutions'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Localizar canal oficial de cadastro de fornecedores.' },
-  { id: 'tgt-verde-alagoas', slug: 'verde-alagoas', tradeName: 'Verde Alagoas', economicGroup: 'Grupo Equatorial / Verde Alagoas', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', uf: 'AL', units: ['Alagoas'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['veeluen-solutions'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Localizar canal oficial de compras.' },
-  { id: 'tgt-gs-inima', slug: 'gs-inima', tradeName: 'GS Inima Brasil', economicGroup: 'GS Inima', segment: 'SANEAMENTO_PRIVADO', priority: 'P2', uf: 'BR', units: ['Unidades Industriais & Concessões'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento'], notes: 'Mapear compras por unidade.' },
+  // Saneamento Privado & Concessionárias (11)
+  { id: 'tgt-aegea', slug: 'aegea', tradeName: 'Aegea', legalName: 'Aegea Saneamento e Participações S.A.', economicGroup: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', city: 'Nacional', uf: 'BR', units: ['Corporativo', 'Águas do Rio', 'Águas de Teresina', 'Ambiental Ceará'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://fornecedores.aegea.com.br/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto', 'srv-meio-ambiente'], notes: 'Validar portal vigente e requisitos por concessão.' },
+  { id: 'tgt-brk', slug: 'brk-ambiental', tradeName: 'BRK Ambiental', legalName: 'BRK Ambiental Participações S.A.', economicGroup: 'Grupo BRK', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', city: 'Recife / Nacional', uf: 'PE', units: ['Região Metropolitana do Recife (PE)', 'Maceió (AL)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://compradores.sertras.com/brk-ambiental/fornecedores-locais/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto', 'srv-meio-ambiente'], notes: '1ª onda V2 auditada em 30/11/2026: fornecedoresbrk.com.br redireciona (HTTP 200) para Sertras (fornecedores locais); confirmar escopo com comprador.' },
+  { id: 'tgt-igua', slug: 'igua-saneamento', tradeName: 'Iguá Saneamento', legalName: 'Iguá Saneamento S.A.', economicGroup: 'Grupo Iguá', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', city: 'Nacional', uf: 'BR', units: ['Operações Regionais'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://www.igua.com.br/fornecedores', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: '1ª onda V2 — homologação de fornecedor.' },
+  { id: 'tgt-aguas-sertao', slug: 'aguas-do-sertao', tradeName: 'Águas do Sertão', legalName: 'Águas do Sertão S.A.', economicGroup: 'Conasa / Águas do Sertão', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', city: 'Maceió / Agreste e Sertão', uf: 'AL', units: ['Alagoas'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Localizar canal oficial de cadastro de fornecedores.' },
+  { id: 'tgt-verde-alagoas', slug: 'verde-alagoas', tradeName: 'Verde Alagoas', legalName: 'Verde Alagoas Saneamento S.A.', economicGroup: 'Grupo Equatorial / Verde Alagoas', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', city: 'Litoral e Zona da Mata', uf: 'AL', units: ['Alagoas'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Localizar canal oficial de compras.' },
+  { id: 'tgt-gs-inima', slug: 'gs-inima', tradeName: 'GS Inima Brasil', legalName: 'GS Inima Brasil Ltda.', economicGroup: 'GS Inima', segment: 'SANEAMENTO_PRIVADO', priority: 'P2', city: 'São Paulo / Nacional', uf: 'BR', units: ['Unidades Industriais & Concessões'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento'], notes: 'Mapear compras por unidade.' },
+  { id: 'tgt-aguas-do-brasil', slug: 'aguas-do-brasil', tradeName: 'Águas do Brasil', legalName: 'SAAB — Grupo Águas do Brasil', economicGroup: 'Grupo Águas do Brasil', segment: 'SANEAMENTO_PRIVADO', priority: 'P2', city: 'Niterói / Nacional', uf: 'RJ', units: ['Concessões RJ', 'Concessões SP/MG'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Seção 3 — mapear compras por unidade e grupo.' },
+  { id: 'tgt-ambiental-ceara', slug: 'ambiental-ceara', tradeName: 'Ambiental Ceará', legalName: 'Ambiental Ceará SPE S.A.', economicGroup: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', priority: 'P1', city: 'Fortaleza / RMF', uf: 'CE', units: ['Região Metropolitana de Fortaleza (CE)', 'Cariri (CE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://fornecedores.aegea.com.br/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto', 'srv-meio-ambiente'], notes: 'Seção 3 — PPP de esgotamento sanitário P1 Nordeste (Grupo Aegea).' },
+  { id: 'tgt-aguas-do-rio', slug: 'aguas-do-rio', tradeName: 'Águas do Rio', legalName: 'Águas do Rio 1 e 4 SPE S.A.', economicGroup: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', priority: 'P2', city: 'Rio de Janeiro', uf: 'RJ', units: ['Bloco 1 (RJ)', 'Bloco 4 (RJ)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://fornecedores.aegea.com.br/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Seção 3 — unidade do Grupo Aegea; confirmar canal centralizado.' },
+  { id: 'tgt-aguas-de-teresina', slug: 'aguas-de-teresina', tradeName: 'Águas de Teresina', legalName: 'Águas de Teresina Saneamento SPE S.A.', economicGroup: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', priority: 'P2', city: 'Teresina', uf: 'PI', units: ['Teresina (PI)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://fornecedores.aegea.com.br/', companyIds: ['veeluen-solutions', 'excelencia-ambiental'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Seção 3 — unidade Nordeste do Grupo Aegea.' },
+  { id: 'tgt-aguas-de-manaus', slug: 'aguas-de-manaus', tradeName: 'Águas de Manaus', legalName: 'Águas de Manaus S.A.', economicGroup: 'Grupo Aegea', segment: 'SANEAMENTO_PRIVADO', priority: 'P3', city: 'Manaus', uf: 'AM', units: ['Manaus (AM)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://fornecedores.aegea.com.br/', companyIds: ['veeluen-solutions'], serviceIds: ['srv-saneamento', 'srv-redes-esgoto'], notes: 'Seção 3 — unidade do Grupo Aegea; confirmar requisitos regionais.' },
 
-  // Energia & Gás
-  { id: 'tgt-transpetro', slug: 'transpetro', tradeName: 'Transpetro', economicGroup: 'Grupo Petrobras', segment: 'ENERGIA_GAS', priority: 'P1', uf: 'PE', units: ['Terminal Suape (PE)', 'Nacional'], platformId: null, channelConfirmed: false, officialSupplierUrl: 'https://transpetro.com.br/', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-ruido', 'srv-nr13', 'srv-nr20', 'srv-saneamento'], notes: 'Canal Petronect a confirmar conforme acesso autorizado.' },
-  { id: 'tgt-neoenergia', slug: 'neoenergia', tradeName: 'Neoenergia', economicGroup: 'Grupo Iberdrola', segment: 'ENERGIA_GAS', priority: 'P1', uf: 'PE', units: ['Pernambuco', 'Bahia', 'Rio Grande do Norte'], platformId: 'plat-websupply', channelConfirmed: false, officialSupplierUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-residuos'], notes: 'Referência inicial Websupply — confirmar vigência atual.' },
-  { id: 'tgt-termopernambuco', slug: 'termopernambuco', tradeName: 'Termopernambuco', economicGroup: 'Grupo Iberdrola / Neoenergia', segment: 'ENERGIA_GAS', priority: 'P1', uf: 'PE', units: ['Complexo de Suape (PE)'], platformId: 'plat-websupply', channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-nr13', 'srv-saneamento'], notes: 'Alvo estratégico Suape — emissões, ruído, NR-13 e efluentes.' },
-  { id: 'tgt-copergas', slug: 'copergas', tradeName: 'Copergás', economicGroup: 'Companhia Pernambucana de Gás', segment: 'ENERGIA_GAS', priority: 'P1', uf: 'PE', units: ['Pernambuco'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-nr20', 'srv-meio-ambiente'], notes: 'Verificar canal oficial de licitações e cadastro.' },
-  { id: 'tgt-engie', slug: 'engie-brasil', tradeName: 'ENGIE Brasil', economicGroup: 'Grupo ENGIE', segment: 'ENERGIA_GAS', priority: 'P2', uf: 'BR', units: ['Geração e Transmissão'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-ruido', 'srv-nr13'], notes: 'Confirmar portal de fornecedores vigente.' },
-  { id: 'tgt-tag', slug: 'tag-transportadora', tradeName: 'TAG — Transportadora Associada de Gás', economicGroup: 'Grupo ENGIE / CDPQ', segment: 'ENERGIA_GAS', priority: 'P2', uf: 'BR', units: ['Malha Nordeste'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-nr13', 'srv-nr20', 'srv-meio-ambiente'], notes: 'Alvo de gasodutos e estações de compressão.' },
+  // Energia & Gás (11)
+  { id: 'tgt-transpetro', slug: 'transpetro', tradeName: 'Transpetro', legalName: 'Petrobras Transporte S.A.', economicGroup: 'Grupo Petrobras', segment: 'ENERGIA_GAS', priority: 'P1', city: 'Suape / Nacional', uf: 'PE', units: ['Terminal Suape (PE)', 'Nacional'], platformId: null, channelConfirmed: false, officialSiteUrl: 'https://transpetro.com.br/', officialSupplierUrl: 'https://transpetro.com.br/', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-ruido', 'srv-nr13', 'srv-nr20', 'srv-saneamento'], notes: 'Canal Petronect a confirmar conforme acesso autorizado.' },
+  { id: 'tgt-neoenergia', slug: 'neoenergia', tradeName: 'Neoenergia', legalName: 'Neoenergia S.A.', economicGroup: 'Grupo Iberdrola', segment: 'ENERGIA_GAS', priority: 'P1', city: 'Recife / Salvador / Natal', uf: 'PE', units: ['Pernambuco', 'Bahia', 'Rio Grande do Norte'], platformId: 'plat-websupply', channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-residuos'], notes: 'Referência inicial Websupply — confirmar vigência atual.' },
+  { id: 'tgt-termopernambuco', slug: 'termopernambuco', tradeName: 'Termopernambuco', legalName: 'Termopernambuco S.A.', economicGroup: 'Grupo Iberdrola / Neoenergia', segment: 'ENERGIA_GAS', priority: 'P1', city: 'Ipojuca (Suape)', uf: 'PE', units: ['Complexo de Suape (PE)'], platformId: 'plat-websupply', channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-nr13', 'srv-saneamento'], notes: 'Alvo estratégico Suape — emissões, ruído, NR-13 e efluentes.' },
+  { id: 'tgt-copergas', slug: 'copergas', tradeName: 'Copergás', legalName: 'Companhia Pernambucana de Gás', economicGroup: 'Companhia Pernambucana de Gás', segment: 'ENERGIA_GAS', priority: 'P1', city: 'Recife', uf: 'PE', units: ['Pernambuco'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-nr20', 'srv-meio-ambiente'], notes: 'Verificar canal oficial de licitações e cadastro.' },
+  { id: 'tgt-engie', slug: 'engie-brasil', tradeName: 'ENGIE Brasil', legalName: 'ENGIE Brasil Energia S.A.', economicGroup: 'Grupo ENGIE', segment: 'ENERGIA_GAS', priority: 'P2', city: 'Nordeste / Nacional', uf: 'BR', units: ['Geração e Transmissão'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-ruido', 'srv-nr13'], notes: 'Confirmar portal de fornecedores vigente.' },
+  { id: 'tgt-tag', slug: 'tag-transportadora', tradeName: 'TAG — Transportadora Associada de Gás', legalName: 'Transportadora Associada de Gás S.A.', economicGroup: 'Grupo ENGIE / CDPQ', segment: 'ENERGIA_GAS', priority: 'P2', city: 'Nordeste / Sudeste', uf: 'BR', units: ['Malha Nordeste'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-nr13', 'srv-nr20', 'srv-meio-ambiente'], notes: 'Alvo de gasodutos e estações de compressão.' },
+  { id: 'tgt-axia-energia', slug: 'axia-energia', tradeName: 'AXIA Energia', legalName: 'AXIA Energia', economicGroup: 'AXIA Energia', segment: 'ENERGIA_GAS', priority: 'P2', city: 'Nacional', uf: 'BR', units: ['Operações de Geração'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-ruido', 'srv-nr13', 'srv-nr20'], notes: 'Seção 4 — alvo de prospecção (emissões, ruído, NR-13/20 e efluentes).' },
+  { id: 'tgt-nts', slug: 'nts-gas', tradeName: 'NTS — Nova Transportadora do Sudeste', legalName: 'Nova Transportadora do Sudeste S.A.', economicGroup: 'Grupo NTS', segment: 'ENERGIA_GAS', priority: 'P2', city: 'Rio de Janeiro / Sudeste', uf: 'RJ', units: ['Malha Sudeste'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-nr13', 'srv-nr20', 'srv-ruido', 'srv-meio-ambiente'], notes: 'Seção 4 — transporte de gás natural; validar plataforma de compras.' },
+  { id: 'tgt-tbg', slug: 'tbg-gas', tradeName: 'TBG — Gasoduto Bolívia-Brasil', legalName: 'Transportadora Brasileira Gasoduto Bolívia-Brasil S.A.', economicGroup: 'TBG / Grupo Petrobras', segment: 'ENERGIA_GAS', priority: 'P2', city: 'Rio de Janeiro / Sul-Sudeste', uf: 'RJ', units: ['Estações de Compressão'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-nr13', 'srv-nr20', 'srv-emissoes-atmosfericas'], notes: 'Seção 4 — confirmar uso de Petronect ou portal próprio.' },
+  { id: 'tgt-equatorial', slug: 'equatorial-energia', tradeName: 'Equatorial Energia', legalName: 'Equatorial Energia S.A.', economicGroup: 'Grupo Equatorial', segment: 'ENERGIA_GAS', priority: 'P2', city: 'Maceió / Teresina / São Luís', uf: 'AL', units: ['Alagoas', 'Piauí', 'Maranhão'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-residuos', 'srv-saneamento'], notes: 'Seção 4 — distribuidoras Nordeste/Norte/Sul; validar canal de fornecedores.' },
+  { id: 'tgt-energisa', slug: 'energisa', tradeName: 'Energisa', legalName: 'Energisa S.A.', economicGroup: 'Grupo Energisa', segment: 'ENERGIA_GAS', priority: 'P2', city: 'João Pessoa / Aracaju', uf: 'PB', units: ['Paraíba', 'Sergipe'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-residuos'], notes: 'Seção 4 — concessionárias PB/SE/MG; mapear portal oficial.' },
 
-  // Indústria
-  { id: 'tgt-gerdau', slug: 'gerdau', tradeName: 'Gerdau', economicGroup: 'Grupo Gerdau', segment: 'INDUSTRIA', priority: 'P1', uf: 'PE', units: ['Açonorte (Recife-PE)', 'Nacional'], platformId: 'plat-ariba', channelConfirmed: false, officialSupplierUrl: 'https://www2.gerdau.com.br/fornecedores/', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-dispersao', 'srv-nr13'], notes: 'Referência inicial SAP Ariba — confirmar vigência para serviços.' },
-  { id: 'tgt-braskem', slug: 'braskem', tradeName: 'Braskem', economicGroup: 'Grupo Braskem', segment: 'INDUSTRIA', priority: 'P1', uf: 'BA', units: ['Camaçari (BA)', 'Maceió (AL)'], platformId: 'plat-coupa', channelConfirmed: false, officialSupplierUrl: 'https://www.braskem.com.br/formulario-de-fornecedores', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-nr20', 'srv-saneamento'], notes: 'Referência inicial Coupa — confirmar vigência e escopo.' },
-  { id: 'tgt-vale', slug: 'vale', tradeName: 'Vale', economicGroup: 'Vale S.A.', segment: 'INDUSTRIA', priority: 'P1', uf: 'BR', units: ['Operações Norte / Sudeste'], platformId: null, channelConfirmed: false, officialSupplierUrl: 'https://vale.com/pt/cadastro-de-fornecedores', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-qualidade-ar', 'srv-dispersao', 'srv-ruido', 'srv-meio-ambiente'], notes: 'Verificar requisitos rigorosos de homologação.' },
-  { id: 'tgt-stellantis', slug: 'stellantis', tradeName: 'Stellantis (Polo Goiana)', economicGroup: 'Grupo Stellantis', segment: 'INDUSTRIA', priority: 'P1', uf: 'PE', units: ['Goiana (PE)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-saneamento', 'srv-residuos'], notes: 'Alvo estratégico em Pernambuco.' },
-  { id: 'tgt-ambev', slug: 'ambev', tradeName: 'Ambev', economicGroup: 'AB InBev / Ambev', segment: 'INDUSTRIA', priority: 'P2', uf: 'PE', units: ['Itapissuma (PE)', 'Camaçari (BA)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-saneamento', 'srv-nr13'], notes: 'Alvo de caldeiras, emissões e ETEI.' },
-  { id: 'tgt-heineken', slug: 'heineken', tradeName: 'Heineken Brasil', economicGroup: 'Grupo Heineken', segment: 'INDUSTRIA', priority: 'P2', uf: 'PE', units: ['Igarassu (PE)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-saneamento', 'srv-nr13'], notes: 'Unidade estratégica em Pernambuco.' },
-  { id: 'tgt-suzano', slug: 'suzano', tradeName: 'Suzano', economicGroup: 'Suzano S.A.', segment: 'INDUSTRIA', priority: 'P2', uf: 'BA', units: ['Mucuri (BA)', 'Imperatriz (MA)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-dispersao'], notes: 'Confirmar portal de cadastro de fornecedores.' },
+  // Indústria (12)
+  { id: 'tgt-gerdau', slug: 'gerdau', tradeName: 'Gerdau', legalName: 'Gerdau S.A.', economicGroup: 'Grupo Gerdau', segment: 'INDUSTRIA', priority: 'P1', city: 'Recife / Nacional', uf: 'PE', units: ['Açonorte (Recife-PE)', 'Nacional'], platformId: 'plat-ariba', channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://www2.gerdau.com.br/fornecedores/', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-dispersao', 'srv-nr13'], notes: 'Referência inicial SAP Ariba — confirmar vigência para serviços.' },
+  { id: 'tgt-braskem', slug: 'braskem', tradeName: 'Braskem', legalName: 'Braskem S.A.', economicGroup: 'Grupo Braskem', segment: 'INDUSTRIA', priority: 'P1', city: 'Camaçari / Maceió', uf: 'BA', units: ['Camaçari (BA)', 'Maceió (AL)'], platformId: 'plat-coupa', channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://www.braskem.com.br/formulario-de-fornecedores', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-nr20', 'srv-saneamento'], notes: 'Referência inicial Coupa — confirmar vigência e escopo.' },
+  { id: 'tgt-vale', slug: 'vale', tradeName: 'Vale', legalName: 'Vale S.A.', economicGroup: 'Vale S.A.', segment: 'INDUSTRIA', priority: 'P1', city: 'Nacional', uf: 'BR', units: ['Operações Norte / Sudeste'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: 'https://vale.com/pt/cadastro-de-fornecedores', companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-qualidade-ar', 'srv-dispersao', 'srv-ruido', 'srv-meio-ambiente'], notes: 'Verificar requisitos rigorosos de homologação.' },
+  { id: 'tgt-stellantis', slug: 'stellantis', tradeName: 'Stellantis (Polo Goiana)', legalName: 'Stellantis Automóveis Brasil Ltda.', economicGroup: 'Grupo Stellantis', segment: 'INDUSTRIA', priority: 'P1', city: 'Goiana', uf: 'PE', units: ['Goiana (PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-saneamento', 'srv-residuos'], notes: 'Alvo estratégico em Pernambuco.' },
+  { id: 'tgt-ambev', slug: 'ambev', tradeName: 'Ambev', legalName: 'Ambev S.A.', economicGroup: 'AB InBev / Ambev', segment: 'INDUSTRIA', priority: 'P2', city: 'Itapissuma / Camaçari', uf: 'PE', units: ['Itapissuma (PE)', 'Camaçari (BA)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-saneamento', 'srv-nr13'], notes: 'Alvo de caldeiras, emissões e ETEI.' },
+  { id: 'tgt-heineken', slug: 'heineken', tradeName: 'Heineken Brasil', legalName: 'Cervejarias Kaiser Brasil S.A. (HEINEKEN)', economicGroup: 'Grupo Heineken', segment: 'INDUSTRIA', priority: 'P2', city: 'Igarassu / Alagoinhas', uf: 'PE', units: ['Igarassu (PE)', 'Alagoinhas (BA)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-saneamento', 'srv-nr13'], notes: 'Unidade estratégica em Pernambuco.' },
+  { id: 'tgt-suzano', slug: 'suzano', tradeName: 'Suzano', legalName: 'Suzano S.A.', economicGroup: 'Suzano S.A.', segment: 'INDUSTRIA', priority: 'P2', city: 'Mucuri / Imperatriz', uf: 'BA', units: ['Mucuri (BA)', 'Imperatriz (MA)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-dispersao'], notes: 'Confirmar portal de cadastro de fornecedores.' },
+  { id: 'tgt-votorantim-cimentos', slug: 'votorantim-cimentos', tradeName: 'Votorantim Cimentos', legalName: 'Votorantim Cimentos S.A.', economicGroup: 'Grupo Votorantim', segment: 'INDUSTRIA', priority: 'P2', city: 'Nordeste / Nacional', uf: 'PE', units: ['Unidades Nordeste'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-dispersao', 'srv-ruido'], notes: 'Seção 4 — fornos cimenteiros (amostragem isocinética, qualidade do ar, condicionantes).' },
+  { id: 'tgt-cimento-nacional', slug: 'cimento-nacional', tradeName: 'Cimento Nacional', legalName: 'Cimento Nacional (Brennand Cimentos)', economicGroup: 'Grupo Ricardo Brennand', segment: 'INDUSTRIA', priority: 'P2', city: 'Pitimbu / Nacional', uf: 'PB', units: ['Pitimbu (PB)', 'Sete Lagoas (MG)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-qualidade-ar', 'srv-meio-ambiente'], notes: 'Seção 4 — indústria cimenteira no Nordeste; mapear portal de fornecedores.' },
+  { id: 'tgt-dexco', slug: 'dexco', tradeName: 'Dexco', legalName: 'Dexco S.A.', economicGroup: 'Itaúsa / Dexco', segment: 'INDUSTRIA', priority: 'P2', city: 'Cabo de Santo Agostinho', uf: 'PE', units: ['Cabo de Santo Agostinho (PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-ruido', 'srv-saneamento'], notes: 'Seção 4 — unidade industrial em Pernambuco.' },
+  { id: 'tgt-pepsico', slug: 'pepsico', tradeName: 'PepsiCo Brasil', legalName: 'PepsiCo do Brasil Ltda.', economicGroup: 'PepsiCo', segment: 'INDUSTRIA', priority: 'P2', city: 'Cabo de Santo Agostinho', uf: 'PE', units: ['Cabo de Santo Agostinho (PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-saneamento', 'srv-emissoes-atmosfericas', 'srv-ruido'], notes: 'Seção 4 — planta alimentos/bebidas em PE (ETE industrial, emissões, ruído).' },
+  { id: 'tgt-grupo-petropolis', slug: 'grupo-petropolis', tradeName: 'Grupo Petrópolis', legalName: 'Cervejaria Petrópolis S.A.', economicGroup: 'Grupo Petrópolis', segment: 'INDUSTRIA', priority: 'P2', city: 'Itapissuma / Alagoinhas', uf: 'PE', units: ['Itapissuma (PE)', 'Alagoinhas (BA)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-saneamento', 'srv-emissoes-atmosfericas', 'srv-nr13'], notes: 'Seção 4 — plantas industriais em PE e BA.' },
 
-  // Portos & Infraestrutura
-  { id: 'tgt-tecon-suape', slug: 'tecon-suape', tradeName: 'Tecon Suape', economicGroup: 'ICTSI / Tecon Suape', segment: 'PORTOS_INFRA', priority: 'P1', uf: 'PE', units: ['Porto de Suape (Ipojuca-PE)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-saneamento', 'srv-residuos'], notes: 'Operador privado em Suape.' },
-  { id: 'tgt-aena', slug: 'aena-brasil', tradeName: 'Aena Brasil', economicGroup: 'Grupo Aena', segment: 'PORTOS_INFRA', priority: 'P1', uf: 'PE', units: ['Aeroporto do Recife', 'Maceió', 'João Pessoa', 'Aracaju'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-saneamento', 'srv-residuos', 'srv-meio-ambiente'], notes: 'Concessionária aeroportuária Nordeste.' },
-  { id: 'tgt-wilson-sons', slug: 'wilson-sons', tradeName: 'Wilson Sons', economicGroup: 'Grupo Wilson Sons', segment: 'PORTOS_INFRA', priority: 'P2', uf: 'BA', units: ['Tecon Salvador (BA)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-residuos'], notes: 'Mapear canal de compras.' },
+  // Portos & Infraestrutura Privados / Concessionárias (3)
+  { id: 'tgt-tecon-suape', slug: 'tecon-suape', tradeName: 'Tecon Suape', legalName: 'Tecon Suape S.A.', economicGroup: 'ICTSI / Tecon Suape', segment: 'PORTOS_INFRA', priority: 'P1', city: 'Ipojuca (Suape)', uf: 'PE', units: ['Porto de Suape (Ipojuca-PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-saneamento', 'srv-residuos'], notes: 'Operador privado em Suape.' },
+  { id: 'tgt-aena', slug: 'aena-brasil', tradeName: 'Aena Brasil', legalName: 'Aena Desenvolvimento Internacional S.A.', economicGroup: 'Grupo Aena', segment: 'PORTOS_INFRA', priority: 'P1', city: 'Recife / Nordeste', uf: 'PE', units: ['Aeroporto do Recife', 'Maceió', 'João Pessoa', 'Aracaju'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-saneamento', 'srv-residuos', 'srv-meio-ambiente'], notes: 'Concessionária aeroportuária Nordeste.' },
+  { id: 'tgt-wilson-sons', slug: 'wilson-sons', tradeName: 'Wilson Sons', legalName: 'Wilson Sons S.A.', economicGroup: 'Grupo Wilson Sons', segment: 'PORTOS_INFRA', priority: 'P2', city: 'Salvador / Recife', uf: 'BA', units: ['Tecon Salvador (BA)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-ruido', 'srv-meio-ambiente', 'srv-residuos'], notes: 'Mapear canal de compras.' },
 
-  // Sucroenergia
-  { id: 'tgt-coruripe', slug: 'usina-coruripe', tradeName: 'Usina Coruripe', economicGroup: 'Grupo Tércio Wanderley / Coruripe', segment: 'SUCROENERGIA', priority: 'P1', uf: 'AL', units: ['Coruripe (AL)', 'Minas Gerais'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-nr20', 'srv-saneamento'], notes: 'Caldeiras, emissões atmosféricas, NR-13/20 e efluentes.' },
-  { id: 'tgt-caete', slug: 'usina-caete', tradeName: 'Usina Caeté', economicGroup: 'Grupo Carlos Lyra', segment: 'SUCROENERGIA', priority: 'P1', uf: 'AL', units: ['São Miguel dos Campos (AL)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Caldeiras, emissões e efluentes.' },
-  { id: 'tgt-trapiche', slug: 'usina-trapiche', tradeName: 'Usina Trapiche', economicGroup: 'Grupo Trapiche', segment: 'SUCROENERGIA', priority: 'P1', uf: 'PE', units: ['Sirinhaém (PE)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Usina localizada em Pernambuco.' },
-  { id: 'tgt-petribu', slug: 'usina-petribu', tradeName: 'Usina Petribu', economicGroup: 'Grupo Petribu', segment: 'SUCROENERGIA', priority: 'P1', uf: 'PE', units: ['Lagoa de Itaenga (PE)'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Usina localizada em Pernambuco.' },
-  { id: 'tgt-raizen', slug: 'raizen', tradeName: 'Raízen', economicGroup: 'Grupo Raízen', segment: 'SUCROENERGIA', priority: 'P2', uf: 'BR', units: ['Bioparques & Terminais'], platformId: null, channelConfirmed: false, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-nr20'], notes: 'Mapear plataforma de fornecedores vigente.' }
+  // Sucroenergia (8)
+  { id: 'tgt-coruripe', slug: 'usina-coruripe', tradeName: 'Usina Coruripe', legalName: 'S.A. Usina Coruripe Açúcar e Álcool', economicGroup: 'Grupo Tércio Wanderley / Coruripe', segment: 'SUCROENERGIA', priority: 'P1', city: 'Coruripe', uf: 'AL', units: ['Coruripe (AL)', 'Minas Gerais'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-nr20', 'srv-saneamento'], notes: 'Caldeiras, emissões atmosféricas, NR-13/20 e efluentes.' },
+  { id: 'tgt-caete', slug: 'usina-caete', tradeName: 'Usina Caeté', legalName: 'Usina Caeté S.A.', economicGroup: 'Grupo Carlos Lyra', segment: 'SUCROENERGIA', priority: 'P1', city: 'São Miguel dos Campos', uf: 'AL', units: ['São Miguel dos Campos (AL)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Caldeiras, emissões e efluentes.' },
+  { id: 'tgt-trapiche', slug: 'usina-trapiche', tradeName: 'Usina Trapiche', legalName: 'Usina Trapiche S.A.', economicGroup: 'Grupo Brennand / Trapiche', segment: 'SUCROENERGIA', priority: 'P1', city: 'Sirinhaém', uf: 'PE', units: ['Sirinhaém (PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Usina localizada em Pernambuco.' },
+  { id: 'tgt-petribu', slug: 'usina-petribu', tradeName: 'Usina Petribu', legalName: 'Usina Petribu S.A.', economicGroup: 'Grupo Petribu', segment: 'SUCROENERGIA', priority: 'P1', city: 'Lagoa de Itaenga', uf: 'PE', units: ['Lagoa de Itaenga (PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Usina localizada em Pernambuco.' },
+  { id: 'tgt-raizen', slug: 'raizen', tradeName: 'Raízen', legalName: 'Raízen S.A.', economicGroup: 'Grupo Raízen (Cosan / Shell)', segment: 'SUCROENERGIA', priority: 'P2', city: 'Nacional', uf: 'BR', units: ['Bioparques & Terminais'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-nr20'], notes: 'Mapear plataforma de fornecedores vigente.' },
+  { id: 'tgt-sao-martinho', slug: 'sao-martinho', tradeName: 'São Martinho', legalName: 'São Martinho S.A.', economicGroup: 'Grupo São Martinho', segment: 'SUCROENERGIA', priority: 'P2', city: 'Pradópolis / Quirinópolis', uf: 'SP', units: ['Usina São Martinho (SP)', 'Boa Vista (GO)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-nr20', 'srv-saneamento'], notes: 'Seção 4 — caldeiras, emissões, tanques NR-13/20 e efluentes.' },
+  { id: 'tgt-tercio-wanderley', slug: 'tercio-wanderley', tradeName: 'Grupo Tércio Wanderley', legalName: 'Grupo Tércio Wanderley (Unidades Sucroenergéticas)', economicGroup: 'Grupo Tércio Wanderley', segment: 'SUCROENERGIA', priority: 'P1', city: 'Coruripe', uf: 'AL', units: ['Coruripe (AL)', 'Unidades MG'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-saneamento'], notes: 'Seção 4 — controlador sucroenergético em Alagoas.' },
+  { id: 'tgt-usina-sao-jose', slug: 'usina-sao-jose', tradeName: 'Usina São José', legalName: 'Usina São José S.A.', economicGroup: 'Grupo Cavalcanti Petribú', segment: 'SUCROENERGIA', priority: 'P1', city: 'Igarassu', uf: 'PE', units: ['Igarassu (PE)'], platformId: null, channelConfirmed: false, officialSiteUrl: null, officialSupplierUrl: null, companyIds: ['excelencia-ambiental', 'veeluen-solutions'], serviceIds: ['srv-emissoes-atmosfericas', 'srv-nr13', 'srv-nr20', 'srv-saneamento'], notes: 'Seção 4 — P1 Pernambuco (RMR Norte); emissões, caldeiras e efluentes.' }
 ]);
+
+export function createDefaultPrivateCompanyHomologation(fallbackStatus = PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO) {
+  const safe = fallbackStatus in PRIVATE_SUPPLIER_STATUS_META
+    ? fallbackStatus
+    : PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO;
+  return {
+    'excelencia-ambiental': safe,
+    'veeluen-solutions': safe
+  };
+}
+
+export function normalizePrivateCompanyHomologation(rawMap, fallbackStatus = PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO) {
+  const base = createDefaultPrivateCompanyHomologation(fallbackStatus);
+  if (rawMap && typeof rawMap === 'object') {
+    for (const cid of VALID_COMPANY_IDS) {
+      if (rawMap[cid] && rawMap[cid] in PRIVATE_SUPPLIER_STATUS_META) {
+        base[cid] = rawMap[cid];
+      }
+    }
+  }
+  return base;
+}
+
+export function deriveConsolidatedPrivateStatus(byCompany, fallbackStatus = PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO) {
+  const values = VALID_COMPANY_IDS.map((cid) => byCompany?.[cid]).filter(Boolean);
+  if (values.includes(PRIVATE_SUPPLIER_STATUS.HOMOLOGADO)) return PRIVATE_SUPPLIER_STATUS.HOMOLOGADO;
+  if (values.includes(PRIVATE_SUPPLIER_STATUS.HOMOLOGACAO_PENDENTE)) return PRIVATE_SUPPLIER_STATUS.HOMOLOGACAO_PENDENTE;
+  if (values.includes(PRIVATE_SUPPLIER_STATUS.DOCUMENTOS_ENVIADOS)) return PRIVATE_SUPPLIER_STATUS.DOCUMENTOS_ENVIADOS;
+  if (values.includes(PRIVATE_SUPPLIER_STATUS.CADASTRO_SOLICITADO)) return PRIVATE_SUPPLIER_STATUS.CADASTRO_SOLICITADO;
+  if (values.includes(PRIVATE_SUPPLIER_STATUS.INTERVENCAO_NECESSARIA)) return PRIVATE_SUPPLIER_STATUS.INTERVENCAO_NECESSARIA;
+  if (values.length > 0 && values.every((v) => v === PRIVATE_SUPPLIER_STATUS.NAO_APLICAVEL)) return PRIVATE_SUPPLIER_STATUS.NAO_APLICAVEL;
+  if (values.length > 0 && values.every((v) => v === PRIVATE_SUPPLIER_STATUS.BLOQUEADO)) return PRIVATE_SUPPLIER_STATUS.BLOQUEADO;
+  return fallbackStatus in PRIVATE_SUPPLIER_STATUS_META
+    ? fallbackStatus
+    : PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO;
+}
+
+function validateSafeOptionalUrl(rawUrl, fieldLabel = 'URL') {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  const check = validateExternalOfficialUrl(trimmed, { requireOfficialDomain: false });
+  if (!check.valid) {
+    throw new Error(`${fieldLabel} inválida ou bloqueada pela política de segurança: ${check.reason}`);
+  }
+  return trimmed;
+}
 
 function cloneDefaultTargets() {
   return CANONICAL_PRIVATE_TARGETS.map((t) => ({
     ...t,
+    legalName: t.legalName || t.tradeName,
+    city: t.city || '',
     cnpj: '',
     supplierStatus: PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO,
+    supplierStatusByCompany: createDefaultPrivateCompanyHomologation(PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO),
     commercialOwner: '',
     nextAction: 'Confirmar canal de compras e requisitos de cadastro.',
     units: [...t.units],
@@ -150,32 +232,120 @@ function cloneDefaultTargets() {
   }));
 }
 
+function cloneDefaultPlatforms() {
+  return CANONICAL_PRIVATE_PLATFORMS.map((p) => ({
+    ...p,
+    automationAllowed: false,
+    buyerReferences: [...(p.buyerReferences || [])]
+  }));
+}
+
 /**
- * Remove linhas com potenciais segredos/credenciais antes de processar ou salvar resumo de mensagem autorizada.
+ * Remove linhas com potenciais segredos/credenciais e sanitiza parâmetros sensíveis em URLs
+ * antes de processar ou salvar resumo de mensagem autorizada.
  */
 export function redactSensitiveMessageLines(rawText) {
   const lines = String(rawText || '').split(/\r?\n/);
-  const sensitiveRegex = /\b(senha|password|passwd|token|api[_-]?key|secret|authorization|bearer|cookie|cpf\s*:\s*\d)\b/i;
+  const sensitiveLineRegex =
+    /\b(senha|password|passwd|token|api[_-]?key|secret|authorization|bearer|cookie|cpf\s*:\s*\d|otp|c[oó]digo\s+de\s+verifica[cç][aã]o|verification\s+code|pin\s+de\s+acesso)\b/i;
+  const sensitiveQueryRegex =
+    /([?&])(token|access_token|id_token|auth|sig|signature|key|apikey|api_key|session|code|ticket|magic)=([^&\s]+)/gi;
+  const jwtInlineRegex = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g;
+
   const redactedLines = [];
   let redactedCount = 0;
+  let redactedTokensCount = 0;
 
   for (const line of lines) {
-    if (sensitiveRegex.test(line)) {
+    if (sensitiveLineRegex.test(line)) {
       redactedCount += 1;
       continue;
     }
-    redactedLines.push(line);
+
+    let cleaned = line;
+    cleaned = cleaned.replace(sensitiveQueryRegex, (_m, sep, key) => {
+      redactedTokensCount += 1;
+      return `${sep}${key}=[REDACTED]`;
+    });
+    cleaned = cleaned.replace(jwtInlineRegex, () => {
+      redactedTokensCount += 1;
+      return '[JWT_REDACTED]';
+    });
+
+    redactedLines.push(cleaned);
   }
 
   return {
     sanitizedText: redactedLines.join('\n').trim(),
-    redactedCount
+    redactedCount,
+    redactedTokensCount
   };
 }
 
 /**
- * Interpreta uma mensagem/e-mail de convite de cotação privada SOMENTE quando há consentimento expresso
- * (V2 Seção 5: escopo mínimo + consentimento + zero armazenamento de credenciais).
+ * Extrai cabeçalhos mínimos (From, Subject, Date) e corpo textual de um arquivo .eml local.
+ * Sem acesso externo, sem execução de scripts e com limite rígido de tamanho (512 KB).
+ */
+export function extractTextFromEml(rawEml, { maxBytes = MAX_AUTHORIZED_EMAIL_BYTES } = {}) {
+  const source = String(rawEml || '');
+  if (!source.trim()) {
+    throw new Error('Conteúdo do arquivo .eml vazio.');
+  }
+  const approxBytes = new TextEncoder().encode(source).length;
+  if (approxBytes > maxBytes) {
+    throw new Error(`Arquivo .eml excede o limite seguro de ${Math.round(maxBytes / 1024)} KB.`);
+  }
+
+  const normalized = source.replace(/\r\n/g, '\n');
+  const splitIdx = normalized.indexOf('\n\n');
+  const headerBlock = splitIdx > 0 ? normalized.slice(0, splitIdx) : normalized;
+  let bodyBlock = splitIdx > 0 ? normalized.slice(splitIdx + 2) : '';
+
+  // Unfold RFC-2822 wrapped headers
+  const unfoldedHeaders = headerBlock.replace(/\n[ \t]+/g, ' ');
+  const fromMatch = unfoldedHeaders.match(/^From:\s*(.+)$/im);
+  const subjectMatch = unfoldedHeaders.match(/^Subject:\s*(.+)$/im);
+  const dateMatch = unfoldedHeaders.match(/^Date:\s*(.+)$/im);
+
+  // Decodificação conservadora de quoted-printable
+  bodyBlock = bodyBlock
+    .replace(/=\n/g, '')
+    .replace(/=3D/gi, '=')
+    .replace(/=20/g, ' ');
+
+  // Remove partes multipart base64/anexos binários e sanitiza HTML se presente
+  const boundaryMatch = unfoldedHeaders.match(/boundary="?([^"\s;]+)"?/i);
+  if (boundaryMatch) {
+    const parts = bodyBlock.split(`--${boundaryMatch[1]}`);
+    const textPart = parts.find((p) => /Content-Type:\s*text\/plain/i.test(p));
+    const htmlPart = parts.find((p) => /Content-Type:\s*text\/html/i.test(p));
+    const chosen = textPart || htmlPart || bodyBlock;
+    const partBodyIdx = chosen.indexOf('\n\n');
+    bodyBlock = partBodyIdx > 0 ? chosen.slice(partBodyIdx + 2) : chosen;
+  }
+
+  if (/<html|<body|<div|<p\b|<table/i.test(bodyBlock)) {
+    bodyBlock = sanitizeUntrustedHtml(bodyBlock)
+      .replace(/<\/(p|div|tr|li|h[1-6])>|<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .split('\n')
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const lines = [];
+  if (fromMatch) lines.push(`From: ${fromMatch[1].trim()}`);
+  if (subjectMatch) lines.push(`Subject: ${subjectMatch[1].trim()}`);
+  if (dateMatch) lines.push(`Date: ${dateMatch[1].trim()}`);
+  if (bodyBlock.trim()) lines.push(bodyBlock.trim());
+
+  return lines.join('\n');
+}
+
+/**
+ * Interpreta uma mensagem/e-mail (.eml ou texto) de convite de cotação privada SOMENTE quando há
+ * consentimento expresso (V2 Seção 5: escopo mínimo + consentimento + zero armazenamento de credenciais).
  */
 export function parseAuthorizedInviteMessage(rawMessage, options = {}) {
   if (options.consentConfirmed !== true) {
@@ -184,7 +354,13 @@ export function parseAuthorizedInviteMessage(rawMessage, options = {}) {
     );
   }
 
-  const { sanitizedText, redactedCount } = redactSensitiveMessageLines(rawMessage);
+  const looksLikeEml =
+    options.isEml === true ||
+    (/^(MIME-Version|Return-Path|Delivered-To|Received):/im.test(String(rawMessage || '')) &&
+      /^Subject:/im.test(String(rawMessage || '')));
+
+  const preparedText = looksLikeEml ? extractTextFromEml(rawMessage) : String(rawMessage || '');
+  const { sanitizedText, redactedCount, redactedTokensCount } = redactSensitiveMessageLines(preparedText);
   if (!sanitizedText || sanitizedText.length < 15) {
     throw new Error('Mensagem muito curta ou vazia após sanitização.');
   }
@@ -216,7 +392,7 @@ export function parseAuthorizedInviteMessage(rawMessage, options = {}) {
   else if (lower.includes('oracle')) detectedPlatformId = 'plat-oracle';
 
   const summaryObject = sanitizedText
-    .replace(/^(de|from|para|to|assunto|subject)\s*:.*$/gim, '')
+    .replace(/^(de|from|para|to|assunto|subject|date)\s*:.*$/gim, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 420);
@@ -240,6 +416,20 @@ export function parseAuthorizedInviteMessage(rawMessage, options = {}) {
     ])
   );
 
+  // Tenta sugerir alvo catalogado pelo domínio do remetente ou menção no assunto/texto
+  let suggestedAccountId = null;
+  if (Array.isArray(options.accounts) && options.accounts.length > 0) {
+    const domainToken = senderDomain ? senderDomain.split('.')[0] : '';
+    const matchAcc = options.accounts.find((acc) => {
+      const slugToken = normalizeTextToken(acc.tradeName, 32);
+      if (domainToken && domainToken.length >= 3 && (slugToken.includes(domainToken) || domainToken.includes(slugToken))) {
+        return true;
+      }
+      return lower.includes((acc.tradeName || '').toLowerCase());
+    });
+    if (matchAcc) suggestedAccountId = matchAcc.id;
+  }
+
   return {
     title: (subjectMatch?.[1] || summaryObject.slice(0, 90) || 'Convite de Cotação Privada').trim(),
     object: summaryObject || sanitizedText.slice(0, 420),
@@ -247,16 +437,19 @@ export function parseAuthorizedInviteMessage(rawMessage, options = {}) {
     deadlineAt: deadlineIso,
     platformId: detectedPlatformId,
     senderDomain,
+    suggestedAccountId,
     companyId,
     serviceIds,
     redactedLinesCount: redactedCount,
+    redactedTokensCount,
+    isEmlParsed: looksLikeEml,
     consentRecorded: true
   };
 }
 
 export class PrivateProcurementService {
   constructor() {
-    this.platforms = [...CANONICAL_PRIVATE_PLATFORMS];
+    this.platforms = this.loadLocalPlatforms();
     this.accounts = this.loadLocalAccounts();
     this.invitations = this.loadLocalInvitations();
     this.cloudMode = 'local_fallback'; // 'local_fallback' | 'migration_pending' | 'cloud_synced'
@@ -266,8 +459,41 @@ export class PrivateProcurementService {
     return this.cloudMode;
   }
 
+  _mapPlatformFromCloud(row) {
+    if (!row || !row.id) return null;
+    const safeStatus = row.status in PRIVATE_PLATFORM_STATUS_META ? row.status : 'a_validar';
+    return {
+      id: row.id,
+      slug: row.slug || row.id,
+      name: row.name,
+      entryDomain: row.entry_domain || '',
+      priority: ['P1', 'P2', 'P3'].includes(row.priority) ? row.priority : 'P2',
+      status: safeStatus,
+      automationAllowed: false, // Política inegociável V2 Seção 5
+      treatmentNotes: row.treatment_notes || '',
+      buyerReferences: Array.isArray(row.buyer_references) ? row.buyer_references : []
+    };
+  }
+
+  _mapPlatformToCloud(plat) {
+    const safeStatus = plat.status in PRIVATE_PLATFORM_STATUS_META ? plat.status : 'a_validar';
+    return {
+      id: plat.id,
+      slug: plat.slug,
+      name: plat.name,
+      entry_domain: plat.entryDomain,
+      priority: ['P1', 'P2', 'P3'].includes(plat.priority) ? plat.priority : 'P2',
+      status: safeStatus,
+      automation_allowed: false,
+      treatment_notes: plat.treatmentNotes || null,
+      buyer_references: Array.isArray(plat.buyerReferences) ? plat.buyerReferences : []
+    };
+  }
+
   _mapAccountFromCloud(row) {
     if (!row || !row.id) return null;
+    const baseStatus = row.supplier_status || PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO;
+    const byCompany = normalizePrivateCompanyHomologation(row.supplier_status_by_company, baseStatus);
     return {
       id: row.id,
       slug: row.slug,
@@ -277,12 +503,15 @@ export class PrivateProcurementService {
       economicGroup: row.economic_group || row.trade_name,
       segment: row.segment || 'INDUSTRIA',
       priority: row.priority || 'P2',
+      city: row.city || '',
       uf: row.uf || 'BR',
       units: Array.isArray(row.units) ? row.units : [],
       platformId: row.platform_id || null,
       channelConfirmed: Boolean(row.channel_confirmed),
+      officialSiteUrl: row.official_site_url || null,
       officialSupplierUrl: row.official_supplier_url || null,
-      supplierStatus: row.supplier_status || PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO,
+      supplierStatus: deriveConsolidatedPrivateStatus(byCompany, baseStatus),
+      supplierStatusByCompany: byCompany,
       companyIds: Array.isArray(row.company_ids) ? row.company_ids : [],
       serviceIds: Array.isArray(row.service_ids) ? row.service_ids : [],
       commercialOwner: row.commercial_owner || '',
@@ -295,6 +524,7 @@ export class PrivateProcurementService {
   }
 
   _mapAccountToCloud(acc) {
+    const byCompany = normalizePrivateCompanyHomologation(acc.supplierStatusByCompany, acc.supplierStatus);
     return {
       id: acc.id,
       slug: acc.slug,
@@ -304,12 +534,15 @@ export class PrivateProcurementService {
       economic_group: acc.economicGroup || acc.tradeName,
       segment: acc.segment || 'INDUSTRIA',
       priority: acc.priority || 'P2',
+      city: acc.city || null,
       uf: acc.uf || 'BR',
       units: Array.isArray(acc.units) ? acc.units : [],
       platform_id: acc.platformId || null,
       channel_confirmed: Boolean(acc.channelConfirmed),
+      official_site_url: acc.officialSiteUrl || null,
       official_supplier_url: acc.officialSupplierUrl || null,
-      supplier_status: acc.supplierStatus || PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO,
+      supplier_status: deriveConsolidatedPrivateStatus(byCompany, acc.supplierStatus),
+      supplier_status_by_company: byCompany,
       company_ids: Array.isArray(acc.companyIds) ? acc.companyIds : [],
       service_ids: Array.isArray(acc.serviceIds) ? acc.serviceIds : [],
       commercial_owner: acc.commercialOwner || null,
@@ -381,8 +614,24 @@ export class PrivateProcurementService {
     };
   }
 
+  async _persistPlatformToCloud(plat, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!plat || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
+    try {
+      const res = await fetchImpl(`${client.config.url}/rest/v1/private_platforms`, {
+        method: 'POST',
+        headers: client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify(this._mapPlatformToCloud(plat))
+      });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
   async _persistAccountToCloud(acc, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!acc || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const res = await fetchImpl(`${client.config.url}/rest/v1/private_target_accounts`, {
         method: 'POST',
@@ -397,6 +646,7 @@ export class PrivateProcurementService {
 
   async _persistInvitationToCloud(inv, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!inv || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       if (inv.targetAccountId) {
         const parentAccount = this.accounts.find((a) => a.id === inv.targetAccountId);
@@ -422,9 +672,10 @@ export class PrivateProcurementService {
     }
     try {
       const headers = client.getHeaders();
-      const [accRes, invRes] = await Promise.all([
+      const [accRes, invRes, platRes] = await Promise.all([
         fetchImpl(`${client.config.url}/rest/v1/private_target_accounts?order=priority.asc,trade_name.asc`, { method: 'GET', headers }),
-        fetchImpl(`${client.config.url}/rest/v1/private_invitations?order=updated_at.desc&limit=200`, { method: 'GET', headers })
+        fetchImpl(`${client.config.url}/rest/v1/private_invitations?order=updated_at.desc&limit=200`, { method: 'GET', headers }),
+        fetchImpl(`${client.config.url}/rest/v1/private_platforms?order=priority.asc,name.asc`, { method: 'GET', headers }).catch(() => null)
       ]);
 
       if (accRes.status === 404 || invRes.status === 404) {
@@ -441,6 +692,20 @@ export class PrivateProcurementService {
       const remoteInvs = Array.isArray(remoteInvsRaw) ? remoteInvsRaw.map((r) => this._mapInviteFromCloud(r)).filter(Boolean) : [];
 
       this.cloudMode = 'cloud_synced';
+      if (platRes?.ok) {
+        try {
+          const remotePlatsRaw = await platRes.json();
+          const remotePlats = Array.isArray(remotePlatsRaw) ? remotePlatsRaw.map((r) => this._mapPlatformFromCloud(r)).filter(Boolean) : [];
+          if (remotePlats.length > 0) {
+            const pById = new Map(this.platforms.map((p) => [p.id, p]));
+            for (const rp of remotePlats) pById.set(rp.id, rp);
+            this.platforms = Array.from(pById.values());
+            this.saveLocalPlatforms();
+          }
+        } catch {
+          // Mantém catálogo local de plataformas
+        }
+      }
       if (remoteAccs.length > 0) {
         const byId = new Map(this.accounts.map((a) => [a.id, a]));
         for (const r of remoteAccs) byId.set(r.id, r);
@@ -457,6 +722,7 @@ export class PrivateProcurementService {
       return {
         synced: true,
         mode: this.cloudMode,
+        platformsCount: this.platforms.length,
         accountsCount: this.accounts.length,
         invitationsCount: this.invitations.length
       };
@@ -466,13 +732,81 @@ export class PrivateProcurementService {
     }
   }
 
+  loadLocalPlatforms() {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(PLATFORMS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const byId = new Map(
+              parsed.map((p) => [
+                p.id,
+                {
+                  ...p,
+                  automationAllowed: false,
+                  status: p.status in PRIVATE_PLATFORM_STATUS_META ? p.status : 'a_validar'
+                }
+              ])
+            );
+            for (const seed of cloneDefaultPlatforms()) {
+              if (!byId.has(seed.id)) byId.set(seed.id, seed);
+            }
+            return Array.from(byId.values());
+          }
+        }
+      }
+    } catch {}
+    return cloneDefaultPlatforms();
+  }
+
+  saveLocalPlatforms() {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(PLATFORMS_STORAGE_KEY, JSON.stringify(this.platforms));
+      }
+    } catch {}
+    EventBus.emit(V2_PRIVATE_UPDATED_EVENT, this.getSnapshot());
+  }
+
+  mergeAccountsWithSeed(existing) {
+    const byId = new Map(
+      existing.map((acc) => {
+        const byCompany = normalizePrivateCompanyHomologation(acc.supplierStatusByCompany, acc.supplierStatus);
+        return [
+          acc.id,
+          {
+            ...acc,
+            legalName: acc.legalName || acc.tradeName,
+            city: acc.city || '',
+            officialSiteUrl: acc.officialSiteUrl || null,
+            supplierStatusByCompany: byCompany,
+            supplierStatus: deriveConsolidatedPrivateStatus(byCompany, acc.supplierStatus),
+            contactHistory: Array.isArray(acc.contactHistory) ? acc.contactHistory : [],
+            units: Array.isArray(acc.units) ? acc.units : [],
+            isTargetOnly: true
+          }
+        ];
+      })
+    );
+
+    for (const seed of cloneDefaultTargets()) {
+      if (!byId.has(seed.id)) {
+        byId.set(seed.id, seed);
+      }
+    }
+    return Array.from(byId.values());
+  }
+
   loadLocalAccounts() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         const raw = window.localStorage.getItem(ACCOUNTS_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return this.mergeAccountsWithSeed(parsed);
+          }
         }
       }
     } catch {}
@@ -522,20 +856,53 @@ export class PrivateProcurementService {
     return [...this.invitations];
   }
 
-  getMetrics() {
-    const totalTargets = this.accounts.length;
-    const homologatedCount = this.accounts.filter(
-      (a) => a.supplierStatus === PRIVATE_SUPPLIER_STATUS.HOMOLOGADO
+  getAccountHomologationStatus(account, companyId = null) {
+    if (!account) return PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO;
+    if (companyId && VALID_COMPANY_IDS.includes(companyId)) {
+      return (
+        account.supplierStatusByCompany?.[companyId] ||
+        account.supplierStatus ||
+        PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO
+      );
+    }
+    return account.supplierStatus || PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO;
+  }
+
+  getMetrics(companyScope = 'ALL') {
+    const scopedAccounts =
+      companyScope && companyScope !== 'ALL'
+        ? this.accounts.filter((a) => !Array.isArray(a.companyIds) || a.companyIds.length === 0 || a.companyIds.includes(companyScope))
+        : this.accounts;
+
+    const scopedInvites =
+      companyScope && companyScope !== 'ALL'
+        ? this.invitations.filter((i) => !i.companyId || i.companyId === 'ALL' || i.companyId === companyScope)
+        : this.invitations;
+
+    const resolveStatus = (acc) =>
+      companyScope && companyScope !== 'ALL'
+        ? this.getAccountHomologationStatus(acc, companyScope)
+        : acc.supplierStatus;
+
+    const totalTargets = scopedAccounts.length;
+    const homologatedCount = scopedAccounts.filter(
+      (a) => resolveStatus(a) === PRIVATE_SUPPLIER_STATUS.HOMOLOGADO
     ).length;
-    const inHomologationCount = this.accounts.filter((a) =>
+    const homologatedExcelencia = this.accounts.filter(
+      (a) => this.getAccountHomologationStatus(a, 'excelencia-ambiental') === PRIVATE_SUPPLIER_STATUS.HOMOLOGADO
+    ).length;
+    const homologatedVeeluen = this.accounts.filter(
+      (a) => this.getAccountHomologationStatus(a, 'veeluen-solutions') === PRIVATE_SUPPLIER_STATUS.HOMOLOGADO
+    ).length;
+    const inHomologationCount = scopedAccounts.filter((a) =>
       [
         PRIVATE_SUPPLIER_STATUS.CADASTRO_SOLICITADO,
         PRIVATE_SUPPLIER_STATUS.DOCUMENTOS_ENVIADOS,
         PRIVATE_SUPPLIER_STATUS.HOMOLOGACAO_PENDENTE,
         PRIVATE_SUPPLIER_STATUS.INTERVENCAO_NECESSARIA
-      ].includes(a.supplierStatus)
+      ].includes(resolveStatus(a))
     ).length;
-    const activeInvitesCount = this.invitations.filter(
+    const activeInvitesCount = scopedInvites.filter(
       (i) =>
         ![
           PRIVATE_INVITE_STATUS.GANHA,
@@ -547,8 +914,10 @@ export class PrivateProcurementService {
     return {
       totalTargets,
       homologatedCount,
+      homologatedExcelencia,
+      homologatedVeeluen,
       inHomologationCount,
-      totalInvitations: this.invitations.length,
+      totalInvitations: scopedInvites.length,
       activeInvitesCount,
       platformsCount: this.platforms.length
     };
@@ -563,9 +932,106 @@ export class PrivateProcurementService {
     };
   }
 
+  /**
+   * Cadastra nova plataforma B2B privada (sempre automationAllowed = false e status != 'ativa').
+   */
+  createPlatform(payload, actor = null) {
+    const name = String(payload?.name || '').trim();
+    const entryDomain = String(payload?.entryDomain || '')
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/.*$/, '')
+      .toLowerCase();
+
+    if (!name || !entryDomain) {
+      throw new Error('Nome e domínio principal da plataforma B2B são obrigatórios.');
+    }
+    if (payload?.automationAllowed === true) {
+      throw new Error('Política de segurança V2 Seção 5: automação restrita é proibida em plataformas privadas.');
+    }
+
+    const requestedStatus = String(payload?.status || 'a_validar').trim();
+    if (requestedStatus === 'ativa' || !(requestedStatus in PRIVATE_PLATFORM_STATUS_META)) {
+      throw new Error('Plataformas privadas não podem ser ativadas para automação; use a_validar, disponivel_manualmente, intervencao_necessaria ou pausada.');
+    }
+
+    const baseSlug = normalizeTextToken(name, 36) || `plat-${Date.now()}`;
+    const slug = this.platforms.some((p) => p.slug === baseSlug)
+      ? `${baseSlug}-${Date.now().toString().slice(-4)}`
+      : baseSlug;
+
+    const refs = Array.isArray(payload?.buyerReferences)
+      ? payload.buyerReferences.map((r) => String(r).trim()).filter(Boolean)
+      : String(payload?.buyerReferences || '')
+          .split(/[,;\n]+/)
+          .map((r) => r.trim())
+          .filter(Boolean);
+
+    const created = {
+      id: `plat-${slug}`,
+      slug,
+      name,
+      entryDomain,
+      priority: ['P1', 'P2', 'P3'].includes(payload?.priority) ? payload.priority : 'P2',
+      status: requestedStatus,
+      automationAllowed: false,
+      treatmentNotes: String(payload?.treatmentNotes || 'Acesso humano obrigatório; proibido login automatizado ou envio automático de propostas.').trim(),
+      buyerReferences: refs
+    };
+
+    this.platforms = [...this.platforms, created];
+    this.saveLocalPlatforms();
+    this._persistPlatformToCloud(created).catch(() => {});
+
+    if (actor) {
+      recordAuditEvent({
+        userName: actor.name || actor,
+        module: 'Compras Privadas V2',
+        action: 'PLATAFORMA_PRIVADA_CADASTRADA',
+        object: `${created.name} (${created.entryDomain})`
+      });
+    }
+    return created;
+  }
+
+  updatePlatformStatus(platformId, status, treatmentNotes = undefined, actor = null) {
+    if (status === 'ativa' || !(status in PRIVATE_PLATFORM_STATUS_META)) {
+      throw new Error(`Status de plataforma privada inválido: ${status}`);
+    }
+    const idx = this.platforms.findIndex((p) => p.id === platformId);
+    if (idx === -1) throw new Error('Plataforma privada não encontrada.');
+
+    const before = this.platforms[idx];
+    const updated = {
+      ...before,
+      status,
+      automationAllowed: false,
+      treatmentNotes: treatmentNotes !== undefined ? String(treatmentNotes).trim() : before.treatmentNotes
+    };
+
+    this.platforms[idx] = updated;
+    this.saveLocalPlatforms();
+    this._persistPlatformToCloud(updated).catch(() => {});
+
+    if (actor) {
+      recordAuditEvent({
+        userName: actor.name || actor,
+        module: 'Compras Privadas V2',
+        action: 'PLATAFORMA_PRIVADA_ATUALIZADA',
+        object: updated.name,
+        diffBefore: { status: before.status },
+        diffAfter: { status: updated.status }
+      });
+    }
+    return updated;
+  }
+
   createTargetAccount(payload, actor = null) {
     const tradeName = String(payload?.tradeName || '').trim();
     if (!tradeName) throw new Error('Nome da empresa-alvo é obrigatório.');
+
+    const safeSupplierUrl = validateSafeOptionalUrl(payload?.officialSupplierUrl, 'URL de cadastro de fornecedores');
+    const safeSiteUrl = validateSafeOptionalUrl(payload?.officialSiteUrl, 'Site oficial');
 
     const baseSlug = normalizeTextToken(tradeName, 40) || `alvo-${Date.now()}`;
     const slug = this.accounts.some((a) => a.slug === baseSlug)
@@ -579,6 +1045,11 @@ export class PrivateProcurementService {
           .map((u) => u.trim())
           .filter(Boolean);
 
+    const byCompany = normalizePrivateCompanyHomologation(
+      payload?.supplierStatusByCompany,
+      PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO
+    );
+
     const created = {
       id: `tgt-${slug}`,
       slug,
@@ -588,12 +1059,15 @@ export class PrivateProcurementService {
       economicGroup: String(payload?.economicGroup || tradeName).trim(),
       segment: payload?.segment in PRIVATE_SEGMENT_META ? payload.segment : 'INDUSTRIA',
       priority: ['P1', 'P2', 'P3'].includes(payload?.priority) ? payload.priority : 'P2',
+      city: String(payload?.city || '').trim(),
       uf: String(payload?.uf || 'PE').toUpperCase().slice(0, 2),
       units: units.length > 0 ? units : ['Unidade Principal'],
       platformId: payload?.platformId || null,
       channelConfirmed: Boolean(payload?.channelConfirmed),
-      officialSupplierUrl: String(payload?.officialSupplierUrl || '').trim() || null,
-      supplierStatus: PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO,
+      officialSiteUrl: safeSiteUrl,
+      officialSupplierUrl: safeSupplierUrl,
+      supplierStatus: deriveConsolidatedPrivateStatus(byCompany),
+      supplierStatusByCompany: byCompany,
       companyIds:
         Array.isArray(payload?.companyIds) && payload.companyIds.length > 0
           ? payload.companyIds
@@ -622,6 +1096,74 @@ export class PrivateProcurementService {
     return created;
   }
 
+  updateTargetAccount(accountId, patch = {}, actor = null) {
+    const idx = this.accounts.findIndex((a) => a.id === accountId);
+    if (idx === -1) throw new Error('Conta-alvo não encontrada.');
+
+    const before = this.accounts[idx];
+    const safeSupplierUrl =
+      patch.officialSupplierUrl !== undefined
+        ? validateSafeOptionalUrl(patch.officialSupplierUrl, 'URL de cadastro de fornecedores')
+        : before.officialSupplierUrl;
+    const safeSiteUrl =
+      patch.officialSiteUrl !== undefined
+        ? validateSafeOptionalUrl(patch.officialSiteUrl, 'Site oficial')
+        : before.officialSiteUrl;
+
+    const nextByCompany = patch.supplierStatusByCompany
+      ? normalizePrivateCompanyHomologation(patch.supplierStatusByCompany, before.supplierStatus)
+      : before.supplierStatusByCompany || createDefaultPrivateCompanyHomologation(before.supplierStatus);
+
+    const updated = {
+      ...before,
+      tradeName: patch.tradeName !== undefined ? String(patch.tradeName).trim() || before.tradeName : before.tradeName,
+      legalName: patch.legalName !== undefined ? String(patch.legalName).trim() || before.tradeName : before.legalName,
+      cnpj: patch.cnpj !== undefined ? String(patch.cnpj).replace(/\D+/g, '') : before.cnpj,
+      economicGroup: patch.economicGroup !== undefined ? String(patch.economicGroup).trim() || before.economicGroup : before.economicGroup,
+      segment: patch.segment && patch.segment in PRIVATE_SEGMENT_META ? patch.segment : before.segment,
+      priority: patch.priority && ['P1', 'P2', 'P3'].includes(patch.priority) ? patch.priority : before.priority,
+      city: patch.city !== undefined ? String(patch.city).trim() : before.city,
+      uf: patch.uf !== undefined ? String(patch.uf).toUpperCase().slice(0, 2) || before.uf : before.uf,
+      platformId: patch.platformId !== undefined ? patch.platformId || null : before.platformId,
+      channelConfirmed: patch.channelConfirmed !== undefined ? Boolean(patch.channelConfirmed) : before.channelConfirmed,
+      officialSiteUrl: safeSiteUrl,
+      officialSupplierUrl: safeSupplierUrl,
+      companyIds: Array.isArray(patch.companyIds) && patch.companyIds.length > 0 ? patch.companyIds : before.companyIds,
+      serviceIds: Array.isArray(patch.serviceIds) ? patch.serviceIds : before.serviceIds,
+      commercialOwner: patch.commercialOwner !== undefined ? String(patch.commercialOwner).trim() : before.commercialOwner,
+      nextAction: patch.nextAction !== undefined ? String(patch.nextAction).trim() : before.nextAction,
+      notes: patch.notes !== undefined ? String(patch.notes).trim() : before.notes,
+      supplierStatusByCompany: nextByCompany,
+      supplierStatus: deriveConsolidatedPrivateStatus(nextByCompany, before.supplierStatus),
+      isTargetOnly: true,
+      updatedAt: new Date().toISOString()
+    };
+
+    this.accounts[idx] = updated;
+    this.saveLocalAccounts();
+    this._persistAccountToCloud(updated).catch(() => {});
+
+    if (actor) {
+      recordAuditEvent({
+        userName: actor.name || actor,
+        module: 'Compras Privadas V2',
+        action: 'ALVO_PRIVADO_EDITADO',
+        object: updated.tradeName
+      });
+    }
+    return updated;
+  }
+
+  /**
+   * Atualiza status de homologação independente por empresa (Excelência Ambiental × Veeluen Solutions).
+   */
+  updateCompanyHomologation(accountId, companyId, supplierStatus, extra = {}, actor = null) {
+    if (!VALID_COMPANY_IDS.includes(companyId)) {
+      throw new Error(`Empresa inválida para homologação: ${companyId}`);
+    }
+    return this.updateHomologationStatus(accountId, supplierStatus, { ...extra, companyId }, actor);
+  }
+
   updateHomologationStatus(accountId, supplierStatus, extra = {}, actor = null) {
     if (!(supplierStatus in PRIVATE_SUPPLIER_STATUS_META)) {
       throw new Error(`Status de homologação inválido: ${supplierStatus}`);
@@ -630,9 +1172,23 @@ export class PrivateProcurementService {
     if (idx === -1) throw new Error('Conta-alvo não encontrada.');
 
     const before = this.accounts[idx];
+    const currentByCompany = normalizePrivateCompanyHomologation(before.supplierStatusByCompany, before.supplierStatus);
+    const nextByCompany = { ...currentByCompany };
+
+    if (extra.companyId && VALID_COMPANY_IDS.includes(extra.companyId)) {
+      nextByCompany[extra.companyId] = supplierStatus;
+    } else {
+      for (const cid of VALID_COMPANY_IDS) {
+        nextByCompany[cid] = supplierStatus;
+      }
+    }
+
+    const consolidatedStatus = deriveConsolidatedPrivateStatus(nextByCompany, supplierStatus);
+
     const updated = {
       ...before,
-      supplierStatus,
+      supplierStatus: consolidatedStatus,
+      supplierStatusByCompany: nextByCompany,
       platformId: extra.platformId !== undefined ? extra.platformId : before.platformId,
       channelConfirmed:
         extra.channelConfirmed !== undefined ? Boolean(extra.channelConfirmed) : before.channelConfirmed,
@@ -652,9 +1208,16 @@ export class PrivateProcurementService {
         userName: actor.name || actor,
         module: 'Compras Privadas V2',
         action: 'HOMOLOGACAO_PRIVADA_ATUALIZADA',
-        object: updated.tradeName,
-        diffBefore: { supplierStatus: before.supplierStatus },
-        diffAfter: { supplierStatus: updated.supplierStatus, channelConfirmed: updated.channelConfirmed }
+        object: extra.companyId ? `${updated.tradeName} (${extra.companyId})` : updated.tradeName,
+        diffBefore: {
+          supplierStatus: before.supplierStatus,
+          supplierStatusByCompany: currentByCompany
+        },
+        diffAfter: {
+          supplierStatus: updated.supplierStatus,
+          supplierStatusByCompany: updated.supplierStatusByCompany,
+          channelConfirmed: updated.channelConfirmed
+        }
       });
     }
     return updated;
@@ -685,6 +1248,67 @@ export class PrivateProcurementService {
       }
     }
     return this.accounts[idx];
+  }
+
+  removeTargetUnit(accountId, unitName, actor = null) {
+    const idx = this.accounts.findIndex((a) => a.id === accountId);
+    if (idx === -1) throw new Error('Conta-alvo não encontrada.');
+    const nextUnits = (this.accounts[idx].units || []).filter((u) => u !== unitName);
+    this.accounts[idx] = {
+      ...this.accounts[idx],
+      units: nextUnits,
+      updatedAt: new Date().toISOString()
+    };
+    this.saveLocalAccounts();
+    this._persistAccountToCloud(this.accounts[idx]).catch(() => {});
+    if (actor) {
+      recordAuditEvent({
+        userName: actor.name || actor,
+        module: 'Compras Privadas V2',
+        action: 'UNIDADE_ALVO_REMOVIDA',
+        object: `${this.accounts[idx].tradeName} — ${unitName}`
+      });
+    }
+    return this.accounts[idx];
+  }
+
+  addContactHistory(accountId, entry, actor = null) {
+    const summary = String(entry?.summary || '').trim();
+    if (!summary) throw new Error('Resumo do contato comercial é obrigatório.');
+    const idx = this.accounts.findIndex((a) => a.id === accountId);
+    if (idx === -1) throw new Error('Conta-alvo não encontrada.');
+
+    const actorName = typeof actor === 'string' ? actor : actor?.name || 'Operador';
+    const record = {
+      id: `CNT-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      date: entry?.date || new Date().toISOString().slice(0, 10),
+      channel: String(entry?.channel || 'E-mail').trim(),
+      contactName: String(entry?.contactName || '').trim(),
+      summary,
+      actor: actorName,
+      createdAt: new Date().toISOString()
+    };
+
+    const updated = {
+      ...this.accounts[idx],
+      contactHistory: [record, ...(this.accounts[idx].contactHistory || [])],
+      nextAction: entry?.nextAction ? String(entry.nextAction).trim() : this.accounts[idx].nextAction,
+      updatedAt: new Date().toISOString()
+    };
+
+    this.accounts[idx] = updated;
+    this.saveLocalAccounts();
+    this._persistAccountToCloud(updated).catch(() => {});
+
+    if (actor) {
+      recordAuditEvent({
+        userName: actorName,
+        module: 'Compras Privadas V2',
+        action: 'CONTATO_COMERCIAL_PRIVADO_REGISTRADO',
+        object: `${updated.tradeName} — ${record.channel}`
+      });
+    }
+    return updated;
   }
 
   createManualInvite(payload, actor = null) {
@@ -748,13 +1372,40 @@ export class PrivateProcurementService {
     return invite;
   }
 
-  importAuthorizedInviteMessage({ rawMessage, buyerName, targetAccountId = null, consentConfirmed = false }, actor = null) {
-    const parsed = parseAuthorizedInviteMessage(rawMessage, { consentConfirmed, actor });
+  importAuthorizedInviteMessage(
+    { rawMessage, buyerName, targetAccountId = null, unitName = '', isEml = false, consentConfirmed = false },
+    actor = null
+  ) {
+    const parsed = parseAuthorizedInviteMessage(rawMessage, {
+      consentConfirmed,
+      actor,
+      isEml,
+      accounts: this.accounts
+    });
+
+    const resolvedAccountId = targetAccountId || parsed.suggestedAccountId || null;
+    const matchedAccount = resolvedAccountId ? this.accounts.find((a) => a.id === resolvedAccountId) : null;
+    const resolvedBuyerName = String(buyerName || matchedAccount?.tradeName || parsed.senderDomain || 'Comprador Privado').trim();
+
+    const notesParts = [];
+    if (parsed.redactedLinesCount > 0) {
+      notesParts.push(`${parsed.redactedLinesCount} linha(s) sensível(is) omitida(s)`);
+    }
+    if (parsed.redactedTokensCount > 0) {
+      notesParts.push(`${parsed.redactedTokensCount} token(s)/parâmetro(s) redigido(s)`);
+    }
+
+    const importNote =
+      notesParts.length > 0
+        ? `Importado com consentimento expresso (${notesParts.join('; ')}).`
+        : 'Importado com consentimento expresso (escopo mínimo).';
+
     return this.createManualInvite(
       {
-        targetAccountId,
-        buyerName: String(buyerName || parsed.senderDomain || 'Comprador Privado').trim(),
-        platformId: parsed.platformId,
+        targetAccountId: resolvedAccountId,
+        buyerName: resolvedBuyerName,
+        unitName: String(unitName || matchedAccount?.units?.[0] || '').trim(),
+        platformId: parsed.platformId || matchedAccount?.platformId || null,
         kind: 'COTACAO',
         externalRfqCode: parsed.externalRfqCode,
         companyId: parsed.companyId,
@@ -765,10 +1416,7 @@ export class PrivateProcurementService {
         importSource: 'authorized_email_import',
         consentRecorded: true,
         senderDomain: parsed.senderDomain,
-        notes:
-          parsed.redactedLinesCount > 0
-            ? `Importado com consentimento expresso (${parsed.redactedLinesCount} linha(s) sensível(is) omitida(s)).`
-            : 'Importado com consentimento expresso (escopo mínimo).'
+        notes: importNote
       },
       actor
     );
@@ -782,16 +1430,38 @@ export class PrivateProcurementService {
     if (idx === -1) throw new Error('Convite/cotação não encontrado.');
 
     const before = this.invitations[idx];
-    const propVal =
-      extra.proposedValue !== undefined && extra.proposedValue !== ''
-        ? Number(String(extra.proposedValue).replace(/\./g, '').replace(',', '.')) || before.proposedValue
-        : before.proposedValue;
+    const parseMoney = (raw, fallback) => {
+      if (raw === undefined) return fallback;
+      if (raw === '' || raw === null) return null;
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+      const n = Number(String(raw).replace(/\./g, '').replace(',', '.'));
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
+
+    const propVal = parseMoney(extra.proposedValue, before.proposedValue);
+    const estVal = parseMoney(extra.estimatedValue, before.estimatedValue);
+
+    let nextValueStatus = before.valueStatus;
+    if (inviteStatus === PRIVATE_INVITE_STATUS.GANHA && propVal) {
+      nextValueStatus = VALUE_STATUS.CONTRATADO;
+    } else if (propVal) {
+      nextValueStatus = VALUE_STATUS.PROPOSTO;
+    } else if (estVal) {
+      nextValueStatus = VALUE_STATUS.ESTIMADO;
+    } else {
+      nextValueStatus = VALUE_STATUS.NAO_INFORMADO;
+    }
 
     const updated = {
       ...before,
       inviteStatus,
+      estimatedValue: estVal,
       proposedValue: propVal,
-      valueStatus: propVal ? VALUE_STATUS.PROPOSTO : before.valueStatus,
+      valueStatus: nextValueStatus,
+      deadlineAt: extra.deadlineAt !== undefined ? extra.deadlineAt || null : before.deadlineAt,
+      companyId: extra.companyId !== undefined ? extra.companyId : before.companyId,
+      unitName: extra.unitName !== undefined ? String(extra.unitName).trim() || null : before.unitName,
+      ownerName: extra.ownerName !== undefined ? String(extra.ownerName).trim() || before.ownerName : before.ownerName,
       nextAction: extra.nextAction !== undefined ? String(extra.nextAction).trim() : before.nextAction,
       notes: extra.notes !== undefined ? String(extra.notes).trim() : before.notes,
       updatedAt: new Date().toISOString()
@@ -807,8 +1477,8 @@ export class PrivateProcurementService {
         module: 'Compras Privadas V2',
         action: 'CONVITE_ETAPA_ATUALIZADA',
         object: `${updated.buyerName} — ${updated.title}`,
-        diffBefore: { inviteStatus: before.inviteStatus },
-        diffAfter: { inviteStatus: updated.inviteStatus }
+        diffBefore: { inviteStatus: before.inviteStatus, proposedValue: before.proposedValue },
+        diffAfter: { inviteStatus: updated.inviteStatus, proposedValue: updated.proposedValue }
       });
     }
     return updated;

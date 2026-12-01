@@ -1,5 +1,5 @@
 -- ============================================================================
--- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 010)
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 011)
 -- Empresas: Excelência Ambiental & Veeluen Solutions
 --
 -- COMO USAR NO SUPABASE SQL EDITOR:
@@ -15,7 +15,7 @@
 BEGIN;
 
 -- ############################################################################
--- PARTE 1/10 — 001_v2_foundation.sql
+-- PARTE 1/11 — 001_v2_foundation.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 001: FUNDAÇÃO (CATÁLOGO, COMPRADORES E PROVENIÊNCIA)
@@ -501,7 +501,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL; END $$;
 
 -- ############################################################################
--- PARTE 2/10 — 002_v2_validated_public_sources.sql
+-- PARTE 2/11 — 002_v2_validated_public_sources.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 002: FONTES PÚBLICAS VALIDADAS & CURSORES (FASE 2)
@@ -598,7 +598,7 @@ CREATE POLICY "vellia_source_cursors_rw"
   ON public.source_cursors FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 3/10 — 003_v2_qualification_taxonomy.sql
+-- PARTE 3/11 — 003_v2_qualification_taxonomy.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 003: TAXONOMIA, QUALIFICAÇÃO E REVISÃO (FASE 3)
@@ -835,7 +835,7 @@ DROP POLICY IF EXISTS "vellia_merge_suggestions_rw" ON public.merge_suggestions;
 CREATE POLICY "vellia_merge_suggestions_rw" ON public.merge_suggestions FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 4/10 — 004_v2_future_radar.sql
+-- PARTE 4/11 — 004_v2_future_radar.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 004: RADAR DE CONTRATAÇÕES FUTURAS (FASE 4)
@@ -1041,7 +1041,7 @@ DROP POLICY IF EXISTS "vellia_future_signals_all" ON public.future_commercial_si
 CREATE POLICY "vellia_future_signals_all" ON public.future_commercial_signals FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 5/10 — 005_v2_private_procurement.sql
+-- PARTE 5/11 — 005_v2_private_procurement.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 005: COMPRAS PRIVADAS, HOMOLOGAÇÃO E CONVITES (FASE 5)
@@ -1209,7 +1209,7 @@ DROP POLICY IF EXISTS "vellia_private_invites_all" ON public.private_invitations
 CREATE POLICY "vellia_private_invites_all" ON public.private_invitations FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 6/10 — 006_v2_commercial_pipeline.sql
+-- PARTE 6/11 — 006_v2_commercial_pipeline.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 006: FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
@@ -1387,7 +1387,7 @@ DROP POLICY IF EXISTS "vellia_v2_alert_preferences_all" ON public.v2_alert_prefe
 CREATE POLICY "vellia_v2_alert_preferences_all" ON public.v2_alert_preferences FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 7/10 — 007_v2_security_rls_hardening.sql
+-- PARTE 7/11 — 007_v2_security_rls_hardening.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 007: HARDENING AUTH/RLS, RBAC E RETENÇÃO LGPD (FASE 7)
@@ -1577,7 +1577,7 @@ DROP POLICY IF EXISTS "vellia_retention_read_all" ON public.data_retention_polic
 CREATE POLICY "vellia_retention_read_all" ON public.data_retention_policies FOR SELECT TO anon, authenticated USING (true);
 
 -- ############################################################################
--- PARTE 8/10 — 008_v2_wave1_source_evidence.sql
+-- PARTE 8/11 — 008_v2_wave1_source_evidence.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 008: EVIDÊNCIAS DE AUDITORIA DA 1ª ONDA
@@ -1664,7 +1664,7 @@ UPDATE public.buyers SET
 WHERE id = 'buyer-brk';
 
 -- ############################################################################
--- PARTE 9/10 — 009_v2_phase1_catalog_expansion.sql
+-- PARTE 9/11 — 009_v2_phase1_catalog_expansion.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 009: EXPANSÃO DO CATÁLOGO FASE 1
@@ -1817,7 +1817,7 @@ INSERT INTO public.buyer_sources (buyer_id, source_id, relation_type, verified) 
 ON CONFLICT (buyer_id, source_id) DO NOTHING;
 
 -- ############################################################################
--- PARTE 10/10 — 010_v2_wave2_source_evidence.sql
+-- PARTE 10/11 — 010_v2_wave2_source_evidence.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 010: EVIDÊNCIAS OFICIAIS DA 2ª ONDA & NORDESTE (FASE 2)
@@ -1965,6 +1965,109 @@ UPDATE public.sources SET
   terms_notes = 'Auditado em 01/12/2026: compras.ma.gov.br redireciona (HTTP 200, 2471ms) para https://www.compras.ma.gov.br/portal/ (robots.txt 200, sem API aberta).'
 WHERE id = 'source-portal-estadual-ma';
 
+-- ############################################################################
+-- PARTE 11/11 — 011_v2_phase5_private_procurement_enhancements.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 011: FASE 5 COMPRAS PRIVADAS & HOMOLOGAÇÃO POR EMPRESA
+--   - Adiciona homologação independente por empresa (supplier_status_by_company),
+--     cidade (city) e site oficial (official_site_url) em public.private_target_accounts.
+--   - Permite status 'nao_aplicavel' na homologação de fornecedor por empresa.
+--   - Seed idempotente dos 45 alvos privados estratégicos (Seções 3 e 4 da Spec V2),
+--     todos em status 'alvo_identificado' e channel_confirmed = false (zero oportunidades
+--     ou convites fictícios).
+-- Estratégia: 100% aditiva e idempotente (preserva dados legados e registros existentes).
+-- Rollback correspondente: migrations/rollback/011_v2_phase5_private_procurement_enhancements_down.sql
+-- ============================================================================
+
+-- 1. EXPANSÃO ADITIVA EM public.private_target_accounts (METADATA-ONLY, ZERO REESCRITA)
+ALTER TABLE public.private_target_accounts
+  ADD COLUMN IF NOT EXISTS city TEXT,
+  ADD COLUMN IF NOT EXISTS official_site_url TEXT,
+  ADD COLUMN IF NOT EXISTS supplier_status_by_company JSONB NOT NULL DEFAULT '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb;
+
+ALTER TABLE public.private_target_accounts
+  DROP CONSTRAINT IF EXISTS private_target_accounts_supplier_status_check;
+
+ALTER TABLE public.private_target_accounts
+  ADD CONSTRAINT private_target_accounts_supplier_status_check
+  CHECK (supplier_status IN (
+    'alvo_identificado',
+    'cadastro_solicitado',
+    'documentos_enviados',
+    'homologacao_pendente',
+    'homologado',
+    'intervencao_necessaria',
+    'bloqueado',
+    'nao_aplicavel'
+  ));
+
+CREATE INDEX IF NOT EXISTS idx_private_targets_commercial_owner
+  ON public.private_target_accounts (commercial_owner)
+  WHERE commercial_owner IS NOT NULL AND commercial_owner <> '';
+
+-- Backfill idempotente de supplier_status_by_company a partir de supplier_status existente
+UPDATE public.private_target_accounts
+SET supplier_status_by_company = jsonb_build_object(
+  'excelencia-ambiental', COALESCE(supplier_status, 'alvo_identificado'),
+  'veeluen-solutions', COALESCE(supplier_status, 'alvo_identificado')
+)
+WHERE supplier_status_by_company = '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb
+  AND COALESCE(supplier_status, 'alvo_identificado') <> 'alvo_identificado';
+
+-- 2. SEED IDEMPOTENTE DOS 45 ALVOS PRIVADOS ESTRATÉGICOS (ALVOS DE PROSPECÇÃO — ZERO CONVITES FICTÍCIOS)
+INSERT INTO public.private_target_accounts (
+  id, slug, trade_name, legal_name, economic_group, segment, priority, city, uf,
+  units, platform_id, channel_confirmed, official_site_url, official_supplier_url,
+  supplier_status, supplier_status_by_company, company_ids, service_ids, notes
+) VALUES
+  ('tgt-aegea', 'aegea', 'Aegea', 'Aegea Saneamento e Participações S.A.', 'Grupo Aegea', 'SANEAMENTO_PRIVADO', 'P1', 'Nacional', 'BR', '["Corporativo","Águas do Rio","Águas de Teresina","Ambiental Ceará"]'::jsonb, NULL, false, NULL, 'https://fornecedores.aegea.com.br/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto","srv-meio-ambiente"]'::jsonb, 'Validar portal vigente e requisitos por concessão.'),
+  ('tgt-brk', 'brk-ambiental', 'BRK Ambiental', 'BRK Ambiental Participações S.A.', 'Grupo BRK', 'SANEAMENTO_PRIVADO', 'P1', 'Recife / Nacional', 'PE', '["Região Metropolitana do Recife (PE)","Maceió (AL)"]'::jsonb, NULL, false, NULL, 'https://compradores.sertras.com/brk-ambiental/fornecedores-locais/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto","srv-meio-ambiente"]'::jsonb, '1ª onda V2 auditada em 30/11/2026: fornecedoresbrk.com.br redireciona (HTTP 200) para Sertras (fornecedores locais); confirmar escopo com comprador.'),
+  ('tgt-igua', 'igua-saneamento', 'Iguá Saneamento', 'Iguá Saneamento S.A.', 'Grupo Iguá', 'SANEAMENTO_PRIVADO', 'P1', 'Nacional', 'BR', '["Operações Regionais"]'::jsonb, NULL, false, NULL, 'https://www.igua.com.br/fornecedores', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, '1ª onda V2 — homologação de fornecedor.'),
+  ('tgt-aguas-sertao', 'aguas-do-sertao', 'Águas do Sertão', 'Águas do Sertão S.A.', 'Conasa / Águas do Sertão', 'SANEAMENTO_PRIVADO', 'P1', 'Maceió / Agreste e Sertão', 'AL', '["Alagoas"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, 'Localizar canal oficial de cadastro de fornecedores.'),
+  ('tgt-verde-alagoas', 'verde-alagoas', 'Verde Alagoas', 'Verde Alagoas Saneamento S.A.', 'Grupo Equatorial / Verde Alagoas', 'SANEAMENTO_PRIVADO', 'P1', 'Litoral e Zona da Mata', 'AL', '["Alagoas"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, 'Localizar canal oficial de compras.'),
+  ('tgt-gs-inima', 'gs-inima', 'GS Inima Brasil', 'GS Inima Brasil Ltda.', 'GS Inima', 'SANEAMENTO_PRIVADO', 'P2', 'São Paulo / Nacional', 'BR', '["Unidades Industriais & Concessões"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento"]'::jsonb, 'Mapear compras por unidade.'),
+  ('tgt-aguas-do-brasil', 'aguas-do-brasil', 'Águas do Brasil', 'SAAB — Grupo Águas do Brasil', 'Grupo Águas do Brasil', 'SANEAMENTO_PRIVADO', 'P2', 'Niterói / Nacional', 'RJ', '["Concessões RJ","Concessões SP/MG"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, 'Seção 3 — mapear compras por unidade e grupo.'),
+  ('tgt-ambiental-ceara', 'ambiental-ceara', 'Ambiental Ceará', 'Ambiental Ceará SPE S.A.', 'Grupo Aegea', 'SANEAMENTO_PRIVADO', 'P1', 'Fortaleza / RMF', 'CE', '["Região Metropolitana de Fortaleza (CE)","Cariri (CE)"]'::jsonb, NULL, false, NULL, 'https://fornecedores.aegea.com.br/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto","srv-meio-ambiente"]'::jsonb, 'Seção 3 — PPP de esgotamento sanitário P1 Nordeste (Grupo Aegea).'),
+  ('tgt-aguas-do-rio', 'aguas-do-rio', 'Águas do Rio', 'Águas do Rio 1 e 4 SPE S.A.', 'Grupo Aegea', 'SANEAMENTO_PRIVADO', 'P2', 'Rio de Janeiro', 'RJ', '["Bloco 1 (RJ)","Bloco 4 (RJ)"]'::jsonb, NULL, false, NULL, 'https://fornecedores.aegea.com.br/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, 'Seção 3 — unidade do Grupo Aegea; confirmar canal centralizado.'),
+  ('tgt-aguas-de-teresina', 'aguas-de-teresina', 'Águas de Teresina', 'Águas de Teresina Saneamento SPE S.A.', 'Grupo Aegea', 'SANEAMENTO_PRIVADO', 'P2', 'Teresina', 'PI', '["Teresina (PI)"]'::jsonb, NULL, false, NULL, 'https://fornecedores.aegea.com.br/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions","excelencia-ambiental"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, 'Seção 3 — unidade Nordeste do Grupo Aegea.'),
+  ('tgt-aguas-de-manaus', 'aguas-de-manaus', 'Águas de Manaus', 'Águas de Manaus S.A.', 'Grupo Aegea', 'SANEAMENTO_PRIVADO', 'P3', 'Manaus', 'AM', '["Manaus (AM)"]'::jsonb, NULL, false, NULL, 'https://fornecedores.aegea.com.br/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["veeluen-solutions"]'::jsonb, '["srv-saneamento","srv-redes-esgoto"]'::jsonb, 'Seção 3 — unidade do Grupo Aegea; confirmar requisitos regionais.'),
+  ('tgt-transpetro', 'transpetro', 'Transpetro', 'Petrobras Transporte S.A.', 'Grupo Petrobras', 'ENERGIA_GAS', 'P1', 'Suape / Nacional', 'PE', '["Terminal Suape (PE)","Nacional"]'::jsonb, NULL, false, 'https://transpetro.com.br/', 'https://transpetro.com.br/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-ruido","srv-nr13","srv-nr20","srv-saneamento"]'::jsonb, 'Canal Petronect a confirmar conforme acesso autorizado.'),
+  ('tgt-neoenergia', 'neoenergia', 'Neoenergia', 'Neoenergia S.A.', 'Grupo Iberdrola', 'ENERGIA_GAS', 'P1', 'Recife / Salvador / Natal', 'PE', '["Pernambuco","Bahia","Rio Grande do Norte"]'::jsonb, 'plat-websupply', false, NULL, 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-ruido","srv-meio-ambiente","srv-residuos"]'::jsonb, 'Referência inicial Websupply — confirmar vigência atual.'),
+  ('tgt-termopernambuco', 'termopernambuco', 'Termopernambuco', 'Termopernambuco S.A.', 'Grupo Iberdrola / Neoenergia', 'ENERGIA_GAS', 'P1', 'Ipojuca (Suape)', 'PE', '["Complexo de Suape (PE)"]'::jsonb, 'plat-websupply', false, NULL, 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-qualidade-ar","srv-nr13","srv-saneamento"]'::jsonb, 'Alvo estratégico Suape — emissões, ruído, NR-13 e efluentes.'),
+  ('tgt-copergas', 'copergas', 'Copergás', 'Companhia Pernambucana de Gás', 'Companhia Pernambucana de Gás', 'ENERGIA_GAS', 'P1', 'Recife', 'PE', '["Pernambuco"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-nr20","srv-meio-ambiente"]'::jsonb, 'Verificar canal oficial de licitações e cadastro.'),
+  ('tgt-engie', 'engie-brasil', 'ENGIE Brasil', 'ENGIE Brasil Energia S.A.', 'Grupo ENGIE', 'ENERGIA_GAS', 'P2', 'Nordeste / Nacional', 'BR', '["Geração e Transmissão"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-ruido","srv-nr13"]'::jsonb, 'Confirmar portal de fornecedores vigente.'),
+  ('tgt-tag', 'tag-transportadora', 'TAG — Transportadora Associada de Gás', 'Transportadora Associada de Gás S.A.', 'Grupo ENGIE / CDPQ', 'ENERGIA_GAS', 'P2', 'Nordeste / Sudeste', 'BR', '["Malha Nordeste"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-nr13","srv-nr20","srv-meio-ambiente"]'::jsonb, 'Alvo de gasodutos e estações de compressão.'),
+  ('tgt-axia-energia', 'axia-energia', 'AXIA Energia', 'AXIA Energia', 'AXIA Energia', 'ENERGIA_GAS', 'P2', 'Nacional', 'BR', '["Operações de Geração"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-ruido","srv-nr13","srv-nr20"]'::jsonb, 'Seção 4 — alvo de prospecção (emissões, ruído, NR-13/20 e efluentes).'),
+  ('tgt-nts', 'nts-gas', 'NTS — Nova Transportadora do Sudeste', 'Nova Transportadora do Sudeste S.A.', 'Grupo NTS', 'ENERGIA_GAS', 'P2', 'Rio de Janeiro / Sudeste', 'RJ', '["Malha Sudeste"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-nr13","srv-nr20","srv-ruido","srv-meio-ambiente"]'::jsonb, 'Seção 4 — transporte de gás natural; validar plataforma de compras.'),
+  ('tgt-tbg', 'tbg-gas', 'TBG — Gasoduto Bolívia-Brasil', 'Transportadora Brasileira Gasoduto Bolívia-Brasil S.A.', 'TBG / Grupo Petrobras', 'ENERGIA_GAS', 'P2', 'Rio de Janeiro / Sul-Sudeste', 'RJ', '["Estações de Compressão"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-nr13","srv-nr20","srv-emissoes-atmosfericas"]'::jsonb, 'Seção 4 — confirmar uso de Petronect ou portal próprio.'),
+  ('tgt-equatorial', 'equatorial-energia', 'Equatorial Energia', 'Equatorial Energia S.A.', 'Grupo Equatorial', 'ENERGIA_GAS', 'P2', 'Maceió / Teresina / São Luís', 'AL', '["Alagoas","Piauí","Maranhão"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-ruido","srv-meio-ambiente","srv-residuos","srv-saneamento"]'::jsonb, 'Seção 4 — distribuidoras Nordeste/Norte/Sul; validar canal de fornecedores.'),
+  ('tgt-energisa', 'energisa', 'Energisa', 'Energisa S.A.', 'Grupo Energisa', 'ENERGIA_GAS', 'P2', 'João Pessoa / Aracaju', 'PB', '["Paraíba","Sergipe"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-ruido","srv-meio-ambiente","srv-residuos"]'::jsonb, 'Seção 4 — concessionárias PB/SE/MG; mapear portal oficial.'),
+  ('tgt-gerdau', 'gerdau', 'Gerdau', 'Gerdau S.A.', 'Grupo Gerdau', 'INDUSTRIA', 'P1', 'Recife / Nacional', 'PE', '["Açonorte (Recife-PE)","Nacional"]'::jsonb, 'plat-ariba', false, NULL, 'https://www2.gerdau.com.br/fornecedores/', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-qualidade-ar","srv-dispersao","srv-nr13"]'::jsonb, 'Referência inicial SAP Ariba — confirmar vigência para serviços.'),
+  ('tgt-braskem', 'braskem', 'Braskem', 'Braskem S.A.', 'Grupo Braskem', 'INDUSTRIA', 'P1', 'Camaçari / Maceió', 'BA', '["Camaçari (BA)","Maceió (AL)"]'::jsonb, 'plat-coupa', false, NULL, 'https://www.braskem.com.br/formulario-de-fornecedores', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-qualidade-ar","srv-nr20","srv-saneamento"]'::jsonb, 'Referência inicial Coupa — confirmar vigência e escopo.'),
+  ('tgt-vale', 'vale', 'Vale', 'Vale S.A.', 'Vale S.A.', 'INDUSTRIA', 'P1', 'Nacional', 'BR', '["Operações Norte / Sudeste"]'::jsonb, NULL, false, NULL, 'https://vale.com/pt/cadastro-de-fornecedores', 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-qualidade-ar","srv-dispersao","srv-ruido","srv-meio-ambiente"]'::jsonb, 'Verificar requisitos rigorosos de homologação.'),
+  ('tgt-stellantis', 'stellantis', 'Stellantis (Polo Goiana)', 'Stellantis Automóveis Brasil Ltda.', 'Grupo Stellantis', 'INDUSTRIA', 'P1', 'Goiana', 'PE', '["Goiana (PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-saneamento","srv-residuos"]'::jsonb, 'Alvo estratégico em Pernambuco.'),
+  ('tgt-ambev', 'ambev', 'Ambev', 'Ambev S.A.', 'AB InBev / Ambev', 'INDUSTRIA', 'P2', 'Itapissuma / Camaçari', 'PE', '["Itapissuma (PE)","Camaçari (BA)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-saneamento","srv-nr13"]'::jsonb, 'Alvo de caldeiras, emissões e ETEI.'),
+  ('tgt-heineken', 'heineken', 'Heineken Brasil', 'Cervejarias Kaiser Brasil S.A. (HEINEKEN)', 'Grupo Heineken', 'INDUSTRIA', 'P2', 'Igarassu / Alagoinhas', 'PE', '["Igarassu (PE)","Alagoinhas (BA)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-saneamento","srv-nr13"]'::jsonb, 'Unidade estratégica em Pernambuco.'),
+  ('tgt-suzano', 'suzano', 'Suzano', 'Suzano S.A.', 'Suzano S.A.', 'INDUSTRIA', 'P2', 'Mucuri / Imperatriz', 'BA', '["Mucuri (BA)","Imperatriz (MA)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-qualidade-ar","srv-dispersao"]'::jsonb, 'Confirmar portal de cadastro de fornecedores.'),
+  ('tgt-votorantim-cimentos', 'votorantim-cimentos', 'Votorantim Cimentos', 'Votorantim Cimentos S.A.', 'Grupo Votorantim', 'INDUSTRIA', 'P2', 'Nordeste / Nacional', 'PE', '["Unidades Nordeste"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-qualidade-ar","srv-dispersao","srv-ruido"]'::jsonb, 'Seção 4 — fornos cimenteiros (amostragem isocinética, qualidade do ar, condicionantes).'),
+  ('tgt-cimento-nacional', 'cimento-nacional', 'Cimento Nacional', 'Cimento Nacional (Brennand Cimentos)', 'Grupo Ricardo Brennand', 'INDUSTRIA', 'P2', 'Pitimbu / Nacional', 'PB', '["Pitimbu (PB)","Sete Lagoas (MG)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-qualidade-ar","srv-meio-ambiente"]'::jsonb, 'Seção 4 — indústria cimenteira no Nordeste; mapear portal de fornecedores.'),
+  ('tgt-dexco', 'dexco', 'Dexco', 'Dexco S.A.', 'Itaúsa / Dexco', 'INDUSTRIA', 'P2', 'Cabo de Santo Agostinho', 'PE', '["Cabo de Santo Agostinho (PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-ruido","srv-saneamento"]'::jsonb, 'Seção 4 — unidade industrial em Pernambuco.'),
+  ('tgt-pepsico', 'pepsico', 'PepsiCo Brasil', 'PepsiCo do Brasil Ltda.', 'PepsiCo', 'INDUSTRIA', 'P2', 'Cabo de Santo Agostinho', 'PE', '["Cabo de Santo Agostinho (PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-saneamento","srv-emissoes-atmosfericas","srv-ruido"]'::jsonb, 'Seção 4 — planta alimentos/bebidas em PE (ETE industrial, emissões, ruído).'),
+  ('tgt-grupo-petropolis', 'grupo-petropolis', 'Grupo Petrópolis', 'Cervejaria Petrópolis S.A.', 'Grupo Petrópolis', 'INDUSTRIA', 'P2', 'Itapissuma / Alagoinhas', 'PE', '["Itapissuma (PE)","Alagoinhas (BA)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-saneamento","srv-emissoes-atmosfericas","srv-nr13"]'::jsonb, 'Seção 4 — plantas industriais em PE e BA.'),
+  ('tgt-tecon-suape', 'tecon-suape', 'Tecon Suape', 'Tecon Suape S.A.', 'ICTSI / Tecon Suape', 'PORTOS_INFRA', 'P1', 'Ipojuca (Suape)', 'PE', '["Porto de Suape (Ipojuca-PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-ruido","srv-meio-ambiente","srv-saneamento","srv-residuos"]'::jsonb, 'Operador privado em Suape.'),
+  ('tgt-aena', 'aena-brasil', 'Aena Brasil', 'Aena Desenvolvimento Internacional S.A.', 'Grupo Aena', 'PORTOS_INFRA', 'P1', 'Recife / Nordeste', 'PE', '["Aeroporto do Recife","Maceió","João Pessoa","Aracaju"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-ruido","srv-saneamento","srv-residuos","srv-meio-ambiente"]'::jsonb, 'Concessionária aeroportuária Nordeste.'),
+  ('tgt-wilson-sons', 'wilson-sons', 'Wilson Sons', 'Wilson Sons S.A.', 'Grupo Wilson Sons', 'PORTOS_INFRA', 'P2', 'Salvador / Recife', 'BA', '["Tecon Salvador (BA)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-ruido","srv-meio-ambiente","srv-residuos"]'::jsonb, 'Mapear canal de compras.'),
+  ('tgt-coruripe', 'usina-coruripe', 'Usina Coruripe', 'S.A. Usina Coruripe Açúcar e Álcool', 'Grupo Tércio Wanderley / Coruripe', 'SUCROENERGIA', 'P1', 'Coruripe', 'AL', '["Coruripe (AL)","Minas Gerais"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-nr20","srv-saneamento"]'::jsonb, 'Caldeiras, emissões atmosféricas, NR-13/20 e efluentes.'),
+  ('tgt-caete', 'usina-caete', 'Usina Caeté', 'Usina Caeté S.A.', 'Grupo Carlos Lyra', 'SUCROENERGIA', 'P1', 'São Miguel dos Campos', 'AL', '["São Miguel dos Campos (AL)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-saneamento"]'::jsonb, 'Caldeiras, emissões e efluentes.'),
+  ('tgt-trapiche', 'usina-trapiche', 'Usina Trapiche', 'Usina Trapiche S.A.', 'Grupo Brennand / Trapiche', 'SUCROENERGIA', 'P1', 'Sirinhaém', 'PE', '["Sirinhaém (PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-saneamento"]'::jsonb, 'Usina localizada em Pernambuco.'),
+  ('tgt-petribu', 'usina-petribu', 'Usina Petribu', 'Usina Petribu S.A.', 'Grupo Petribu', 'SUCROENERGIA', 'P1', 'Lagoa de Itaenga', 'PE', '["Lagoa de Itaenga (PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-saneamento"]'::jsonb, 'Usina localizada em Pernambuco.'),
+  ('tgt-raizen', 'raizen', 'Raízen', 'Raízen S.A.', 'Grupo Raízen (Cosan / Shell)', 'SUCROENERGIA', 'P2', 'Nacional', 'BR', '["Bioparques & Terminais"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-nr20"]'::jsonb, 'Mapear plataforma de fornecedores vigente.'),
+  ('tgt-sao-martinho', 'sao-martinho', 'São Martinho', 'São Martinho S.A.', 'Grupo São Martinho', 'SUCROENERGIA', 'P2', 'Pradópolis / Quirinópolis', 'SP', '["Usina São Martinho (SP)","Boa Vista (GO)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-nr20","srv-saneamento"]'::jsonb, 'Seção 4 — caldeiras, emissões, tanques NR-13/20 e efluentes.'),
+  ('tgt-tercio-wanderley', 'tercio-wanderley', 'Grupo Tércio Wanderley', 'Grupo Tércio Wanderley (Unidades Sucroenergéticas)', 'Grupo Tércio Wanderley', 'SUCROENERGIA', 'P1', 'Coruripe', 'AL', '["Coruripe (AL)","Unidades MG"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-saneamento"]'::jsonb, 'Seção 4 — controlador sucroenergético em Alagoas.'),
+  ('tgt-usina-sao-jose', 'usina-sao-jose', 'Usina São José', 'Usina São José S.A.', 'Grupo Cavalcanti Petribú', 'SUCROENERGIA', 'P1', 'Igarassu', 'PE', '["Igarassu (PE)"]'::jsonb, NULL, false, NULL, NULL, 'alvo_identificado', '{"excelencia-ambiental":"alvo_identificado","veeluen-solutions":"alvo_identificado"}'::jsonb, '["excelencia-ambiental","veeluen-solutions"]'::jsonb, '["srv-emissoes-atmosfericas","srv-nr13","srv-nr20","srv-saneamento"]'::jsonb, 'Seção 4 — P1 Pernambuco (RMR Norte); emissões, caldeiras e efluentes.')
+ON CONFLICT (id) DO NOTHING;
+
 COMMIT;
 
 -- ============================================================================
@@ -1978,6 +2081,7 @@ SELECT
   (SELECT COUNT(*) FROM public.opportunity_sources) AS v2_proveniencias,
   (SELECT COUNT(*) FROM public.service_taxonomy) AS v2_servicos_taxonomia,
   (SELECT COUNT(*) FROM public.private_platforms) AS v2_plataformas_privadas,
+  (SELECT COUNT(*) FROM public.private_target_accounts) AS v2_alvos_privados,
   (SELECT COUNT(*) FROM public.private_invitations) AS v2_convites_privados,
   (SELECT COUNT(*) FROM public.commercial_pipeline) AS v2_itens_funil,
   (SELECT COUNT(*) FROM public.data_retention_policies) AS v2_politicas_lgpd;

@@ -1,13 +1,63 @@
 -- ============================================================================
--- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 010 A 001)
--- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 010).
+-- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 011 A 001)
+-- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 011).
 -- Preserva 100% intactas todas as tabelas e registros legados originais.
 -- ============================================================================
 
 BEGIN;
 
 -- ############################################################################
--- ROLLBACK 1/10 — 010_v2_wave2_source_evidence_down.sql
+-- ROLLBACK 1/11 — 011_v2_phase5_private_procurement_enhancements_down.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 011 (FASE 5 COMPRAS PRIVADAS)
+-- Remove exclusivamente os seeds aditivos e colunas introduzidos pela Migração 011.
+-- Preserva integralmente os dados das Migrações 001–010 e todas as tabelas legadas.
+-- ============================================================================
+
+DELETE FROM public.private_target_accounts
+WHERE id IN (
+  'tgt-aegea', 'tgt-brk', 'tgt-igua', 'tgt-aguas-sertao', 'tgt-verde-alagoas', 'tgt-gs-inima',
+  'tgt-aguas-do-brasil', 'tgt-ambiental-ceara', 'tgt-aguas-do-rio', 'tgt-aguas-de-teresina', 'tgt-aguas-de-manaus',
+  'tgt-transpetro', 'tgt-neoenergia', 'tgt-termopernambuco', 'tgt-copergas', 'tgt-engie', 'tgt-tag',
+  'tgt-axia-energia', 'tgt-nts', 'tgt-tbg', 'tgt-equatorial', 'tgt-energisa',
+  'tgt-gerdau', 'tgt-braskem', 'tgt-vale', 'tgt-stellantis', 'tgt-ambev', 'tgt-heineken', 'tgt-suzano',
+  'tgt-votorantim-cimentos', 'tgt-cimento-nacional', 'tgt-dexco', 'tgt-pepsico', 'tgt-grupo-petropolis',
+  'tgt-tecon-suape', 'tgt-aena', 'tgt-wilson-sons',
+  'tgt-coruripe', 'tgt-caete', 'tgt-trapiche', 'tgt-petribu', 'tgt-raizen',
+  'tgt-sao-martinho', 'tgt-tercio-wanderley', 'tgt-usina-sao-jose'
+)
+AND supplier_status = 'alvo_identificado'
+AND contact_history = '[]'::jsonb;
+
+UPDATE public.private_target_accounts
+SET supplier_status = 'alvo_identificado'
+WHERE supplier_status = 'nao_aplicavel';
+
+ALTER TABLE public.private_target_accounts
+  DROP CONSTRAINT IF EXISTS private_target_accounts_supplier_status_check;
+
+ALTER TABLE public.private_target_accounts
+  ADD CONSTRAINT private_target_accounts_supplier_status_check
+  CHECK (supplier_status IN (
+    'alvo_identificado',
+    'cadastro_solicitado',
+    'documentos_enviados',
+    'homologacao_pendente',
+    'homologado',
+    'intervencao_necessaria',
+    'bloqueado'
+  ));
+
+DROP INDEX IF EXISTS public.idx_private_targets_commercial_owner;
+
+ALTER TABLE public.private_target_accounts
+  DROP COLUMN IF EXISTS supplier_status_by_company,
+  DROP COLUMN IF EXISTS official_site_url,
+  DROP COLUMN IF EXISTS city;
+
+-- ############################################################################
+-- ROLLBACK 2/11 — 010_v2_wave2_source_evidence_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 010 (EVIDÊNCIAS ONDA 2 & NORDESTE)
@@ -39,7 +89,7 @@ WHERE id IN (
 );
 
 -- ############################################################################
--- ROLLBACK 2/10 — 009_v2_phase1_catalog_expansion_down.sql
+-- ROLLBACK 3/11 — 009_v2_phase1_catalog_expansion_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 009 (EXPANSÃO CATÁLOGO FASE 1)
@@ -209,7 +259,7 @@ ALTER TABLE public.buyers
   DROP COLUMN IF EXISTS units;
 
 -- ############################################################################
--- ROLLBACK 3/10 — 008_v2_wave1_source_evidence_down.sql
+-- ROLLBACK 4/11 — 008_v2_wave1_source_evidence_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 008 — EVIDÊNCIAS DA 1ª ONDA
@@ -236,7 +286,7 @@ UPDATE public.buyers SET
 WHERE id = 'buyer-brk';
 
 -- ############################################################################
--- ROLLBACK 4/10 — 007_v2_security_rls_hardening_down.sql
+-- ROLLBACK 5/11 — 007_v2_security_rls_hardening_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 007 — HARDENING AUTH/RLS E RETENÇÃO LGPD (FASE 7)
@@ -261,7 +311,7 @@ DROP TABLE IF EXISTS public.data_retention_policies;
 DROP TABLE IF EXISTS public.user_profiles_rbac;
 
 -- ############################################################################
--- ROLLBACK 5/10 — 006_v2_commercial_pipeline_down.sql
+-- ROLLBACK 6/11 — 006_v2_commercial_pipeline_down.sql
 -- ############################################################################
 -- ============================================================================
 -- ROLLBACK DA MIGRAÇÃO 006 — FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
@@ -277,7 +327,7 @@ DROP TABLE IF EXISTS public.v2_alerts;
 DROP TABLE IF EXISTS public.v2_alert_preferences;
 
 -- ############################################################################
--- ROLLBACK 6/10 — 005_v2_private_procurement_down.sql
+-- ROLLBACK 7/11 — 005_v2_private_procurement_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 005 (FASE 5)
@@ -298,7 +348,7 @@ DROP TABLE IF EXISTS public.private_target_accounts;
 DROP TABLE IF EXISTS public.private_platforms;
 
 -- ############################################################################
--- ROLLBACK 7/10 — 004_v2_future_radar_down.sql
+-- ROLLBACK 8/11 — 004_v2_future_radar_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 004 (FASE 4)
@@ -322,7 +372,7 @@ DROP TABLE IF EXISTS public.public_contracts;
 DROP TABLE IF EXISTS public.procurement_plans;
 
 -- ############################################################################
--- ROLLBACK 8/10 — 003_v2_qualification_taxonomy_down.sql
+-- ROLLBACK 9/11 — 003_v2_qualification_taxonomy_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 003 (FASE 3)
@@ -344,7 +394,7 @@ DROP TABLE IF EXISTS public.opportunity_matches;
 DROP TABLE IF EXISTS public.service_taxonomy;
 
 -- ############################################################################
--- ROLLBACK 9/10 — 002_v2_validated_public_sources_down.sql
+-- ROLLBACK 10/11 — 002_v2_validated_public_sources_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK DA MIGRAÇÃO 002 (FASE 2)
@@ -368,7 +418,7 @@ SET
 WHERE id = 'source-comprasgov';
 
 -- ############################################################################
--- ROLLBACK 10/10 — 001_v2_foundation_down.sql
+-- ROLLBACK 11/11 — 001_v2_foundation_down.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — ROLLBACK SEGURO DA MIGRAÇÃO 001 (FASE 1: FUNDAÇÃO)
