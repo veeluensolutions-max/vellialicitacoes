@@ -21,7 +21,8 @@ import {
   AlertCircle,
   Printer,
   ListChecks,
-  AlertTriangle
+  AlertTriangle,
+  BarChart3
 } from 'lucide-react';
 import { OpportunityService, cloneDefaultChecklist } from '../services/opportunityService';
 import { PncpService } from '../services/pncp/pncpService';
@@ -29,6 +30,7 @@ import { ExportReportService } from '../services/exportReportService';
 import { isFeatureEnabled } from '../config/featureFlags';
 import { qualifyOpportunitySync } from '../services/v2/qualificationEngineV2';
 import { reviewQueueService, REVIEW_STATUS } from '../services/v2/reviewQueueService';
+import { commercialPipelineService } from '../services/v2/commercialPipelineService';
 import './OpportunityDetailModal.css';
 
 function toInputDate(str) {
@@ -70,6 +72,7 @@ export default function OpportunityDetailModal({
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [trAnalysisText, setTrAnalysisText] = useState('');
   const [showDocAnalyzer, setShowDocAnalyzer] = useState(false);
+  const [funnelSentFeedback, setFunnelSentFeedback] = useState(false);
 
   // Estado dos anexos oficiais (PDF/TR) e itens do PNCP
   const [officialDetails, setOfficialDetails] = useState(null);
@@ -321,6 +324,39 @@ export default function OpportunityDetailModal({
             )}
 
             <div className="drawer-link-group">
+              {isFeatureEnabled('v2CommercialPipeline') && canDecide && (
+                <button
+                  type="button"
+                  className="v-btn v-btn-secondary v-btn-sm"
+                  onClick={() => {
+                    commercialPipelineService.upsertFromEntity(
+                      {
+                        entityKind: 'EDITAL',
+                        entityId: String(opp.id),
+                        idPncp: opp.idPncp,
+                        clientCnpj: opp.clientCnpj,
+                        number: opp.number,
+                        publishDate: opp.publishDate,
+                        companyId: isExcel ? 'excelencia-ambiental' : 'veeluen-solutions',
+                        title: opp.title || opp.object || `Edital ${opp.number}`,
+                        buyerName: opp.client,
+                        sourceId: opp.portal || 'source-pncp',
+                        uf: opp.state || 'BR',
+                        stage: isParticipating ? 'decisao_concorrer' : 'em_analise',
+                        reason: 'Enviado ao Funil Comercial pela ficha do edital'
+                      },
+                      currentUser || 'Operador'
+                    );
+                    setFunnelSentFeedback(true);
+                    setTimeout(() => setFunnelSentFeedback(false), 3000);
+                  }}
+                  title="Enviar este edital para acompanhamento no Funil Comercial V2"
+                >
+                  <BarChart3 size={12} strokeWidth={1.9} />
+                  <span>{funnelSentFeedback ? 'No Funil ✓' : 'Enviar ao Funil'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 className="v-btn v-btn-secondary v-btn-sm"

@@ -551,13 +551,19 @@ export class ExportReportService {
   }
 
   /**
-   * FASE 6: Exportação CSV Excel PT-BR do Funil Comercial + Indicadores com denominadores explícitos
+   * FASE 6: Exportação CSV Excel PT-BR do Funil Comercial + 8 Indicadores + Desempenho das Fontes
    */
-  static buildCommercialPipelineCsv(pipelineItems = [], indicators = null) {
+  static buildCommercialPipelineCsv(pipelineItems = [], indicators = null, { filterSummary = '' } = {}) {
     const lines = [];
+    const fmtPct = (p) => (p === null || p === undefined ? 'Sem base' : `${p.toFixed(2).replace('.', ',')}%`);
+
+    if (filterSummary) {
+      lines.push(['FILTROS APLICADOS', filterSummary].map(escapeCsvCell).join(';'));
+      lines.push('');
+    }
+
     if (indicators) {
       lines.push(['INDICADOR COMERCIAL V2', 'VALOR', 'NUMERADOR / DENOMINADOR', 'FORMULA'].map(escapeCsvCell).join(';'));
-      const fmtPct = (p) => (p === null || p === undefined ? 'Sem base' : `${p.toFixed(2).replace('.', ',')}%`);
       const kpiRows = [
         ['Cobertura de fontes', fmtPct(indicators.coverage?.percent), `${indicators.coverage?.numerator ?? 0}/${indicators.coverage?.denominator ?? 0}`, indicators.coverage?.formula || ''],
         ['Oportunidades únicas', String(indicators.uniqueOpportunities?.count ?? 0), `${indicators.uniqueOpportunities?.count ?? 0} únicas de ${indicators.uniqueOpportunities?.rawCount ?? 0} lidas`, indicators.uniqueOpportunities?.formula || ''],
@@ -570,6 +576,35 @@ export class ExportReportService {
       ];
       for (const row of kpiRows) lines.push(row.map(escapeCsvCell).join(';'));
       lines.push('');
+
+      const srcRows = indicators.incrementalSourceValue?.sources || [];
+      if (srcRows.length > 0) {
+        lines.push([
+          'DESEMPENHO DA FONTE',
+          'OPORTUNIDADES UNICAS',
+          'RELEVANTES EXCLUSIVAS',
+          'RELEVANTES COMPARTILHADAS',
+          'PROPOSTAS ENVIADAS',
+          'VITORIAS ATRIBUIDAS',
+          'TAXA DE VITORIA',
+          'RECEITA ATRIBUIDA (R$)',
+          'EXECUCOES OK / FALHA'
+        ].map(escapeCsvCell).join(';'));
+        for (const s of srcRows) {
+          lines.push([
+            s.sourceName || s.sourceId,
+            String(s.totalOpportunitiesCount ?? 0),
+            String(s.exclusiveRelevantCount ?? 0),
+            String(s.sharedRelevantCount ?? 0),
+            String(s.proposalsSentCount ?? 0),
+            String(s.attributedWinsCount ?? 0),
+            fmtPct(s.winRatePercent),
+            formatCurrencyBrl(s.attributedWonRevenue || 0),
+            `${s.runSuccessCount ?? 0}/${s.runFailureCount ?? 0}`
+          ].map(escapeCsvCell).join(';'));
+        }
+        lines.push('');
+      }
     }
 
     const headers = [
@@ -616,8 +651,12 @@ export class ExportReportService {
     return `\uFEFF${lines.join('\r\n')}`;
   }
 
-  static exportCommercialPipelineToCsv(pipelineItems = [], indicators = null, { filenamePrefix = 'vellia-funil-comercial' } = {}) {
-    const csvContent = this.buildCommercialPipelineCsv(pipelineItems, indicators);
+  static exportCommercialPipelineToCsv(
+    pipelineItems = [],
+    indicators = null,
+    { filenamePrefix = 'vellia-funil-comercial', filterSummary = '' } = {}
+  ) {
+    const csvContent = this.buildCommercialPipelineCsv(pipelineItems, indicators, { filterSummary });
     const filename = `${filenamePrefix}-${getFileDateStamp()}.csv`;
 
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -636,11 +675,12 @@ export class ExportReportService {
   }
 
   /**
-   * FASE 6: Dossiê Executivo PDF (A4 Paisagem) com Indicadores de Denominador Explícito + Funil
+   * FASE 6: Dossiê Executivo PDF (A4 Paisagem) com Indicadores, Desempenho das Fontes e Funil
    */
   static buildCommercialIndicatorsPdfHtml(pipelineItems = [], indicators = null, {
     title = 'Relatório de Funil Comercial & Indicadores Reais',
-    subtitle = 'Veeluen Solutions & Excelência Ambiental'
+    subtitle = 'Veeluen Solutions & Excelência Ambiental',
+    filterSummary = ''
   } = {}) {
     const nowStr = new Date().toLocaleString('pt-BR');
     const fmtPct = (p) => (p === null || p === undefined ? 'Sem base' : `${p.toFixed(1).replace('.', ',')}%`);
@@ -657,6 +697,30 @@ export class ExportReportService {
           { lbl: 'Margem realizada', val: fmtPct(indicators.realizedMargin?.percent), sub: `${indicators.realizedMargin?.sampleSize ?? 0} ganho(s)` }
         ]
       : [];
+
+    const sourceRows = indicators?.incrementalSourceValue?.sources || [];
+    const sourcesHtml = sourceRows.length > 0
+      ? `<h2 style="font-size:13px;margin:14px 0 6px;">Desempenho &amp; Valor Incremental por Fonte</h2>
+         <p style="font-size:10px;color:#64748B;margin:0 0 6px;">Método de atribuição: ${escapeHtml(indicators.incrementalSourceValue.attributionMethod || '')}</p>
+         <table style="margin-bottom:14px;">
+           <thead>
+             <tr><th>Fonte</th><th>Oportunidades</th><th>Exclusivas</th><th>Propostas</th><th>Vitórias</th><th>Taxa Vitória</th><th>Receita Atribuída</th></tr>
+           </thead>
+           <tbody>
+             ${sourceRows.map((s) => `
+               <tr>
+                 <td><strong>${escapeHtml(s.sourceName || s.sourceId)}</strong></td>
+                 <td>${s.totalOpportunitiesCount ?? 0}</td>
+                 <td>${s.exclusiveRelevantCount ?? 0}</td>
+                 <td>${s.proposalsSentCount ?? 0}</td>
+                 <td>${s.attributedWinsCount ?? 0}/${s.decidedCount ?? 0}</td>
+                 <td>${escapeHtml(fmtPct(s.winRatePercent))}</td>
+                 <td class="nowrap">${escapeHtml(formatCurrencyBrl(s.attributedWonRevenue || 0))}</td>
+               </tr>
+             `).join('')}
+           </tbody>
+         </table>`
+      : '';
 
     const rowsHtml = pipelineItems.map((it) => `
       <tr>
@@ -706,7 +770,7 @@ export class ExportReportService {
     <div>
       <div class="brand">VELLIA LICITAÇÕES V2 • INDICADORES REAIS &amp; FUNIL</div>
       <h1>${escapeHtml(title)}</h1>
-      <p>${escapeHtml(subtitle)} • Denominadores explícitos (zero dados demonstrativos)</p>
+      <p>${escapeHtml(subtitle)} • Denominadores explícitos (zero dados demonstrativos)${filterSummary ? ` • Filtros: ${escapeHtml(filterSummary)}` : ''}</p>
     </div>
     <div style="text-align:right;font-size:11px;color:#CBD5E1;">
       <div><strong>Emitido em:</strong> ${escapeHtml(nowStr)}</div>
@@ -716,6 +780,8 @@ export class ExportReportService {
   <div class="kpis">
     ${kpiCards.map((k) => `<div class="kpi"><div class="kpi-lbl">${escapeHtml(k.lbl)}</div><div class="kpi-val">${escapeHtml(k.val)}</div><div class="kpi-sub">${escapeHtml(k.sub)}</div></div>`).join('')}
   </div>
+  ${sourcesHtml}
+  <h2 style="font-size:13px;margin:10px 0 6px;">Oportunidades no Funil Comercial</h2>
   <table>
     <thead>
       <tr><th>Tipo</th><th>Comprador / Título</th><th>Empresa</th><th>Etapa</th><th>Proposta</th><th>Contratado</th><th>Responsável</th></tr>
@@ -732,6 +798,83 @@ export class ExportReportService {
     const html = this.buildCommercialIndicatorsPdfHtml(pipelineItems, indicators, options);
     this.openPrintWindow(html);
     return { exported: true, count: pipelineItems.length };
+  }
+
+  /**
+   * FASE 6: Resumo Diário Executivo em PDF (alertas deduplicados + movimentações 24h)
+   */
+  static buildDailyDigestPdfHtml(dailySummary, indicators = null, {
+    subtitle = 'Excelência Ambiental & Veeluen Solutions'
+  } = {}) {
+    const nowStr = new Date().toLocaleString('pt-BR');
+    const counts = dailySummary?.counts || {};
+    const alerts = dailySummary?.topAlerts || [];
+    const moves = dailySummary?.recentTransitions || [];
+
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Resumo Diário Comercial — Vellia Licitações</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', Inter, Arial, sans-serif; color: #0F172A; background: #FFF; }
+    .header { background: #0B192C; color: #FFF; padding: 16px 20px; border-radius: 10px; margin-bottom: 14px; }
+    .brand { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #5EEAD4; font-weight: 700; }
+    .header h1 { margin: 4px 0 2px; font-size: 17px; }
+    .header p { margin: 0; font-size: 11px; color: #CBD5E1; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .box { border: 1px solid #E2E8F0; border-radius: 8px; padding: 9px 11px; background: #F8FAFC; }
+    .lbl { font-size: 9.5px; text-transform: uppercase; color: #64748B; font-weight: 700; }
+    .val { font-size: 17px; font-weight: 700; margin-top: 2px; }
+    h2 { font-size: 13px; margin: 14px 0 6px; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; margin-bottom: 12px; }
+    th { background: #F1F5F9; padding: 6px 8px; text-align: left; font-size: 9.5px; text-transform: uppercase; }
+    td { padding: 6px 8px; border-bottom: 1px solid #E2E8F0; vertical-align: top; }
+    .print-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+    .print-btn { background: #0B192C; color: #FFF; border: none; padding: 8px 14px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    @media print { .print-actions { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="print-actions"><button class="print-btn" onclick="window.print()">Salvar PDF / Imprimir</button></div>
+  <div class="header">
+    <div class="brand">VELLIA LICITAÇÕES V2 • RESUMO DIÁRIO CONFIGURÁVEL</div>
+    <h1>Resumo Diário de Alertas &amp; Funil Comercial</h1>
+    <p>${escapeHtml(subtitle)} • Horário configurado: ${escapeHtml(dailySummary?.scheduledHour || '07:30')} • Emitido em ${escapeHtml(nowStr)}</p>
+  </div>
+  <div class="grid">
+    <div class="box"><div class="lbl">Alta Aderência</div><div class="val">${counts.highAdherence ?? 0}</div></div>
+    <div class="box"><div class="lbl">Prazos Críticos (7/3/1d)</div><div class="val">${counts.urgentDeadlines ?? 0}</div></div>
+    <div class="box"><div class="lbl">Editais Alterados</div><div class="val">${counts.opportunityChanges ?? 0}</div></div>
+    <div class="box"><div class="lbl">Contratos/PCAs Futuros</div><div class="val">${counts.futureContracts ?? 0}</div></div>
+    <div class="box"><div class="lbl">Falhas de Fontes</div><div class="val">${counts.failingSources ?? 0}</div></div>
+    <div class="box"><div class="lbl">Movimentos Funil (24h)</div><div class="val">${counts.pipelineMovesLast24h ?? 0}</div></div>
+  </div>
+  ${indicators ? `<p style="font-size:11px;color:#334155;"><strong>Receita contratada real:</strong> ${escapeHtml(formatCurrencyBrl(indicators.contractedRevenue?.total || 0))} (${indicators.contractedRevenue?.countedContracts ?? 0} contrato(s)) • <strong>Propostas enviadas:</strong> ${indicators.proposalConversion?.numerator ?? 0}</p>` : ''}
+  <h2>Principais Alertas Ativos (${alerts.length})</h2>
+  <table>
+    <thead><tr><th>Regra</th><th>Severidade</th><th>Alerta</th></tr></thead>
+    <tbody>
+      ${alerts.length > 0 ? alerts.map((a) => `<tr><td>${escapeHtml(a.ruleId)}</td><td>${escapeHtml(a.severity)}</td><td><strong>${escapeHtml(a.title)}</strong><div>${escapeHtml(a.message)}</div></td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;color:#64748B;">Nenhum alerta ativo no período.</td></tr>'}
+    </tbody>
+  </table>
+  <h2>Movimentações do Funil nas Últimas 24h (${moves.length})</h2>
+  <table>
+    <thead><tr><th>Oportunidade</th><th>Transição</th><th>Ator / Motivo</th></tr></thead>
+    <tbody>
+      ${moves.length > 0 ? moves.map((m) => `<tr><td>${escapeHtml(m.title)}</td><td>${escapeHtml(m.fromStage || 'Entrada')} &rarr; <strong>${escapeHtml(m.toStage)}</strong></td><td>${escapeHtml(m.actorName)}: ${escapeHtml(m.reason)}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;color:#64748B;">Nenhuma movimentação registrada nas últimas 24h.</td></tr>'}
+    </tbody>
+  </table>
+</body>
+</html>`;
+  }
+
+  static exportDailyDigestToPdf(dailySummary, indicators = null, options = {}) {
+    const html = this.buildDailyDigestPdfHtml(dailySummary, indicators, options);
+    this.openPrintWindow(html);
+    return { exported: true };
   }
 }
 

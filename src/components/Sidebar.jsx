@@ -29,6 +29,10 @@ import {
   sourceCatalogService,
   V2_SOURCES_UPDATED_EVENT
 } from '../services/v2/sourceCatalogService';
+import {
+  alertCenterV2Service,
+  V2_ALERTS_UPDATED_EVENT
+} from '../services/v2/alertCenterV2Service';
 import { authAccessService, matchesCompanyScope } from '../services/authAccessService';
 import { internalChatService } from '../services/internalChatService';
 import { documentVaultCloudService } from '../services/documentVaultCloudService';
@@ -61,6 +65,7 @@ export default function Sidebar({
   const [loginsCount, setLoginsCount] = useState(() => authAccessService.getUsers().length);
   const [chatUnreadTick, setChatUnreadTick] = useState(0);
   const [vaultTick, setVaultTick] = useState(0);
+  const [alertsTick, setAlertsTick] = useState(0);
 
   useEffect(() => {
     const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, () => {
@@ -87,6 +92,9 @@ export default function Sidebar({
     const unsubVault = EventBus.subscribe('vellia-vault-updated', () => {
       setVaultTick((t) => t + 1);
     });
+    const unsubV2Alerts = EventBus.subscribe(V2_ALERTS_UPDATED_EVENT, () => {
+      setAlertsTick((t) => t + 1);
+    });
     return () => {
       if (typeof unsubOpps === 'function') unsubOpps();
       if (typeof unsubExpired === 'function') unsubExpired();
@@ -96,6 +104,7 @@ export default function Sidebar({
       if (typeof unsubChat === 'function') unsubChat();
       if (typeof unsubUnread === 'function') unsubUnread();
       if (typeof unsubVault === 'function') unsubVault();
+      if (typeof unsubV2Alerts === 'function') unsubV2Alerts();
     };
   }, []);
 
@@ -126,6 +135,10 @@ export default function Sidebar({
 
   void chatUnreadTick;
   void vaultTick;
+  void alertsTick;
+  const unreadV2AlertsCount = isFeatureEnabled('v2CommercialPipeline')
+    ? alertCenterV2Service.getUnreadCount(currentUser?.id || 'default-user', lockedScope || 'ALL')
+    : 0;
   const chatUnreadCount = currentUser?.id
     ? internalChatService.getTotalUnreadCount(currentUser.id, lockedScope)
     : 0;
@@ -144,7 +157,13 @@ export default function Sidebar({
       ? [{ id: 'privadas', label: 'Compras Privadas', icon: Briefcase }]
       : []),
     ...(isFeatureEnabled('v2CommercialPipeline')
-      ? [{ id: 'funil', label: 'Funil & Indicadores', icon: BarChart3 }]
+      ? [{
+          id: 'funil',
+          label: 'Funil & Indicadores',
+          icon: BarChart3,
+          badge: unreadV2AlertsCount > 0 ? String(unreadV2AlertsCount) : undefined,
+          badgeTone: unreadV2AlertsCount > 0 ? 'warning' : undefined
+        }]
       : []),
     {
       id: 'agenda',

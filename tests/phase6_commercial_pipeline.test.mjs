@@ -231,13 +231,90 @@ test('8 Indicadores V2: denominadores explícitos, sem divisão por zero inventa
   assert.equal(ind.realizedMargin.sampleSize, 2);
   assert.equal(ind.realizedMargin.percent, 35);
 
-  // 8. Valor incremental por fonte: pncp:KEY-2 é exclusiva de source-comprasgov; vitória de pncp:KEY-1 vai para first-touch source-pncp
+  // 8. Valor incremental e desempenho por fonte: pncp:KEY-2 é exclusiva de source-comprasgov; vitória de pncp:KEY-1 vai para first-touch source-pncp
   const comprasRow = ind.incrementalSourceValue.sources.find((s) => s.sourceId === 'source-comprasgov');
   const pncpRow = ind.incrementalSourceValue.sources.find((s) => s.sourceId === 'source-pncp');
   assert.ok(comprasRow && pncpRow);
   assert.equal(comprasRow.exclusiveRelevantCount, 1);
+  assert.equal(comprasRow.totalOpportunitiesCount, 2);
+  assert.equal(comprasRow.proposalsSentCount, 1);
+  assert.equal(comprasRow.decidedCount, 1);
+  assert.equal(comprasRow.winRatePercent, 0);
   assert.equal(pncpRow.attributedWinsCount, 1);
+  assert.equal(pncpRow.decidedCount, 1);
+  assert.equal(pncpRow.winRatePercent, 100);
+  assert.equal(pncpRow.runSuccessCount, 1);
   assert.equal(pncpRow.attributedWonRevenue, 180000);
+
+  // Comparativo real por empresa (Excelência × Veeluen)
+  assert.ok(ind.byCompany);
+  assert.equal(ind.byCompany['veeluen-solutions'].wins, 1);
+  assert.equal(ind.byCompany['veeluen-solutions'].contractedRevenueTotal, 180000);
+  assert.equal(ind.byCompany['excelencia-ambiental'].wins, 1);
+  assert.equal(ind.byCompany['excelencia-ambiental'].decided, 2);
+  assert.equal(ind.byCompany['excelencia-ambiental'].winRatePercent, 50);
+});
+
+test('Fase 6 Filtros Reais & upsertFromEntity: filtra por UF/tipo/fonte/período e evita duplicação ao enviar ao funil', () => {
+  const svc = new CommercialPipelineService();
+  const first = svc.upsertFromEntity(
+    {
+      entityKind: 'CONVITE',
+      entityId: 'INV-900',
+      companyId: 'excelencia-ambiental',
+      title: 'Amostragem isocinética Suape',
+      buyerName: 'Termopernambuco',
+      sourceId: 'plat-websupply',
+      uf: 'PE',
+      stage: 'enviada',
+      proposedValue: 140000,
+      estimatedCost: 98000
+    },
+    'Ana Comercial'
+  );
+  const dup = svc.upsertFromEntity(
+    {
+      entityKind: 'CONVITE',
+      entityId: 'INV-900',
+      companyId: 'excelencia-ambiental',
+      title: 'Amostragem isocinética Suape',
+      buyerName: 'Termopernambuco',
+      uf: 'PE'
+    },
+    'Ana Comercial'
+  );
+  assert.equal(dup.id, first.id);
+  assert.equal(svc.listAll().length, 1);
+
+  svc.upsertFromEntity(
+    {
+      entityKind: 'EDITAL',
+      entityId: 'OPP-BA-1',
+      companyId: 'veeluen-solutions',
+      title: 'Operação de ETE',
+      buyerName: 'EMBASA',
+      sourceId: 'source-pncp',
+      uf: 'BA',
+      stage: 'ganha',
+      wonValue: 500000
+    },
+    'Ana Comercial'
+  );
+
+  const onlyPe = computeCommercialIndicators({
+    pipelineItems: svc.listAll(),
+    filters: { uf: 'PE' }
+  });
+  assert.equal(onlyPe.totalPipelineItems, 1);
+  assert.equal(onlyPe.contractedRevenue.total, 0);
+  assert.equal(onlyPe.estimatedMargin.percent, 30);
+
+  const onlyBaEdital = computeCommercialIndicators({
+    pipelineItems: svc.listAll(),
+    filters: { uf: 'BA', entityKind: 'EDITAL', sourceId: 'source-pncp', periodDays: 30 }
+  });
+  assert.equal(onlyBaEdital.totalPipelineItems, 1);
+  assert.equal(onlyBaEdital.contractedRevenue.total, 500000);
 });
 
 test('Alertas V2: cobre as 5 regras oficiais e deduplica estritamente em reexecuções', () => {
@@ -305,18 +382,83 @@ test('Alertas V2: cobre as 5 regras oficiais e deduplica estritamente em reexecu
   assert.equal(summary.counts.highAdherence, 1);
   assert.equal(summary.counts.urgentDeadlines, 1);
   assert.equal(summary.counts.failingSources, 1);
+
+  // Marca todos como lidos e zera contador de não lidos
+  assert.equal(alertSvc.getUnreadCount('user-ana', 'ALL'), 5);
+  const marked = alertSvc.markAllRead('user-ana', 'ALL');
+  assert.equal(marked, 5);
+  assert.equal(alertSvc.getUnreadCount('user-ana', 'ALL'), 0);
+
+  // Regras configuráveis: desabilitar regras específicas e janelas de prazo
+  const alertSvc2 = new AlertCenterV2Service();
+  alertSvc2.updatePreferences('user-cfg', {
+    deadlineWindowsDays: [3, 1],
+    enabledRules: {
+      source_persistent_failure: false,
+      opportunity_changed: false
+    }
+  });
+  const cfgRun = alertSvc2.evaluateAndDispatch({
+    ...payload,
+    userId: 'user-cfg',
+    opportunities: [{ ...payload.opportunities[0], daysLeft: 6 }]
+  });
+  const cfgRules = new Set(cfgRun.created.map((a) => a.ruleId));
+  assert.equal(cfgRules.has(V2_ALERT_RULES.HIGH_ADHERENCE_NEW), true);
+  assert.equal(cfgRules.has(V2_ALERT_RULES.FUTURE_CONTRACT_WINDOW), true);
+  assert.equal(cfgRules.has(V2_ALERT_RULES.DEADLINE_7D), false, 'Janela 7d desativada não deve disparar');
+  assert.equal(cfgRules.has(V2_ALERT_RULES.OPPORTUNITY_CHANGED), false, 'Regra alteracao desativada não deve disparar');
+  assert.equal(cfgRules.has(V2_ALERT_RULES.SOURCE_PERSISTENT_FAILURE), false, 'Regra falha fonte desativada não deve disparar');
 });
 
-test('Exportações Fase 6: gera CSV (UTF-8 BOM) e HTML/PDF com denominadores explícitos', () => {
-  const ind = computeCommercialIndicators({});
-  const csv = ExportReportService.buildCommercialPipelineCsv([], ind);
+test('Exportações Fase 6: gera CSV (UTF-8 BOM), PDF com desempenho de fontes e PDF do Resumo Diário', () => {
+  const ind = computeCommercialIndicators({
+    sources: [{ id: 'source-pncp', shortName: 'PNCP', status: SOURCE_STATUS.ATIVA, isActive: true }],
+    sourceRuns: [{ sourceId: 'source-pncp', status: 'success', startedAt: '2026-12-01T08:00:00Z' }],
+    pipelineItems: [
+      {
+        id: 'p-exp-1',
+        entityKind: 'EDITAL',
+        entityId: 'o-exp-1',
+        canonicalKey: 'pncp:EXP-1',
+        companyId: 'veeluen-solutions',
+        buyerName: 'COMPESA',
+        title: 'Operação de ETE',
+        sourceId: 'source-pncp',
+        uf: 'PE',
+        stage: 'ganha',
+        proposedValue: 200000,
+        estimatedCost: 140000,
+        wonValue: 195000,
+        realizedCost: 145000
+      }
+    ]
+  });
+  const csv = ExportReportService.buildCommercialPipelineCsv([], ind, { filterSummary: 'UF: PE' });
   assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('FILTROS APLICADOS'));
   assert.ok(csv.includes('INDICADOR COMERCIAL V2'));
+  assert.ok(csv.includes('DESEMPENHO DA FONTE'));
   assert.ok(csv.includes('Margem estimada (propostas)'));
   assert.ok(csv.includes('Margem realizada (contratos ganhos)'));
 
-  const html = ExportReportService.buildCommercialIndicatorsPdfHtml([], ind);
+  const html = ExportReportService.buildCommercialIndicatorsPdfHtml([], ind, { filterSummary: 'UF: PE' });
   assert.ok(html.includes('Denominadores explícitos'));
+  assert.ok(html.includes('Desempenho &amp; Valor Incremental por Fonte'));
+  assert.ok(html.includes('UF: PE'));
   assert.ok(html.includes('Margem estimada'));
   assert.ok(html.includes('Margem realizada'));
+
+  const digestHtml = ExportReportService.buildDailyDigestPdfHtml(
+    {
+      scheduledHour: '07:30',
+      counts: { highAdherence: 2, urgentDeadlines: 1, opportunityChanges: 0, futureContracts: 1, failingSources: 0, pipelineMovesLast24h: 3 },
+      topAlerts: [{ ruleId: 'high_adherence_new', severity: 'warning', title: 'Alta aderência COMPESA', message: 'Score 90' }],
+      recentTransitions: [{ title: 'Operação ETE', fromStage: 'enviada', toStage: 'ganha', actorName: 'Ana', reason: 'Homologada' }]
+    },
+    ind
+  );
+  assert.ok(digestHtml.includes('Resumo Diário de Alertas'));
+  assert.ok(digestHtml.includes('Alta aderência COMPESA'));
+  assert.ok(digestHtml.includes('Operação ETE'));
 });

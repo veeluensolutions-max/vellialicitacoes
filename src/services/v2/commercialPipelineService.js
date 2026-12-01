@@ -13,7 +13,7 @@
  */
 
 import { EventBus } from '../eventBus.js';
-import { recordAuditEvent } from '../auditTrailCloudService.js';
+import { recordAuditEvent, isAutomatedTestRuntime } from '../auditTrailCloudService.js';
 import { supabaseClient } from '../cloud/supabaseClient.js';
 import { buildCanonicalKey } from './provenanceService.js';
 import { SOURCE_STATUS, VALUE_STATUS } from './v2CatalogModels.js';
@@ -106,9 +106,53 @@ function roundPct(ratio) {
   return Math.round(ratio * 10000) / 100; // percentual com 2 casas (ex: 75.5)
 }
 
+function parseDateTimestamp(raw) {
+  if (!raw) return null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  const br = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (br) {
+    const t = Date.parse(`${br[3]}-${br[2]}-${br[1]}T12:00:00Z`);
+    return Number.isFinite(t) ? t : null;
+  }
+  const t = Date.parse(str);
+  return Number.isFinite(t) ? t : null;
+}
+
+function matchesDateRange(rawDate, { periodDays = null, dateFrom = null, dateTo = null } = {}) {
+  const hasRange = Boolean((Number(periodDays) > 0) || dateFrom || dateTo);
+  if (!hasRange) return true;
+  const ts = parseDateTimestamp(rawDate);
+  if (ts === null) return false;
+  if (Number(periodDays) > 0) {
+    const cutoff = Date.now() - Number(periodDays) * 86400000;
+    if (ts < cutoff) return false;
+  }
+  if (dateFrom) {
+    const fromTs = Date.parse(`${String(dateFrom).slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(fromTs) && ts < fromTs) return false;
+  }
+  if (dateTo) {
+    const toTs = Date.parse(`${String(dateTo).slice(0, 10)}T23:59:59.999Z`);
+    if (Number.isFinite(toTs) && ts > toTs) return false;
+  }
+  return true;
+}
+
+function matchesSourceFilter(rawSource, filterSource) {
+  if (!filterSource || filterSource === 'ALL') return true;
+  const a = String(rawSource || '').trim().toLowerCase();
+  const b = String(filterSource).trim().toLowerCase();
+  if (!a) return false;
+  if (a === b) return true;
+  if (b === 'source-pncp' && a.includes('pncp')) return true;
+  if (b === 'source-comprasgov' && (a.includes('compras.gov') || a.includes('comprasgov'))) return true;
+  return a.includes(b.replace(/^source-/, ''));
+}
+
 /**
  * Calcula TODOS os 8 indicadores comerciais da Especificação V2 Seção 11
- * com numerador, denominador, fórmula e cobertura de amostra explícitos.
+ * com numerador, denominador, fórmula, filtros reais, desempenho de fontes e comparativo por empresa.
  * Função pura para testes unitários e auditoria determinística.
  */
 export function computeCommercialIndicators({
@@ -117,17 +161,42 @@ export function computeCommercialIndicators({
   opportunities = [],
   pipelineItems = [],
   provenanceRecords = [],
-  companyScope = 'ALL'
+  companyScope = 'ALL',
+  filters = {},
+  includeCompanyBreakdown = true
 } = {}) {
   const scopeFilter = companyScope && companyScope !== 'ALL' ? companyScope : null;
+  const activeFilters = {
+    periodDays: Number(filters?.periodDays) > 0 ? Number(filters.periodDays) : null,
+    dateFrom: filters?.dateFrom || null,
+    dateTo: filters?.dateTo || null,
+    sourceId: filters?.sourceId && filters.sourceId !== 'ALL' ? filters.sourceId : null,
+    uf: filters?.uf && filters.uf !== 'ALL' ? String(filters.uf).toUpperCase() : null,
+    ownerName: filters?.ownerName && filters.ownerName !== 'ALL' ? String(filters.ownerName).trim() : null,
+    entityKind: filters?.entityKind && filters.entityKind !== 'ALL' ? filters.entityKind : null
+  };
 
-  const scopedPipeline = scopeFilter
-    ? pipelineItems.filter((p) => p.companyId === scopeFilter)
-    : [...pipelineItems];
+  const scopedPipeline = pipelineItems.filter((p) => {
+    if (!p) return false;
+    if (scopeFilter && p.companyId !== scopeFilter) return false;
+    if (activeFilters.entityKind && p.entityKind !== activeFilters.entityKind) return false;
+    if (activeFilters.uf && String(p.uf || '').toUpperCase() !== activeFilters.uf) return false;
+    if (activeFilters.ownerName && String(p.ownerName || '').trim().toLowerCase() !== activeFilters.ownerName.toLowerCase()) {
+      return false;
+    }
+    if (!matchesSourceFilter(p.sourceId, activeFilters.sourceId)) return false;
+    if (!matchesDateRange(p.stageUpdatedAt || p.createdAt, activeFilters)) return false;
+    return true;
+  });
 
-  const scopedOpps = scopeFilter
-    ? opportunities.filter((o) => normalizeCompanyId(o.companyId || o.recommendedCompany) === scopeFilter)
-    : [...opportunities];
+  const scopedOpps = opportunities.filter((o) => {
+    if (!o) return false;
+    if (scopeFilter && normalizeCompanyId(o.companyId || o.recommendedCompany) !== scopeFilter) return false;
+    if (activeFilters.uf && String(o.state || o.uf || '').toUpperCase() !== activeFilters.uf) return false;
+    if (!matchesSourceFilter(o.sourceId || o.portal, activeFilters.sourceId)) return false;
+    if (!matchesDateRange(o.capturedAt || o.publishDate || o.lastUpdated, activeFilters)) return false;
+    return true;
+  });
 
   // 1. COBERTURA = fontes ativas com execução bem-sucedida / fontes habilitadas
   const enabledSources = sources.filter(
@@ -266,21 +335,56 @@ export function computeCommercialIndicators({
   }
 
   const incrementalMap = new Map();
+  const runsStatsBySource = new Map();
+  for (const run of sourceRuns) {
+    if (!run?.sourceId) continue;
+    if (!runsStatsBySource.has(run.sourceId)) {
+      runsStatsBySource.set(run.sourceId, { success: 0, failed: 0, lastSuccessAt: null });
+    }
+    const rs = runsStatsBySource.get(run.sourceId);
+    if (run.status === 'success') {
+      rs.success += 1;
+      if (run.startedAt && (!rs.lastSuccessAt || String(run.startedAt) > String(rs.lastSuccessAt))) {
+        rs.lastSuccessAt = run.startedAt;
+      }
+    } else if (run.status === 'failed') {
+      rs.failed += 1;
+    }
+  }
+
   const ensureSourceBucket = (sourceId) => {
     if (!incrementalMap.has(sourceId)) {
       const srcMeta = sources.find((s) => s.id === sourceId || s.shortName === sourceId || s.name === sourceId);
+      const runStat = runsStatsBySource.get(srcMeta?.id || sourceId) || { success: 0, failed: 0, lastSuccessAt: null };
       incrementalMap.set(sourceId, {
         sourceId,
         sourceName: srcMeta?.shortName || srcMeta?.name || sourceId,
+        sourceStatus: srcMeta?.status || null,
+        lastSuccessAt: srcMeta?.lastSuccessAt || runStat.lastSuccessAt || null,
+        runSuccessCount: runStat.success,
+        runFailureCount: runStat.failed,
+        totalOpportunitiesCount: 0,
         exclusiveRelevantCount: 0,
         sharedRelevantCount: 0,
+        proposalsSentCount: 0,
+        decidedCount: 0,
         attributedWinsCount: 0,
         exclusiveWinsCount: 0,
+        winRatePercent: null,
         attributedWonRevenue: 0
       });
     }
     return incrementalMap.get(sourceId);
   };
+
+  // Volume único por fonte (desempenho de captação)
+  for (const [key] of oppKeyMap.entries()) {
+    const entries = sourcesByOppKey.get(key) || [];
+    const distinctSources = Array.from(new Set(entries.map((e) => e.sourceId)));
+    for (const sid of distinctSources) {
+      ensureSourceBucket(sid).totalOpportunitiesCount += 1;
+    }
+  }
 
   // Oportunidades relevantes (qualificadas no funil ou radar com alta aderência)
   const relevantKeys = new Set([
@@ -300,18 +404,41 @@ export function computeCommercialIndicators({
     }
   }
 
-  // Vitórias atribuídas por First-Touch (primeira fonte que descobriu a chave canônica)
-  const seenWonAttributionKeys = new Set();
-  for (const win of wonItems) {
-    const key = win.canonicalKey || `${win.entityKind}:${win.entityId}`;
-    if (seenWonAttributionKeys.has(key)) continue;
-    seenWonAttributionKeys.add(key);
-
+  // Propostas enviadas e decisões (ganha + perdida) atribuídas por First-Touch para taxa de vitória por fonte
+  const resolveFirstTouchSource = (item) => {
+    const key = item.canonicalKey || `${item.entityKind}:${item.entityId}`;
     const entries = (sourcesByOppKey.get(key) || []).slice().sort((a, b) =>
       String(a.fetchedAt || '').localeCompare(String(b.fetchedAt || ''))
     );
     const distinctSources = Array.from(new Set(entries.map((e) => e.sourceId)));
-    const firstSource = distinctSources[0] || win.sourceId || 'desconhecida';
+    return {
+      key,
+      distinctSources,
+      firstSource: distinctSources[0] || item.sourceId || 'desconhecida'
+    };
+  };
+
+  const seenProposalKeys = new Set();
+  const seenDecidedKeys = new Set();
+  for (const item of scopedPipeline) {
+    const { key, firstSource } = resolveFirstTouchSource(item);
+    if (PROPOSAL_SENT_OR_BEYOND.has(item.stage) && !seenProposalKeys.has(key)) {
+      seenProposalKeys.add(key);
+      ensureSourceBucket(firstSource).proposalsSentCount += 1;
+    }
+    if (KNOWN_RESULT_STAGES.has(item.stage) && !seenDecidedKeys.has(key)) {
+      seenDecidedKeys.add(key);
+      ensureSourceBucket(firstSource).decidedCount += 1;
+    }
+  }
+
+  // Vitórias atribuídas por First-Touch (primeira fonte que descobriu a chave canônica)
+  const seenWonAttributionKeys = new Set();
+  for (const win of wonItems) {
+    const { key, distinctSources, firstSource } = resolveFirstTouchSource(win);
+    if (seenWonAttributionKeys.has(key)) continue;
+    seenWonAttributionKeys.add(key);
+
     const bucket = ensureSourceBucket(firstSource);
     bucket.attributedWinsCount += 1;
     if (distinctSources.length <= 1) {
@@ -319,6 +446,44 @@ export function computeCommercialIndicators({
     }
     const val = parseNullableNumber(win.wonValue);
     if (val && val > 0) bucket.attributedWonRevenue += val;
+  }
+
+  // Calcula taxa de vitória por fonte com denominador explícito (nunca divide por zero)
+  for (const bucket of incrementalMap.values()) {
+    bucket.winRatePercent =
+      bucket.decidedCount > 0 ? roundPct(bucket.attributedWinsCount / bucket.decidedCount) : null;
+  }
+
+  // Comparativo real por empresa quando escopo é ALL
+  let byCompany = null;
+  if (!scopeFilter && includeCompanyBreakdown) {
+    byCompany = {};
+    for (const cid of ['excelencia-ambiental', 'veeluen-solutions']) {
+      const sub = computeCommercialIndicators({
+        sources,
+        sourceRuns,
+        opportunities,
+        pipelineItems,
+        provenanceRecords,
+        companyScope: cid,
+        filters,
+        includeCompanyBreakdown: false
+      });
+      byCompany[cid] = {
+        totalPipelineItems: sub.totalPipelineItems,
+        uniqueOpportunitiesCount: sub.uniqueOpportunities.count,
+        proposalsSent: sub.proposalConversion.numerator,
+        qualifiedInFunnel: sub.proposalConversion.denominator,
+        proposalConversionPercent: sub.proposalConversion.percent,
+        wins: sub.winRate.numerator,
+        decided: sub.winRate.denominator,
+        winRatePercent: sub.winRate.percent,
+        contractedRevenueTotal: sub.contractedRevenue.total,
+        countedContracts: sub.contractedRevenue.countedContracts,
+        estimatedMarginPercent: sub.estimatedMargin.percent,
+        realizedMarginPercent: sub.realizedMargin.percent
+      };
+    }
   }
 
   // Contagem por etapa do funil
@@ -329,9 +494,11 @@ export function computeCommercialIndicators({
 
   return {
     companyScope: scopeFilter || 'ALL',
+    appliedFilters: activeFilters,
     generatedAt: new Date().toISOString(),
     stageCounts,
     totalPipelineItems: scopedPipeline.length,
+    byCompany,
     coverage: {
       numerator: coveredSources.length,
       denominator: enabledSources.length,
@@ -496,6 +663,7 @@ export class CommercialPipelineService {
 
   async _persistPipelineAndHistory(item, historyEntry = null, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!item || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const headers = client.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' });
       const pipeRes = await fetchImpl(`${client.config.url}/rest/v1/commercial_pipeline`, {
@@ -601,6 +769,14 @@ export class CommercialPipelineService {
 
   getById(id) {
     return this.items.find((i) => i.id === id) || null;
+  }
+
+  /**
+   * Alias semântico usado por outros módulos (Compras Privadas, Editais Abertos, Radar Futuro)
+   * para promover uma oportunidade real ao funil comercial sem duplicar.
+   */
+  upsertFromEntity(payload, actor = null) {
+    return this.upsertItem(payload, actor);
   }
 
   /**

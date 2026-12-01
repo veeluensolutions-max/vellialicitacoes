@@ -14,8 +14,10 @@ import {
   RefreshCw,
   Info,
   Check,
+  CheckCheck,
   Trash2,
-  SlidersHorizontal
+  SlidersHorizontal,
+  FilterX
 } from 'lucide-react';
 import {
   commercialPipelineService,
@@ -31,11 +33,12 @@ import {
   V2_ALERTS_UPDATED_EVENT,
   V2_ALERT_RULE_META
 } from '../services/v2/alertCenterV2Service';
-import { sourceCatalogService } from '../services/v2/sourceCatalogService';
+import { sourceCatalogService, V2_SOURCES_UPDATED_EVENT } from '../services/v2/sourceCatalogService';
 import { futureRadarService } from '../services/v2/futureRadarService';
-import { privateProcurementService } from '../services/v2/privateProcurementService';
+import { privateProcurementService, V2_PRIVATE_UPDATED_EVENT } from '../services/v2/privateProcurementService';
 import { OpportunityService } from '../services/opportunityService';
 import { ExportReportService } from '../services/exportReportService';
+import { BRAZIL_STATES } from '../utils/brazilStates';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 
 function formatCurrency(val) {
@@ -66,6 +69,21 @@ const COMPANY_LABEL = {
   'veeluen-solutions': 'Veeluen Solutions'
 };
 
+const PERIOD_OPTIONS = [
+  { value: 'ALL', label: 'Todo período' },
+  { value: '30', label: 'Últimos 30 dias' },
+  { value: '90', label: 'Últimos 90 dias' },
+  { value: '365', label: 'Últimos 12 meses' }
+];
+
+const CONFIGURABLE_RULE_TOGGLES = [
+  { key: 'high_adherence_new', label: 'Novo edital de alta aderência' },
+  { key: 'deadline_windows', label: 'Prazos críticos (janelas 7 / 3 / 1d)' },
+  { key: 'opportunity_changed', label: 'Alteração / retificação de edital' },
+  { key: 'future_contract_window', label: 'Contrato / PCA / Ata futuro' },
+  { key: 'source_persistent_failure', label: 'Falha persistente de fonte' }
+];
+
 export default function CommercialPipelineView({
   selectedCompanyScope = 'ALL',
   permissions = null,
@@ -80,18 +98,27 @@ export default function CommercialPipelineView({
   const [subTab, setSubTab] = useState('funnel'); // funnel | kpis | alerts
   const [pipelineItems, setPipelineItems] = useState(() => commercialPipelineService.listAll());
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
+  const [sources, setSources] = useState(() => sourceCatalogService.listSources());
+  const [sourceRuns, setSourceRuns] = useState(() => sourceCatalogService.listRuns(null, 200));
+  const [privateInvites, setPrivateInvites] = useState(() => privateProcurementService.listInvitations());
   const [alerts, setAlerts] = useState(() => alertCenterV2Service.listAlerts(userId, effectiveCompany));
   const [alertPrefs, setAlertPrefs] = useState(() => alertCenterV2Service.getPreferences(userId));
   const [banner, setBanner] = useState(null);
+  const [referenceNowMs] = useState(() => Date.now());
 
-  // Filtros do funil
+  // Filtros globais comerciais (aplicados ao funil, indicadores e exportações)
   const [searchText, setSearchText] = useState('');
+  const [periodFilter, setPeriodFilter] = useState('ALL');
+  const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [ufFilter, setUfFilter] = useState('ALL');
+  const [ownerFilter, setOwnerFilter] = useState('ALL');
   const [stageFilter, setStageFilter] = useState('ALL');
   const [kindFilter, setKindFilter] = useState('ALL');
 
   // Filtros de alertas
   const [alertSeverityFilter, setAlertSeverityFilter] = useState('ALL');
   const [alertRuleFilter, setAlertRuleFilter] = useState('ALL');
+  const [unreadOnly, setUnreadOnly] = useState(false);
 
   // Modais
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -131,12 +158,21 @@ export default function CommercialPipelineView({
     const unsubOpps = EventBus.subscribe(VELLIA_EVENTS.OPPORTUNITIES_UPDATED, () => {
       setOpportunities(OpportunityService.listAll());
     });
+    const unsubSources = EventBus.subscribe(V2_SOURCES_UPDATED_EVENT, () => {
+      setSources(sourceCatalogService.listSources());
+      setSourceRuns(sourceCatalogService.listRuns(null, 200));
+    });
+    const unsubPriv = EventBus.subscribe(V2_PRIVATE_UPDATED_EVENT, () => {
+      setPrivateInvites(privateProcurementService.listInvitations());
+    });
     const unsubAlerts = EventBus.subscribe(V2_ALERTS_UPDATED_EVENT, () => {
       setAlerts(alertCenterV2Service.listAlerts(userId, effectiveCompany));
     });
     return () => {
       if (typeof unsubPipe === 'function') unsubPipe();
       if (typeof unsubOpps === 'function') unsubOpps();
+      if (typeof unsubSources === 'function') unsubSources();
+      if (typeof unsubPriv === 'function') unsubPriv();
       if (typeof unsubAlerts === 'function') unsubAlerts();
     };
   }, [userId, effectiveCompany]);
@@ -146,9 +182,72 @@ export default function CommercialPipelineView({
     setTimeout(() => setBanner(null), 5000);
   };
 
-  const sources = useMemo(() => sourceCatalogService.listSources(), []);
-  const sourceRuns = useMemo(() => sourceCatalogService.listRuns(null, 200), []);
-  const privateInvites = useMemo(() => privateProcurementService.listInvitations(), []);
+  const availableOwners = useMemo(() => {
+    const set = new Set();
+    for (const item of pipelineItems) {
+      if (item.ownerName) set.add(item.ownerName);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [pipelineItems]);
+
+  const availableSourceOptions = useMemo(() => {
+    const map = new Map();
+    for (const s of sources) {
+      if (s.isActive || s.status === 'ativa' || s.status === 'disponivel_manualmente') {
+        map.set(s.id, s.shortName || s.name);
+      }
+    }
+    for (const item of pipelineItems) {
+      if (item.sourceId && !map.has(item.sourceId)) {
+        map.set(item.sourceId, item.sourceId);
+      }
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [sources, pipelineItems]);
+
+  const activeFiltersObj = useMemo(
+    () => ({
+      periodDays: periodFilter !== 'ALL' ? Number(periodFilter) : null,
+      sourceId: sourceFilter !== 'ALL' ? sourceFilter : null,
+      uf: ufFilter !== 'ALL' ? ufFilter : null,
+      ownerName: ownerFilter !== 'ALL' ? ownerFilter : null,
+      entityKind: kindFilter !== 'ALL' ? kindFilter : null
+    }),
+    [periodFilter, sourceFilter, ufFilter, ownerFilter, kindFilter]
+  );
+
+  const hasActiveCommercialFilters = Boolean(
+    searchText.trim() ||
+    periodFilter !== 'ALL' ||
+    sourceFilter !== 'ALL' ||
+    ufFilter !== 'ALL' ||
+    ownerFilter !== 'ALL' ||
+    stageFilter !== 'ALL' ||
+    kindFilter !== 'ALL'
+  );
+
+  const filterSummary = useMemo(() => {
+    const parts = [];
+    if (periodFilter !== 'ALL') {
+      parts.push(PERIOD_OPTIONS.find((p) => p.value === periodFilter)?.label || `${periodFilter}d`);
+    }
+    if (sourceFilter !== 'ALL') parts.push(`Fonte: ${sourceFilter}`);
+    if (ufFilter !== 'ALL') parts.push(`UF: ${ufFilter}`);
+    if (ownerFilter !== 'ALL') parts.push(`Resp.: ${ownerFilter}`);
+    if (kindFilter !== 'ALL') parts.push(`Tipo: ${kindFilter}`);
+    if (stageFilter !== 'ALL') parts.push(`Etapa: ${PIPELINE_STAGE_META[stageFilter]?.label || stageFilter}`);
+    return parts.join(' • ');
+  }, [periodFilter, sourceFilter, ufFilter, ownerFilter, kindFilter, stageFilter]);
+
+  const handleResetFilters = () => {
+    setSearchText('');
+    setPeriodFilter('ALL');
+    setSourceFilter('ALL');
+    setUfFilter('ALL');
+    setOwnerFilter('ALL');
+    setStageFilter('ALL');
+    setKindFilter('ALL');
+  };
 
   const scopedPipeline = useMemo(() => {
     if (!effectiveCompany || effectiveCompany === 'ALL') return pipelineItems;
@@ -156,9 +255,21 @@ export default function CommercialPipelineView({
   }, [pipelineItems, effectiveCompany]);
 
   const filteredPipeline = useMemo(() => {
+    const cutoffMs = periodFilter !== 'ALL' ? referenceNowMs - Number(periodFilter) * 86400000 : null;
     return scopedPipeline.filter((item) => {
       if (stageFilter !== 'ALL' && item.stage !== stageFilter) return false;
       if (kindFilter !== 'ALL' && item.entityKind !== kindFilter) return false;
+      if (ufFilter !== 'ALL' && String(item.uf || '').toUpperCase() !== ufFilter) return false;
+      if (ownerFilter !== 'ALL' && String(item.ownerName || '') !== ownerFilter) return false;
+      if (sourceFilter !== 'ALL') {
+        const s = String(item.sourceId || '').toLowerCase();
+        const f = sourceFilter.toLowerCase();
+        if (s !== f && !s.includes(f.replace(/^source-/, ''))) return false;
+      }
+      if (cutoffMs !== null) {
+        const ts = Date.parse(item.stageUpdatedAt || item.createdAt || '');
+        if (!Number.isFinite(ts) || ts < cutoffMs) return false;
+      }
       if (searchText.trim()) {
         const q = searchText.trim().toLowerCase();
         return (
@@ -170,7 +281,7 @@ export default function CommercialPipelineView({
       }
       return true;
     });
-  }, [scopedPipeline, stageFilter, kindFilter, searchText]);
+  }, [scopedPipeline, stageFilter, kindFilter, ufFilter, ownerFilter, sourceFilter, periodFilter, searchText, referenceNowMs]);
 
   const indicators = useMemo(
     () =>
@@ -179,9 +290,10 @@ export default function CommercialPipelineView({
         sourceRuns,
         opportunities,
         pipelineItems,
-        companyScope: effectiveCompany
+        companyScope: effectiveCompany,
+        filters: activeFiltersObj
       }),
-    [sources, sourceRuns, opportunities, pipelineItems, effectiveCompany]
+    [sources, sourceRuns, opportunities, pipelineItems, effectiveCompany, activeFiltersObj]
   );
 
   const visibleAlerts = useMemo(() => {
@@ -189,9 +301,15 @@ export default function CommercialPipelineView({
       if (effectiveCompany !== 'ALL' && a.companyId !== 'ALL' && a.companyId !== effectiveCompany) return false;
       if (alertSeverityFilter !== 'ALL' && a.severity !== alertSeverityFilter) return false;
       if (alertRuleFilter !== 'ALL' && a.ruleId !== alertRuleFilter) return false;
+      if (unreadOnly && a.deliveryStatus === 'read') return false;
       return true;
     });
-  }, [alerts, effectiveCompany, alertSeverityFilter, alertRuleFilter]);
+  }, [alerts, effectiveCompany, alertSeverityFilter, alertRuleFilter, unreadOnly]);
+
+  const unreadAlertsCount = useMemo(
+    () => alerts.filter((a) => a.deliveryStatus !== 'read').length,
+    [alerts]
+  );
 
   const dailySummary = useMemo(
     () =>
@@ -347,20 +465,53 @@ export default function CommercialPipelineView({
     );
   };
 
+  const handleMarkAllAlertsRead = () => {
+    const count = alertCenterV2Service.markAllRead(userId, effectiveCompany);
+    setAlerts(alertCenterV2Service.listAlerts(userId, effectiveCompany));
+    notify('success', count > 0 ? `${count} alerta(s) marcado(s) como lido(s).` : 'Todos os alertas já estavam lidos.');
+  };
+
+  const handleToggleDeadlineWindow = (days) => {
+    const current = Array.isArray(alertPrefs.deadlineWindowsDays) ? alertPrefs.deadlineWindowsDays : [7, 3, 1];
+    const next = current.includes(days)
+      ? current.filter((d) => d !== days)
+      : [...current, days].sort((a, b) => b - a);
+    setAlertPrefs({ ...alertPrefs, deadlineWindowsDays: next });
+  };
+
+  const handleToggleRule = (ruleKey, checked) => {
+    setAlertPrefs({
+      ...alertPrefs,
+      enabledRules: {
+        ...(alertPrefs.enabledRules || {}),
+        [ruleKey]: checked
+      }
+    });
+  };
+
   const handleSavePrefs = (e) => {
     e.preventDefault();
     const updated = alertCenterV2Service.updatePreferences(userId, alertPrefs);
     setAlertPrefs(updated);
-    notify('success', 'Preferências de alertas e resumo diário atualizadas.');
+    notify('success', 'Preferências de alertas, janelas e resumo diário atualizadas.');
   };
 
   const handleExportCsv = () => {
-    const res = ExportReportService.exportCommercialPipelineToCsv(filteredPipeline, indicators);
-    notify('success', `CSV comercial exportado (${res.count} itens + 8 indicadores reais).`);
+    const res = ExportReportService.exportCommercialPipelineToCsv(filteredPipeline, indicators, {
+      filterSummary
+    });
+    notify('success', `CSV comercial exportado (${res.count} itens + 8 indicadores + desempenho das fontes).`);
   };
 
   const handleExportPdf = () => {
     ExportReportService.exportCommercialIndicatorsToPdf(filteredPipeline, indicators, {
+      subtitle: effectiveCompany === 'ALL' ? 'Excelência Ambiental & Veeluen Solutions' : COMPANY_LABEL[effectiveCompany],
+      filterSummary
+    });
+  };
+
+  const handleExportDailyDigestPdf = () => {
+    ExportReportService.exportDailyDigestToPdf(dailySummary, indicators, {
       subtitle: effectiveCompany === 'ALL' ? 'Excelência Ambiental & Veeluen Solutions' : COMPANY_LABEL[effectiveCompany]
     });
   };
@@ -377,7 +528,7 @@ export default function CommercialPipelineView({
       <div className="v-banner v-banner-info">
         <Info size={15} />
         <span>
-          <strong>Métricas auditáveis (V2 Seção 11):</strong> todos os indicadores exibem numerador, denominador e fórmula explícitos. Margem estimada (proposta) é mantida separada da margem realizada (contrato ganho). Zero resultados demonstrativos em produção.
+          <strong>Métricas auditáveis (V2 Seção 11):</strong> todos os indicadores exibem numerador, denominador e fórmula explícitos sobre dados reais. Margem estimada (proposta) é mantida separada da margem realizada (contrato ganho). Zero resultados demonstrativos em produção.
         </span>
       </div>
 
@@ -385,7 +536,7 @@ export default function CommercialPipelineView({
         <div>
           <h1 className="v-page-title">Funil Comercial, Propostas &amp; Indicadores</h1>
           <p className="v-page-subtitle">
-            Controle de conversão ponta a ponta com histórico de transições (data, ator e motivo), indicadores reais e alertas deduplicados.
+            Controle de conversão ponta a ponta com histórico de transições (data, ator e motivo), desempenho real das fontes e central de alertas configuráveis.
           </p>
         </div>
 
@@ -450,7 +601,7 @@ export default function CommercialPipelineView({
         </div>
       </div>
 
-      {/* Sub-abas */}
+      {/* Sub-abas e Filtros */}
       <div className="v-toolbar">
         <div className="v-segmented">
           <button
@@ -459,7 +610,7 @@ export default function CommercialPipelineView({
             onClick={() => setSubTab('funnel')}
           >
             <ArrowRight size={13} style={{ marginRight: '5px', verticalAlign: '-2px' }} />
-            Funil &amp; Propostas ({scopedPipeline.length})
+            Funil &amp; Propostas ({filteredPipeline.length})
           </button>
 
           <button
@@ -468,7 +619,7 @@ export default function CommercialPipelineView({
             onClick={() => setSubTab('kpis')}
           >
             <BarChart3 size={13} style={{ marginRight: '5px', verticalAlign: '-2px' }} />
-            8 Indicadores &amp; Atribuição
+            Indicadores &amp; Fontes
           </button>
 
           <button
@@ -477,39 +628,78 @@ export default function CommercialPipelineView({
             onClick={() => setSubTab('alerts')}
           >
             <Bell size={13} style={{ marginRight: '5px', verticalAlign: '-2px' }} />
-            Alertas Deduplicados &amp; Resumo ({visibleAlerts.length})
+            Alertas &amp; Resumo ({unreadAlertsCount > 0 ? `${unreadAlertsCount} novo(s)` : visibleAlerts.length})
           </button>
         </div>
 
-        {subTab === 'funnel' && (
+        {(subTab === 'funnel' || subTab === 'kpis') && (
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <div className="v-search-field" style={{ maxWidth: '240px' }}>
-              <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
-              <input
-                type="text"
-                placeholder="Filtrar título, órgão ou responsável..."
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-            </div>
+            {subTab === 'funnel' && (
+              <div className="v-search-field" style={{ maxWidth: '210px' }}>
+                <Search size={14} strokeWidth={1.75} color="var(--text-light)" />
+                <input
+                  type="text"
+                  placeholder="Filtrar título, órgão ou resp..."
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                />
+              </div>
+            )}
 
             <select
               className="v-select v-select-inline"
-              value={stageFilter}
-              onChange={(e) => setStageFilter(e.target.value)}
+              value={periodFilter}
+              onChange={(e) => setPeriodFilter(e.target.value)}
+              aria-label="Filtrar por período"
             >
-              <option value="ALL">Todas as 10 etapas</option>
-              {PIPELINE_STAGES.map((st) => (
-                <option key={st} value={st}>
-                  {PIPELINE_STAGE_META[st].label} ({indicators.stageCounts[st] || 0})
-                </option>
+              {PERIOD_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
 
             <select
               className="v-select v-select-inline"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              aria-label="Filtrar por fonte"
+            >
+              <option value="ALL">Todas as fontes</option>
+              {availableSourceOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>{opt.label}</option>
+              ))}
+            </select>
+
+            <select
+              className="v-select v-select-inline"
+              value={ufFilter}
+              onChange={(e) => setUfFilter(e.target.value)}
+              aria-label="Filtrar por UF"
+            >
+              <option value="ALL">Todas UFs</option>
+              {BRAZIL_STATES.map((s) => (
+                <option key={s.uf} value={s.uf}>{s.uf}</option>
+              ))}
+            </select>
+
+            {availableOwners.length > 0 && (
+              <select
+                className="v-select v-select-inline"
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value)}
+                aria-label="Filtrar por responsável"
+              >
+                <option value="ALL">Todos responsáveis</option>
+                {availableOwners.map((owner) => (
+                  <option key={owner} value={owner}>{owner}</option>
+                ))}
+              </select>
+            )}
+
+            <select
+              className="v-select v-select-inline"
               value={kindFilter}
               onChange={(e) => setKindFilter(e.target.value)}
+              aria-label="Filtrar por tipo"
             >
               <option value="ALL">Todos tipos</option>
               <option value="EDITAL">Edital</option>
@@ -518,6 +708,34 @@ export default function CommercialPipelineView({
               <option value="COTACAO">Cotação Privada</option>
               <option value="FUTURA">Contratação Futura</option>
             </select>
+
+            {subTab === 'funnel' && (
+              <select
+                className="v-select v-select-inline"
+                value={stageFilter}
+                onChange={(e) => setStageFilter(e.target.value)}
+                aria-label="Filtrar por etapa"
+              >
+                <option value="ALL">Todas as 10 etapas</option>
+                {PIPELINE_STAGES.map((st) => (
+                  <option key={st} value={st}>
+                    {PIPELINE_STAGE_META[st].label} ({indicators.stageCounts[st] || 0})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {hasActiveCommercialFilters && (
+              <button
+                type="button"
+                className="v-btn v-btn-ghost v-btn-sm"
+                onClick={handleResetFilters}
+                title="Limpar filtros comerciais"
+              >
+                <FilterX size={13} />
+                <span>Limpar</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -545,6 +763,22 @@ export default function CommercialPipelineView({
               <option value="info">Informativo</option>
             </select>
 
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={unreadOnly}
+                onChange={(e) => setUnreadOnly(e.target.checked)}
+              />
+              Somente não lidos
+            </label>
+
+            {unreadAlertsCount > 0 && (
+              <button type="button" className="v-btn v-btn-secondary v-btn-sm" onClick={handleMarkAllAlertsRead}>
+                <CheckCheck size={13} />
+                <span>Marcar todos lidos</span>
+              </button>
+            )}
+
             <button type="button" className="v-btn v-btn-primary v-btn-sm" onClick={handleEvaluateAlerts}>
               <RefreshCw size={13} />
               <span>Avaliar alertas agora</span>
@@ -556,7 +790,6 @@ export default function CommercialPipelineView({
       {/* ABA 1: FUNIL COMERCIAL & PROPOSTAS */}
       {subTab === 'funnel' && (
         <>
-          {/* Faixa compacta das 10 etapas */}
           <div
             style={{
               display: 'flex',
@@ -601,9 +834,13 @@ export default function CommercialPipelineView({
                     <tr>
                       <td colSpan={7} style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--text-muted)' }}>
                         <BarChart3 size={22} style={{ opacity: 0.5, marginBottom: '8px' }} />
-                        <div>Nenhum item no funil comercial ainda.</div>
+                        <div>
+                          {scopedPipeline.length === 0
+                            ? 'Nenhum item no funil comercial ainda.'
+                            : 'Nenhum item encontrado com os filtros aplicados.'}
+                        </div>
                         <div style={{ fontSize: '0.78rem', marginTop: '4px' }}>
-                          O funil inicia limpo (zero negócios fictícios). Clique em <strong>Incluir no Funil</strong> para acompanhar editais reais ou convites privados.
+                          O funil utiliza exclusivamente dados reais (zero negócios fictícios). Clique em <strong>Incluir no Funil</strong> para acompanhar editais reais ou convites privados.
                         </div>
                       </td>
                     </tr>
@@ -708,7 +945,7 @@ export default function CommercialPipelineView({
         </>
       )}
 
-      {/* ABA 2: 8 INDICADORES REAIS + VALOR INCREMENTAL DA FONTE */}
+      {/* ABA 2: 8 INDICADORES REAIS + COMPARATIVO POR EMPRESA + DESEMPENHO DAS FONTES */}
       {subTab === 'kpis' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div
@@ -780,10 +1017,76 @@ export default function CommercialPipelineView({
             ))}
           </div>
 
-          {/* Indicador 8: Valor Incremental da Fonte */}
+          {/* Comparativo Real por Empresa quando visão é consolidada (ALL) */}
+          {indicators.byCompany && (
+            <div className="v-table-wrap">
+              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>Comparativo Comercial por Empresa</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  Resultados reais segregados entre Excelência Ambiental e Veeluen Solutions (com os filtros ativos)
+                </div>
+              </div>
+              <div className="v-table-scroll">
+                <table className="v-table">
+                  <thead>
+                    <tr>
+                      <th>Empresa</th>
+                      <th>Itens Funil</th>
+                      <th>Propostas / Qualif.</th>
+                      <th>Vitórias / Decididas</th>
+                      <th>Taxa Vitória</th>
+                      <th>Receita Contratada</th>
+                      <th>Margem Est. / Real.</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {['excelencia-ambiental', 'veeluen-solutions'].map((cid) => {
+                      const row = indicators.byCompany[cid];
+                      return (
+                        <tr key={cid}>
+                          <td>
+                            <span
+                              className="v-tag"
+                              style={{
+                                borderLeft: `3px solid ${
+                                  cid === 'excelencia-ambiental'
+                                    ? 'var(--company-excelencia)'
+                                    : 'var(--company-veeluen)'
+                                }`
+                              }}
+                            >
+                              {COMPANY_LABEL[cid]}
+                            </span>
+                          </td>
+                          <td className="tabular">{row.totalPipelineItems}</td>
+                          <td className="tabular">
+                            {row.proposalsSent} / {row.qualifiedInFunnel} ({formatPct(row.proposalConversionPercent)})
+                          </td>
+                          <td className="tabular">
+                            {row.wins} / {row.decided}
+                          </td>
+                          <td className="tabular" style={{ fontWeight: 600 }}>
+                            {formatPct(row.winRatePercent)}
+                          </td>
+                          <td className="tabular">
+                            {row.countedContracts > 0 ? formatCurrency(row.contractedRevenueTotal) : 'R$ 0,00'}
+                          </td>
+                          <td className="tabular">
+                            {formatPct(row.estimatedMarginPercent)} / {formatPct(row.realizedMarginPercent)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Indicador 8: Desempenho & Valor Incremental da Fonte */}
           <div className="v-table-wrap">
             <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>8. Valor Incremental por Fonte</div>
+              <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>8. Desempenho &amp; Valor Incremental por Fonte</div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                 Método de atribuição explícito: <strong>{indicators.incrementalSourceValue.attributionMethod}</strong>
               </div>
@@ -793,29 +1096,42 @@ export default function CommercialPipelineView({
                 <thead>
                   <tr>
                     <th>Fonte</th>
-                    <th>Relevantes Exclusivas</th>
-                    <th>Relevantes Compartilhadas</th>
-                    <th>Vitórias Atribuídas (First-Touch)</th>
-                    <th>Vitórias Exclusivas</th>
+                    <th>Oportunidades</th>
+                    <th>Exclusivas / Comp.</th>
+                    <th>Propostas</th>
+                    <th>Vitórias (First-Touch)</th>
+                    <th>Taxa Vitória</th>
                     <th>Receita Atribuída</th>
+                    <th>Runs OK / Falha</th>
                   </tr>
                 </thead>
                 <tbody>
                   {indicators.incrementalSourceValue.sources.length === 0 ? (
                     <tr>
-                      <td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
-                        Nenhuma oportunidade qualificada ou vitória registrada ainda para atribuição por fonte.
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
+                        Nenhuma oportunidade ou vitória registrada ainda para atribuição por fonte.
                       </td>
                     </tr>
                   ) : (
                     indicators.incrementalSourceValue.sources.map((src) => (
                       <tr key={src.sourceId}>
                         <td style={{ fontWeight: 600 }}>{src.sourceName}</td>
-                        <td className="tabular">{src.exclusiveRelevantCount}</td>
-                        <td className="tabular">{src.sharedRelevantCount}</td>
-                        <td className="tabular">{src.attributedWinsCount}</td>
-                        <td className="tabular">{src.exclusiveWinsCount}</td>
-                        <td className="tabular">{formatCurrency(src.attributedWonRevenue)}</td>
+                        <td className="tabular">{src.totalOpportunitiesCount ?? 0}</td>
+                        <td className="tabular">
+                          {src.exclusiveRelevantCount} / {src.sharedRelevantCount}
+                        </td>
+                        <td className="tabular">{src.proposalsSentCount ?? 0}</td>
+                        <td className="tabular">
+                          {src.attributedWinsCount} / {src.decidedCount ?? 0}
+                          {src.exclusiveWinsCount > 0 ? ` (${src.exclusiveWinsCount} excl.)` : ''}
+                        </td>
+                        <td className="tabular">{formatPct(src.winRatePercent)}</td>
+                        <td className="tabular">
+                          {src.attributedWonRevenue > 0 ? formatCurrency(src.attributedWonRevenue) : 'R$ 0,00'}
+                        </td>
+                        <td className="tabular" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                          {src.runSuccessCount ?? 0} / {src.runFailureCount ?? 0}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -828,7 +1144,7 @@ export default function CommercialPipelineView({
 
       {/* ABA 3: ALERTAS DEDUPLICADOS & RESUMO DIÁRIO CONFIGURÁVEL */}
       {subTab === 'alerts' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(280px, 1fr)', gap: '16px', alignItems: 'start' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', gap: '16px', alignItems: 'start' }}>
           {/* Feed de Alertas Deduplicados */}
           <div className="v-table-wrap">
             <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -838,6 +1154,15 @@ export default function CommercialPipelineView({
                   Chave única por regra + entidade + usuário (reexecuções nunca geram alertas repetidos)
                 </div>
               </div>
+              <button
+                type="button"
+                className="v-btn v-btn-ghost v-btn-sm"
+                onClick={handleExportDailyDigestPdf}
+                title="Exportar resumo diário de alertas e movimentações em PDF"
+              >
+                <FileText size={13} />
+                <span>Exportar Resumo PDF</span>
+              </button>
             </div>
 
             <div className="v-table-scroll">
@@ -918,12 +1243,12 @@ export default function CommercialPipelineView({
             </div>
           </div>
 
-          {/* Painel de Resumo Diário Configurável */}
+          {/* Painel de Alertas Configuráveis & Resumo Diário */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div className="v-kpi-card" style={{ gap: '10px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.9rem' }}>
                 <SlidersHorizontal size={15} />
-                <span>Resumo Diário Configurável</span>
+                <span>Regras &amp; Resumo Diário Configurável</span>
               </div>
 
               <form onSubmit={handleSavePrefs} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -959,6 +1284,22 @@ export default function CommercialPipelineView({
                   </div>
                 </div>
 
+                <div>
+                  <label className="v-label">Janelas de alerta de prazo</label>
+                  <div style={{ display: 'flex', gap: '12px', marginTop: '4px', fontSize: '0.78rem' }}>
+                    {[7, 3, 1].map((d) => (
+                      <label key={d} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={(alertPrefs.deadlineWindowsDays || [7, 3, 1]).includes(d)}
+                          onChange={() => handleToggleDeadlineWindow(d)}
+                        />
+                        <span>{d}d</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <div>
                     <label className="v-label">Janela futuro (dias)</label>
@@ -981,6 +1322,22 @@ export default function CommercialPipelineView({
                       value={alertPrefs.sourceFailureThreshold}
                       onChange={(e) => setAlertPrefs({ ...alertPrefs, sourceFailureThreshold: Number(e.target.value) })}
                     />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="v-label">Regras ativas</label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px', fontSize: '0.76rem' }}>
+                    {CONFIGURABLE_RULE_TOGGLES.map((r) => (
+                      <label key={r.key} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={(alertPrefs.enabledRules || {})[r.key] !== false}
+                          onChange={(e) => handleToggleRule(r.key, e.target.checked)}
+                        />
+                        <span>{r.label}</span>
+                      </label>
+                    ))}
                   </div>
                 </div>
 

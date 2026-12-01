@@ -14,6 +14,7 @@
 
 import { EventBus } from '../eventBus.js';
 import { supabaseClient } from '../cloud/supabaseClient.js';
+import { isAutomatedTestRuntime } from '../auditTrailCloudService.js';
 import { computeDaysUntilIsoDate } from './futureRadarService.js';
 import { normalizeCompanyId } from './commercialPipelineService.js';
 
@@ -48,7 +49,14 @@ export const DEFAULT_ALERT_PREFERENCES = Object.freeze({
   minHighAdherenceScore: 80,
   deadlineWindowsDays: [7, 3, 1],
   futureWindowDays: 90,
-  sourceFailureThreshold: 3
+  sourceFailureThreshold: 3,
+  enabledRules: Object.freeze({
+    high_adherence_new: true,
+    deadline_windows: true,
+    opportunity_changed: true,
+    future_contract_window: true,
+    source_persistent_failure: true
+  })
 });
 
 export function buildAlertDedupKey({ ruleId, entityId, userId, eventToken = 'v1' }) {
@@ -68,7 +76,15 @@ export function evaluateV2AlertCandidates({
   sources = [],
   preferences = DEFAULT_ALERT_PREFERENCES
 } = {}) {
-  const prefs = { ...DEFAULT_ALERT_PREFERENCES, ...(preferences || {}) };
+  const prefs = {
+    ...DEFAULT_ALERT_PREFERENCES,
+    ...(preferences || {}),
+    enabledRules: {
+      ...DEFAULT_ALERT_PREFERENCES.enabledRules,
+      ...(preferences?.enabledRules || {})
+    }
+  };
+  const rules = prefs.enabledRules;
   const scopeFilter = companyScope && companyScope !== 'ALL' ? companyScope : null;
   const candidates = [];
 
@@ -82,7 +98,7 @@ export function evaluateV2AlertCandidates({
     const score = typeof opp.v2Score === 'number' ? opp.v2Score : Number(opp.adherence) || 0;
 
     // Regra 1: Novo edital de alta aderência
-    if (score >= prefs.minHighAdherenceScore) {
+    if (rules.high_adherence_new !== false && score >= prefs.minHighAdherenceScore) {
       candidates.push({
         dedupKey: buildAlertDedupKey({
           ruleId: V2_ALERT_RULES.HIGH_ADHERENCE_NEW,
@@ -105,7 +121,7 @@ export function evaluateV2AlertCandidates({
 
     // Regra 2: Prazo em 7, 3 e 1 dia (emite a faixa mais urgente alcançada)
     const daysLeft = typeof opp.daysLeft === 'number' ? opp.daysLeft : null;
-    if (daysLeft !== null && daysLeft >= 0) {
+    if (rules.deadline_windows !== false && daysLeft !== null && daysLeft >= 0) {
       const windows = Array.isArray(prefs.deadlineWindowsDays) ? prefs.deadlineWindowsDays : [7, 3, 1];
       let matchedRule = null;
       if (daysLeft <= 1 && windows.includes(1)) matchedRule = V2_ALERT_RULES.DEADLINE_1D;
@@ -137,7 +153,7 @@ export function evaluateV2AlertCandidates({
     // Regra 3: Alteração de edital (versão > 1 ou retificação/hash alterado)
     const versionNum = Number(opp.versionNumber || opp.version || 1);
     const hasAmendmentFlag = Boolean(opp.hasRectification || opp.lastChangeSummary || versionNum > 1);
-    if (hasAmendmentFlag) {
+    if (rules.opportunity_changed !== false && hasAmendmentFlag) {
       const changeToken = opp.payloadHash || `v${versionNum}`;
       candidates.push({
         dedupKey: buildAlertDedupKey({
@@ -162,81 +178,85 @@ export function evaluateV2AlertCandidates({
 
   // Regra 4: Contrato / PCA / Ata futuro dentro da janela de antecipação
   const futureWindow = Number(prefs.futureWindowDays) || 90;
-  for (const item of futureItems) {
-    if (!item || item.lifecycleStatus === 'cancelado' || item.lifecycleStatus === 'encerrado') continue;
-    if (
-      scopeFilter &&
-      Array.isArray(item.companyIds) &&
-      item.companyIds.length > 0 &&
-      !item.companyIds.includes(scopeFilter)
-    ) {
-      continue;
-    }
-    const targetDate = item.entityType === 'PCA' ? item.plannedDate || item.endDate : item.endDate;
-    const daysUntil = computeDaysUntilIsoDate(targetDate);
-    if (daysUntil !== null && daysUntil >= 0 && daysUntil <= futureWindow) {
-      const bucket = daysUntil <= 30 ? '30d' : daysUntil <= 60 ? '60d' : '90d';
-      candidates.push({
-        dedupKey: buildAlertDedupKey({
-          ruleId: V2_ALERT_RULES.FUTURE_CONTRACT_WINDOW,
-          entityId: item.id,
+  if (rules.future_contract_window !== false) {
+    for (const item of futureItems) {
+      if (!item || item.lifecycleStatus === 'cancelado' || item.lifecycleStatus === 'encerrado') continue;
+      if (
+        scopeFilter &&
+        Array.isArray(item.companyIds) &&
+        item.companyIds.length > 0 &&
+        !item.companyIds.includes(scopeFilter)
+      ) {
+        continue;
+      }
+      const targetDate = item.entityType === 'PCA' ? item.plannedDate || item.endDate : item.endDate;
+      const daysUntil = computeDaysUntilIsoDate(targetDate);
+      if (daysUntil !== null && daysUntil >= 0 && daysUntil <= futureWindow) {
+        const bucket = daysUntil <= 30 ? '30d' : daysUntil <= 60 ? '60d' : '90d';
+        candidates.push({
+          dedupKey: buildAlertDedupKey({
+            ruleId: V2_ALERT_RULES.FUTURE_CONTRACT_WINDOW,
+            entityId: item.id,
+            userId,
+            eventToken: `${targetDate}:${bucket}`
+          }),
           userId,
-          eventToken: `${targetDate}:${bucket}`
-        }),
-        userId,
-        companyId: scopeFilter || (item.companyIds?.length === 1 ? item.companyIds[0] : 'ALL'),
-        entityKind: item.entityType || 'CONTRATO',
-        entityId: item.id,
-        ruleId: V2_ALERT_RULES.FUTURE_CONTRACT_WINDOW,
-        severity: daysUntil <= 30 ? 'warning' : 'info',
-        channel: 'in_app',
-        title: `${item.entityType} futuro em ${daysUntil} dia(s): ${item.buyerName}`,
-        message: `${(item.object || '').slice(0, 180)} (previsão/vigência: ${targetDate}).`,
-        metadata: { daysUntil, targetDate }
-      });
+          companyId: scopeFilter || (item.companyIds?.length === 1 ? item.companyIds[0] : 'ALL'),
+          entityKind: item.entityType || 'CONTRATO',
+          entityId: item.id,
+          ruleId: V2_ALERT_RULES.FUTURE_CONTRACT_WINDOW,
+          severity: daysUntil <= 30 ? 'warning' : 'info',
+          channel: 'in_app',
+          title: `${item.entityType} futuro em ${daysUntil} dia(s): ${item.buyerName}`,
+          message: `${(item.object || '').slice(0, 180)} (previsão/vigência: ${targetDate}).`,
+          metadata: { daysUntil, targetDate }
+        });
+      }
     }
   }
 
   // Regra 5: Falha persistente de fonte (>= N falhas consecutivas recentes por fonte)
-  const threshold = Math.max(1, Number(prefs.sourceFailureThreshold) || 3);
-  const runsBySource = new Map();
-  for (const run of sourceRuns) {
-    if (!run?.sourceId) continue;
-    if (!runsBySource.has(run.sourceId)) runsBySource.set(run.sourceId, []);
-    runsBySource.get(run.sourceId).push(run);
-  }
-
-  for (const [sourceId, runs] of runsBySource.entries()) {
-    const sorted = runs
-      .slice()
-      .sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
-    let consecutiveFailures = 0;
-    for (const r of sorted) {
-      if (r.status === 'failed') consecutiveFailures += 1;
-      else break;
+  if (rules.source_persistent_failure !== false) {
+    const threshold = Math.max(1, Number(prefs.sourceFailureThreshold) || 3);
+    const runsBySource = new Map();
+    for (const run of sourceRuns) {
+      if (!run?.sourceId) continue;
+      if (!runsBySource.has(run.sourceId)) runsBySource.set(run.sourceId, []);
+      runsBySource.get(run.sourceId).push(run);
     }
-    if (consecutiveFailures >= threshold) {
-      const latestRun = sorted[0];
-      const srcMeta = sources.find((s) => s.id === sourceId);
-      const sourceName = srcMeta?.shortName || srcMeta?.name || sourceId;
-      candidates.push({
-        dedupKey: buildAlertDedupKey({
-          ruleId: V2_ALERT_RULES.SOURCE_PERSISTENT_FAILURE,
-          entityId: sourceId,
+
+    for (const [sourceId, runs] of runsBySource.entries()) {
+      const sorted = runs
+        .slice()
+        .sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
+      let consecutiveFailures = 0;
+      for (const r of sorted) {
+        if (r.status === 'failed') consecutiveFailures += 1;
+        else break;
+      }
+      if (consecutiveFailures >= threshold) {
+        const latestRun = sorted[0];
+        const srcMeta = sources.find((s) => s.id === sourceId);
+        const sourceName = srcMeta?.shortName || srcMeta?.name || sourceId;
+        candidates.push({
+          dedupKey: buildAlertDedupKey({
+            ruleId: V2_ALERT_RULES.SOURCE_PERSISTENT_FAILURE,
+            entityId: sourceId,
+            userId,
+            eventToken: `${consecutiveFailures}:${latestRun?.startedAt?.slice(0, 10) || 'today'}`
+          }),
           userId,
-          eventToken: `${consecutiveFailures}:${latestRun?.startedAt?.slice(0, 10) || 'today'}`
-        }),
-        userId,
-        companyId: 'ALL',
-        entityKind: 'SOURCE',
-        entityId: sourceId,
-        ruleId: V2_ALERT_RULES.SOURCE_PERSISTENT_FAILURE,
-        severity: 'critical',
-        channel: 'in_app',
-        title: `Falha persistente na fonte ${sourceName} (${consecutiveFailures}x seguidas)`,
-        message: `Último código de erro: ${latestRun?.errorCode || 'DESCONHECIDO'} — ${latestRun?.errorMessage || 'Verifique o console técnico de Portais Conectados.'}`,
-        metadata: { consecutiveFailures, errorCode: latestRun?.errorCode || null }
-      });
+          companyId: 'ALL',
+          entityKind: 'SOURCE',
+          entityId: sourceId,
+          ruleId: V2_ALERT_RULES.SOURCE_PERSISTENT_FAILURE,
+          severity: 'critical',
+          channel: 'in_app',
+          title: `Falha persistente na fonte ${sourceName} (${consecutiveFailures}x seguidas)`,
+          message: `Último código de erro: ${latestRun?.errorCode || 'DESCONHECIDO'} — ${latestRun?.errorMessage || 'Verifique o console técnico de Portais Conectados.'}`,
+          metadata: { consecutiveFailures, errorCode: latestRun?.errorCode || null }
+        });
+      }
     }
   }
 
@@ -336,6 +356,7 @@ export class AlertCenterV2Service {
     if (!Array.isArray(alerts) || alerts.length === 0 || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) {
       return false;
     }
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const res = await fetchImpl(`${client.config.url}/rest/v1/v2_alerts?on_conflict=dedup_key`, {
         method: 'POST',
@@ -350,6 +371,7 @@ export class AlertCenterV2Service {
 
   async _patchAlertStatusToCloud(alertId, patch, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!alertId || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const res = await fetchImpl(
         `${client.config.url}/rest/v1/v2_alerts?id=eq.${encodeURIComponent(String(alertId))}`,
@@ -367,6 +389,7 @@ export class AlertCenterV2Service {
 
   async _persistPreferencesToCloud(userId, prefs, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!userId || !prefs || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const res = await fetchImpl(`${client.config.url}/rest/v1/v2_alert_preferences`, {
         method: 'POST',
@@ -489,9 +512,14 @@ export class AlertCenterV2Service {
   }
 
   getPreferences(userId = 'default-user') {
+    const saved = this.preferencesByUser[userId] || {};
     return {
       ...DEFAULT_ALERT_PREFERENCES,
-      ...(this.preferencesByUser[userId] || {})
+      ...saved,
+      enabledRules: {
+        ...DEFAULT_ALERT_PREFERENCES.enabledRules,
+        ...(saved.enabledRules || {})
+      }
     };
   }
 
@@ -519,12 +547,41 @@ export class AlertCenterV2Service {
           : current.sourceFailureThreshold,
       deadlineWindowsDays: Array.isArray(patch.deadlineWindowsDays)
         ? patch.deadlineWindowsDays.map(Number).filter((n) => n > 0)
-        : current.deadlineWindowsDays
+        : current.deadlineWindowsDays,
+      enabledRules:
+        patch.enabledRules && typeof patch.enabledRules === 'object'
+          ? { ...current.enabledRules, ...patch.enabledRules }
+          : current.enabledRules
     };
     this.preferencesByUser[userId] = next;
     this.savePreferences();
     this._persistPreferencesToCloud(userId, next).catch(() => {});
     return next;
+  }
+
+  getUnreadCount(userId = null, companyScope = 'ALL') {
+    return this.listAlerts(userId, companyScope).filter((a) => a.deliveryStatus !== 'read').length;
+  }
+
+  markAllRead(userId = null, companyScope = 'ALL') {
+    const readAt = new Date().toISOString();
+    const targetIds = new Set(
+      this.listAlerts(userId, companyScope)
+        .filter((a) => a.deliveryStatus !== 'read')
+        .map((a) => a.id)
+    );
+    if (targetIds.size === 0) return 0;
+
+    this.alerts = this.alerts.map((a) =>
+      targetIds.has(a.id)
+        ? { ...a, deliveryStatus: 'read', readAt }
+        : a
+    );
+    this.saveAlerts();
+    for (const id of targetIds) {
+      this._patchAlertStatusToCloud(id, { delivery_status: 'read', read_at: readAt }).catch(() => {});
+    }
+    return targetIds.size;
   }
 
   listAlerts(userId = null, companyScope = 'ALL') {
