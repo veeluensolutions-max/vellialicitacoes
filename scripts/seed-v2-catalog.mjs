@@ -19,8 +19,11 @@ const allToValidate = args.has('--all-to-validate');
 
 function configureSupabaseFromEnv() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  if (url && key) supabaseClient.saveConfig(url, key);
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY;
+  if (url && key) supabaseClient.saveConfig(url, key, { persistToBrowser: false });
 }
 
 async function postIdempotent(table, rows, conflictColumns = null) {
@@ -29,7 +32,8 @@ async function postIdempotent(table, rows, conflictColumns = null) {
   const res = await fetch(url, {
     method: 'POST',
     headers: supabaseClient.getHeaders({
-      Prefer: 'resolution=merge-duplicates, return=minimal'
+      // Preserva edições humanas existentes (equivalente a ON CONFLICT DO NOTHING)
+      Prefer: 'resolution=ignore-duplicates, return=minimal'
     }),
     body: JSON.stringify(rows)
   });

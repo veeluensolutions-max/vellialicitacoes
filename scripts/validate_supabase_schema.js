@@ -1,6 +1,5 @@
 import { supabaseClient } from '../src/services/cloud/supabaseClient.js';
 import { DocumentVaultService } from '../src/services/vault/documentVaultService.js';
-import { GeneralAuditService } from '../src/services/admin/generalAuditService.js';
 
 async function main() {
   console.log('--- INICIANDO VALIDAÇÃO DO SCHEMA COMPLETO SUPABASE ---');

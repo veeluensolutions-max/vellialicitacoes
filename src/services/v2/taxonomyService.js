@@ -12,7 +12,7 @@
 
 import { supabaseClient } from '../cloud/supabaseClient.js';
 import { EventBus } from '../eventBus.js';
-import { recordAuditEvent } from '../auditTrailCloudService.js';
+import { recordAuditEvent, isAutomatedTestRuntime } from '../auditTrailCloudService.js';
 
 const TAXONOMY_STORAGE_KEY = 'vellia_v2_service_taxonomy_v1';
 const WEIGHTS_STORAGE_KEY = 'vellia_v2_company_weights_v1';
@@ -624,7 +624,7 @@ export class TaxonomyService {
     this.saveLocalServices();
     EventBus.emit(V2_TAXONOMY_UPDATED_EVENT, { services: this.listServices(), companyWeights: this.companyWeights });
 
-    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured()) {
+    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured() && !isAutomatedTestRuntime()) {
       try {
         await fetch(`${supabaseClient.config.url}/rest/v1/service_taxonomy`, {
           method: 'POST',
@@ -657,6 +657,15 @@ export class TaxonomyService {
     this.saveLocalServices();
     this.saveLocalWeights();
     EventBus.emit(V2_TAXONOMY_UPDATED_EVENT, { services: this.listServices(), companyWeights: this.companyWeights });
+
+    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured() && !isAutomatedTestRuntime()) {
+      fetch(`${supabaseClient.config.url}/rest/v1/service_taxonomy`, {
+        method: 'POST',
+        headers: supabaseClient.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+        body: JSON.stringify(this.services.map(mapToDb))
+      }).catch(() => {});
+    }
+
     return this.listServices();
   }
 

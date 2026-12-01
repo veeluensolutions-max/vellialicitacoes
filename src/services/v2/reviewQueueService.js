@@ -6,7 +6,7 @@
 
 import { supabaseClient } from '../cloud/supabaseClient.js';
 import { EventBus } from '../eventBus.js';
-import { recordAuditEvent } from '../auditTrailCloudService.js';
+import { recordAuditEvent, isAutomatedTestRuntime } from '../auditTrailCloudService.js';
 
 const REVIEW_STORAGE_KEY = 'vellia_v2_review_queue_v1';
 export const V2_REVIEW_QUEUE_UPDATED_EVENT = 'vellia-v2-review-queue-updated';
@@ -103,7 +103,7 @@ export class ReviewQueueService {
     this.saveLocal();
     EventBus.emit(V2_REVIEW_QUEUE_UPDATED_EVENT, this.listReviews());
 
-    if (supabaseClient.isConfigured() && this.cloudMode !== 'migration_pending') {
+    if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured() && !isAutomatedTestRuntime()) {
       try {
         const res = await fetch(
           `${supabaseClient.config.url}/rest/v1/opportunity_review_queue?on_conflict=opportunity_id`,

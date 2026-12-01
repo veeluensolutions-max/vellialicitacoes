@@ -26,7 +26,8 @@ import {
   V2_PIPELINE_UPDATED_EVENT,
   computeCommercialIndicators,
   computeItemEstimatedMargin,
-  computeItemRealizedMargin
+  computeItemRealizedMargin,
+  matchesSourceFilter
 } from '../services/v2/commercialPipelineService';
 import {
   alertCenterV2Service,
@@ -101,7 +102,7 @@ export default function CommercialPipelineView({
   const [sources, setSources] = useState(() => sourceCatalogService.listSources());
   const [sourceRuns, setSourceRuns] = useState(() => sourceCatalogService.listRuns(null, 200));
   const [privateInvites, setPrivateInvites] = useState(() => privateProcurementService.listInvitations());
-  const [alerts, setAlerts] = useState(() => alertCenterV2Service.listAlerts(userId, effectiveCompany));
+  const [alertsTick, setAlertsTick] = useState(0);
   const [alertPrefs, setAlertPrefs] = useState(() => alertCenterV2Service.getPreferences(userId));
   const [banner, setBanner] = useState(null);
   const [referenceNowMs] = useState(() => Date.now());
@@ -166,7 +167,7 @@ export default function CommercialPipelineView({
       setPrivateInvites(privateProcurementService.listInvitations());
     });
     const unsubAlerts = EventBus.subscribe(V2_ALERTS_UPDATED_EVENT, () => {
-      setAlerts(alertCenterV2Service.listAlerts(userId, effectiveCompany));
+      setAlertsTick((t) => t + 1);
     });
     return () => {
       if (typeof unsubPipe === 'function') unsubPipe();
@@ -175,7 +176,7 @@ export default function CommercialPipelineView({
       if (typeof unsubPriv === 'function') unsubPriv();
       if (typeof unsubAlerts === 'function') unsubAlerts();
     };
-  }, [userId, effectiveCompany]);
+  }, []);
 
   const notify = (type, message) => {
     setBanner({ type, message });
@@ -261,10 +262,8 @@ export default function CommercialPipelineView({
       if (kindFilter !== 'ALL' && item.entityKind !== kindFilter) return false;
       if (ufFilter !== 'ALL' && String(item.uf || '').toUpperCase() !== ufFilter) return false;
       if (ownerFilter !== 'ALL' && String(item.ownerName || '') !== ownerFilter) return false;
-      if (sourceFilter !== 'ALL') {
-        const s = String(item.sourceId || '').toLowerCase();
-        const f = sourceFilter.toLowerCase();
-        if (s !== f && !s.includes(f.replace(/^source-/, ''))) return false;
+      if (sourceFilter !== 'ALL' && !matchesSourceFilter(item.sourceId, sourceFilter)) {
+        return false;
       }
       if (cutoffMs !== null) {
         const ts = Date.parse(item.stageUpdatedAt || item.createdAt || '');
@@ -296,19 +295,23 @@ export default function CommercialPipelineView({
     [sources, sourceRuns, opportunities, pipelineItems, effectiveCompany, activeFiltersObj]
   );
 
+  const scopedAlerts = useMemo(() => {
+    void alertsTick;
+    return alertCenterV2Service.listAlerts(userId, effectiveCompany);
+  }, [userId, effectiveCompany, alertsTick]);
+
   const visibleAlerts = useMemo(() => {
-    return alerts.filter((a) => {
-      if (effectiveCompany !== 'ALL' && a.companyId !== 'ALL' && a.companyId !== effectiveCompany) return false;
+    return scopedAlerts.filter((a) => {
       if (alertSeverityFilter !== 'ALL' && a.severity !== alertSeverityFilter) return false;
       if (alertRuleFilter !== 'ALL' && a.ruleId !== alertRuleFilter) return false;
       if (unreadOnly && a.deliveryStatus === 'read') return false;
       return true;
     });
-  }, [alerts, effectiveCompany, alertSeverityFilter, alertRuleFilter, unreadOnly]);
+  }, [scopedAlerts, alertSeverityFilter, alertRuleFilter, unreadOnly]);
 
   const unreadAlertsCount = useMemo(
-    () => alerts.filter((a) => a.deliveryStatus !== 'read').length,
-    [alerts]
+    () => scopedAlerts.filter((a) => a.deliveryStatus !== 'read').length,
+    [scopedAlerts]
   );
 
   const dailySummary = useMemo(
@@ -317,9 +320,9 @@ export default function CommercialPipelineView({
         userId,
         companyScope: effectiveCompany,
         pipelineItems,
-        alertsOverride: alerts
+        alertsOverride: scopedAlerts
       }),
-    [userId, effectiveCompany, pipelineItems, alerts]
+    [userId, effectiveCompany, pipelineItems, scopedAlerts]
   );
 
   const handleOpenAddModal = () => {
@@ -458,7 +461,7 @@ export default function CommercialPipelineView({
       sourceRuns: sourceCatalogService.listRuns(null, 200),
       sources: sourceCatalogService.listSources()
     });
-    setAlerts(alertCenterV2Service.listAlerts(userId, effectiveCompany));
+    setAlertsTick((t) => t + 1);
     notify(
       'success',
       `Avaliação de alertas concluída: ${res.createdCount} novo(s), ${res.deduplicatedSkipped} duplicado(s) suprimido(s).`
@@ -467,7 +470,7 @@ export default function CommercialPipelineView({
 
   const handleMarkAllAlertsRead = () => {
     const count = alertCenterV2Service.markAllRead(userId, effectiveCompany);
-    setAlerts(alertCenterV2Service.listAlerts(userId, effectiveCompany));
+    setAlertsTick((t) => t + 1);
     notify('success', count > 0 ? `${count} alerta(s) marcado(s) como lido(s).` : 'Todos os alertas já estavam lidos.');
   };
 

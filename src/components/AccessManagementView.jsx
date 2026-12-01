@@ -56,7 +56,6 @@ export default function AccessManagementView({ currentUser, onLogout }) {
     const unsubPresence = EventBus.subscribe(PRESENCE_UPDATED_EVENT, (snap) => {
       setPresenceSnapshot(snap || userPresenceService.getSnapshot());
     });
-    setPresenceSnapshot(userPresenceService.getSnapshot());
     return () => {
       if (typeof unsubUsers === 'function') unsubUsers();
       if (typeof unsubPresence === 'function') unsubPresence();

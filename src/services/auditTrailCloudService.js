@@ -6,7 +6,7 @@
  */
 
 import { supabaseClient } from './cloud/supabaseClient.js';
-import { redactSecretsFromObject } from './v2/securityGuardService.js';
+import { redactSecretsFromObject, neutralizeCsvFormula } from './v2/securityGuardService.js';
 
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
@@ -197,7 +197,7 @@ export function formatAuditDateTime(iso) {
 }
 
 export function exportAuditTrailCsv(logs = []) {
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const esc = (v) => `"${neutralizeCsvFormula(v).replace(/"/g, '""')}"`;
   const headers = [
     'Data e Hora',
     'Usuário / Origem',

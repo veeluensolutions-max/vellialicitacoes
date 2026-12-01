@@ -138,7 +138,7 @@ export default function IntegratedCalendarView({
   const lockedScope = permissions?.lockedCompanyScope || null;
   const effectiveScope = lockedScope || selectedCompanyScope || 'ALL';
 
-  const now = new Date();
+  const [now] = useState(() => new Date());
   const todayKey = toDateKey(now);
 
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());

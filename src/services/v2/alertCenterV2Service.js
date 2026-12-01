@@ -369,6 +369,27 @@ export class AlertCenterV2Service {
     }
   }
 
+  async _patchAlertsBatchToCloud(alertIds = [], patch, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
+    if (!Array.isArray(alertIds) || alertIds.length === 0 || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) {
+      return false;
+    }
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
+    try {
+      const encodedIds = alertIds.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+      const res = await fetchImpl(
+        `${client.config.url}/rest/v1/v2_alerts?id=in.(${encodeURIComponent(encodedIds)})`,
+        {
+          method: 'PATCH',
+          headers: client.getHeaders({ Prefer: 'return=minimal' }),
+          body: JSON.stringify(patch)
+        }
+      );
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
   async _patchAlertStatusToCloud(alertId, patch, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!alertId || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
     if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
@@ -578,9 +599,10 @@ export class AlertCenterV2Service {
         : a
     );
     this.saveAlerts();
-    for (const id of targetIds) {
-      this._patchAlertStatusToCloud(id, { delivery_status: 'read', read_at: readAt }).catch(() => {});
-    }
+    this._patchAlertsBatchToCloud(Array.from(targetIds), {
+      delivery_status: 'read',
+      read_at: readAt
+    }).catch(() => {});
     return targetIds.size;
   }
 

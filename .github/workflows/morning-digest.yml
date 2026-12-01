@@ -40,6 +40,7 @@ jobs:
       - name: Atualizar base oficial (PNCP + Compras.gov.br + ARP) antes do disparo
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SWEEP_MAX_PER_QUERY: '8'
           SWEEP_FUTURE_RADAR: 'true'
@@ -49,6 +50,7 @@ jobs:
       - name: Gerar e disparar Resumo Matinal V2 com alertas deduplicados
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           DIGEST_EMAIL_TO: ${{ secrets.DIGEST_EMAIL_TO }}

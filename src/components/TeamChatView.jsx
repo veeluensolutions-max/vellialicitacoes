@@ -121,7 +121,6 @@ export default function TeamChatView({ currentUser, permissions = null }) {
       setOpportunities(OpportunityService.listAll());
     });
 
-    setPresenceSnapshot(userPresenceService.getSnapshot());
     internalChatService.syncWithCloud().catch(() => {});
 
     return () => {
@@ -133,11 +132,13 @@ export default function TeamChatView({ currentUser, permissions = null }) {
     };
   }, []);
 
+  const currentUserId = currentUser?.id ? String(currentUser.id) : null;
+
   const onlineIdsSet = useMemo(() => {
     const ids = new Set(presenceSnapshot?.onlineUserIds || []);
-    if (currentUser?.id) ids.add(String(currentUser.id));
+    if (currentUserId) ids.add(currentUserId);
     return ids;
-  }, [presenceSnapshot, currentUser?.id]);
+  }, [presenceSnapshot, currentUserId]);
 
   const onlineUsersNow = useMemo(() => {
     const byId = new Map();
@@ -147,7 +148,7 @@ export default function TeamChatView({ currentUser, permissions = null }) {
           id: String(u.id),
           name: u.name,
           roleLabel: u.roleLabel || u.role,
-          isMe: Boolean(currentUser?.id && String(u.id) === String(currentUser.id))
+          isMe: Boolean(currentUserId && String(u.id) === currentUserId)
         });
       }
     }
@@ -157,7 +158,7 @@ export default function TeamChatView({ currentUser, permissions = null }) {
           id: String(p.userId),
           name: p.name,
           roleLabel: p.roleLabel || p.role,
-          isMe: Boolean(currentUser?.id && String(p.userId) === String(currentUser.id))
+          isMe: Boolean(currentUserId && String(p.userId) === currentUserId)
         });
       }
     }
@@ -166,13 +167,13 @@ export default function TeamChatView({ currentUser, permissions = null }) {
       if (!a.isMe && b.isMe) return 1;
       return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
     });
-  }, [users, onlineIdsSet, presenceSnapshot, currentUser?.id]);
+  }, [users, onlineIdsSet, presenceSnapshot, currentUserId]);
 
   const colleagues = useMemo(() => {
     return users
       .filter((u) => {
         if (!u || u.status !== 'ATIVO') return false;
-        if (currentUser?.id && u.id === currentUser.id) return false;
+        if (currentUserId && String(u.id) === currentUserId) return false;
         return true;
       })
       .sort((a, b) => {
@@ -181,7 +182,7 @@ export default function TeamChatView({ currentUser, permissions = null }) {
         if (aOn !== bOn) return bOn - aOn;
         return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
       });
-  }, [users, currentUser?.id, onlineIdsSet]);
+  }, [users, currentUserId, onlineIdsSet]);
 
   const onlineColleaguesCount = useMemo(
     () => colleagues.filter((c) => onlineIdsSet.has(String(c.id))).length,

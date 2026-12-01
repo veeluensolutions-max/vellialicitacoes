@@ -7,7 +7,7 @@ import { EventBus } from './eventBus.js';
 import { supabaseClient } from './cloud/supabaseClient.js';
 import { hashPassword, verifyPassword, isPasswordHash } from './passwordCrypto.js';
 import { recordAuditEvent } from './auditTrailCloudService.js';
-import { computeRbacPermissions } from './v2/securityGuardService.js';
+import { computeRbacPermissions, assertAuthorizedAction } from './v2/securityGuardService.js';
 
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
@@ -57,14 +57,15 @@ export function getUserPermissions(user) {
 
 export function matchesCompanyScope(opportunity, scope) {
   if (!scope || scope === 'ALL') return true;
-  const comp = (opportunity?.recommendedCompany || '').toLowerCase();
+  const comp = (opportunity?.recommendedCompany || '').toLowerCase().trim();
+  const explicitScope = opportunity?.companyScope || null;
   if (scope === 'veeluen-solutions') {
-    return comp.includes('veeluen') || !comp || opportunity?.companyScope === 'veeluen-solutions';
+    return comp.includes('veeluen') || explicitScope === 'veeluen-solutions';
   }
   if (scope === 'excelencia-ambiental') {
-    return comp.includes('excel') || opportunity?.companyScope === 'excelencia-ambiental';
+    return comp.includes('excel') || explicitScope === 'excelencia-ambiental';
   }
-  return true;
+  return false;
 }
 
 /**
@@ -465,6 +466,7 @@ class AuthAccessService {
         result: 'SUCESSO'
       });
     }
+    supabaseClient.clearAccessToken();
     try {
       if (typeof window !== 'undefined') {
         if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -474,7 +476,15 @@ class AuthAccessService {
     EventBus.emit('vellia-auth-session-changed', { user: null });
   }
 
-  async createUserAsync({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }) {
+  _assertAdminActor(actor = null) {
+    const resolved = actor || this.getCurrentSession();
+    if (resolved || typeof window !== 'undefined') {
+      assertAuthorizedAction(resolved, 'canManageAccess');
+    }
+  }
+
+  async createUserAsync({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }, actor = null) {
+    this._assertAdminActor(actor);
     const cleanPassword = String(password || '').trim();
     if (!cleanPassword || cleanPassword.length < 4) {
       throw new Error('A senha deve ter pelo menos 4 caracteres.');
@@ -487,10 +497,11 @@ class AuthAccessService {
       role,
       companyScope,
       department
-    });
+    }, actor);
   }
 
-  async updateUserAsync(id, fields) {
+  async updateUserAsync(id, fields, actor = null) {
+    this._assertAdminActor(actor);
     const nextFields = { ...fields };
     const rawPass = fields.password !== undefined ? String(fields.password || '').trim() : '';
 
@@ -504,10 +515,11 @@ class AuthAccessService {
       delete nextFields.password;
     }
 
-    return this.updateUser(id, nextFields);
+    return this.updateUser(id, nextFields, actor);
   }
 
-  createUser({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }) {
+  createUser({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }, actor = null) {
+    this._assertAdminActor(actor);
     const cleanName = String(name || '').trim();
     const cleanLogin = String(login || '').trim().toLowerCase();
     const cleanPassword = String(password || '').trim();
@@ -556,7 +568,8 @@ class AuthAccessService {
     return newUser;
   }
 
-  updateUser(id, fields) {
+  updateUser(id, fields, actor = null) {
+    this._assertAdminActor(actor);
     const idx = this.users.findIndex(u => u.id === id);
     if (idx === -1) return null;
 
@@ -622,7 +635,8 @@ class AuthAccessService {
     return updatedUser;
   }
 
-  toggleStatus(id) {
+  toggleStatus(id, actor = null) {
+    this._assertAdminActor(actor);
     const idx = this.users.findIndex(u => u.id === id);
     if (idx === -1) return null;
     if (this.users[idx].isMaster && this.users.filter(u => u.status === 'ATIVO').length <= 1) {
@@ -645,7 +659,8 @@ class AuthAccessService {
     return updated;
   }
 
-  deleteUser(id) {
+  deleteUser(id, actor = null) {
+    this._assertAdminActor(actor);
     const target = this.users.find(u => u.id === id);
     if (!target) return false;
     if (target.isMaster && this.users.length <= 1) {

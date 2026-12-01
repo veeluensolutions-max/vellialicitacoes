@@ -28,6 +28,7 @@ import { isFeatureEnabled } from '../src/config/featureFlags.js';
 import {
   buildCanonicalKey,
   buildOpportunitySourceRecord,
+  computePayloadHash,
   recordOpportunityProvenance
 } from '../src/services/v2/provenanceService.js';
 import { createPncpOfficialAdapter } from '../src/services/v2/adapters/pncpOfficialAdapter.js';
@@ -44,9 +45,12 @@ import { redactSecretsFromObject } from '../src/services/v2/securityGuardService
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const envKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const envKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY;
   if (envUrl && envKey) {
-    supabaseClient.saveConfig(envUrl, envKey);
+    supabaseClient.saveConfig(envUrl, envKey, { persistToBrowser: false });
   }
 }
 
@@ -247,6 +251,7 @@ export async function runCloudSweep() {
 
   // 3A-0. API Oficial PNCP Consulta v1 (OpenAPI 3.1.0, janela sobreposta + paginação retomável)
   let pncpOfficialRun = null;
+  const pncpProvenanceCandidates = [];
   const sweepLookbackDays = Number(process.env.SWEEP_LOOKBACK_DAYS || 3);
   const sweepOverlapDays = Number(process.env.SWEEP_OVERLAP_DAYS || 1);
   const sweepMaxPages = Math.max(1, Math.min(5, Number(process.env.SWEEP_MAX_PAGES || 2)));
@@ -292,7 +297,9 @@ export async function runCloudSweep() {
         for (const item of pncpPipe.opportunities) {
           const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial PNCP Consulta v1');
           if (enriched && Number(enriched.score || 0) >= 40) {
-            ingestCandidate(enriched);
+            if (ingestCandidate(enriched)) {
+              pncpProvenanceCandidates.push({ opp: enriched, raw: item });
+            }
           }
         }
       } else if (pncpOfficialRun) {
@@ -316,7 +323,9 @@ export async function runCloudSweep() {
       for (const raw of rawPncpItems) {
         if (!raw) continue;
         const enriched = OpportunityService.enrichOpportunity(raw, 'Robô Cloud V2 (PNCP Oficial)');
-        ingestCandidate(enriched);
+        if (ingestCandidate(enriched)) {
+          pncpProvenanceCandidates.push({ opp: enriched, raw });
+        }
       }
     } catch (err) {
       sourceStats.pncp.status = `AVISO: ${err.message}`;
@@ -438,6 +447,12 @@ export async function runCloudSweep() {
           daysLeft: 90
         });
         const topScore = qual?.primary?.score || 0;
+        const arpServiceIds = Array.from(
+          new Set([
+            ...(qual?.byCompany?.['excelencia-ambiental']?.service_ids || []),
+            ...(qual?.byCompany?.['veeluen-solutions']?.service_ids || [])
+          ])
+        );
         if (topScore >= 45 && qual.matchedCompanies.length > 0) {
           relevantArps.push({
             id: ata.id,
@@ -455,6 +470,7 @@ export async function runCloudSweep() {
             value_status: ata.valueStatus || 'nao_informado',
             lifecycle_status: 'previsto',
             company_ids: qual.matchedCompanies,
+            service_ids: arpServiceIds,
             confidence: topScore >= 70 ? 'alta' : 'media',
             official_url: ata.officialUrl || null
           });
@@ -544,11 +560,17 @@ export async function runCloudSweep() {
     supabaseGrandTotal: finalList.length
   };
 
-  // 6. Telemetria V2 (degrada suavemente se o pacote SQL 001–008 ainda não tiver sido aplicado)
+  // 6. Telemetria V2 (degrada suavemente se o pacote SQL 001–011 ainda não tiver sido aplicado)
   try {
     const provenanceRecords = [];
-    for (const item of toUpsert.slice(0, 120)) {
-      const rec = await buildOpportunitySourceRecord(item, 'source-pncp', { fetchedAt: nowIso });
+    for (const entry of pncpProvenanceCandidates.slice(0, 120)) {
+      const rec = await buildOpportunitySourceRecord(entry.opp, 'source-pncp', {
+        externalId: entry.raw?.externalId || entry.raw?.idPncp || entry.opp.idPncp || entry.opp.id,
+        officialUrl: entry.raw?.url || entry.opp.pncpUrl || entry.opp.url,
+        publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
+        fetchedAt: nowIso,
+        rawPayload: entry.raw?.rawPayload || entry.raw
+      });
       if (rec) provenanceRecords.push(rec);
     }
     for (const entry of cgovProvenanceCandidates.slice(0, 60)) {
@@ -564,6 +586,48 @@ export async function runCloudSweep() {
 
     const provResult = await recordOpportunityProvenance(provenanceRecords, { client: supabaseClient });
 
+    // Persiste qualificações estruturadas V2 em public.opportunity_matches (Fase 3)
+    if (v2QualificationByOppId.size > 0) {
+      const matchRows = [];
+      for (const [oppId, qual] of Array.from(v2QualificationByOppId.entries()).slice(0, 120)) {
+        const oppObj = toUpsertMap.get(oppId);
+        const inputHash = await computePayloadHash({
+          id: oppId,
+          object: oppObj?.object || oppObj?.title || '',
+          state: oppObj?.state || ''
+        });
+        for (const companyId of ['excelencia-ambiental', 'veeluen-solutions']) {
+          const comp = qual?.byCompany?.[companyId];
+          if (!comp) continue;
+          matchRows.push({
+            opportunity_id: oppId,
+            company_id: companyId,
+            model_version: comp.model_version || 'v2-hybrid-lexical-semantic-1.1',
+            input_hash: inputHash,
+            service_ids: comp.service_ids || [],
+            score: Number(comp.score) || 0,
+            score_band: comp.score_band || 'baixa_aderencia',
+            score_components: comp.score_components || {},
+            confidence: comp.confidence || 'baixa',
+            evidence: comp.evidence || [],
+            requirements: comp.requirements || [],
+            risks: comp.risks || [],
+            missing_data: comp.missing_data || [],
+            suggested_action: comp.suggested_action || 'REVISAO_HUMANA_NECESSARIA',
+            blocked_reason: comp.blocked_reason || null,
+            needs_human_review: Boolean(comp.needs_human_review),
+            prompt_injection_flags: comp.prompt_injection_flags || [],
+            provider_used: comp.provider_used || 'lexical_deterministic'
+          });
+        }
+      }
+      if (matchRows.length > 0) {
+        await postOptionalV2Table('opportunity_matches', matchRows, {
+          onConflict: 'opportunity_id,company_id,model_version'
+        }).catch(() => {});
+      }
+    }
+
     if (relevantArps.length > 0) {
       await postOptionalV2Table('price_registration_atas', relevantArps, {
         onConflict: 'source_id,external_id'
@@ -571,27 +635,31 @@ export async function runCloudSweep() {
     }
 
     if (cgovOfficialRun) {
-      await postOptionalV2Table('source_runs', [
-        {
-          run_key: cgovOfficialRun.runKey,
-          source_id: 'source-comprasgov',
-          trigger_type: 'scheduled',
-          started_at: cgovOfficialRun.startedAt,
-          finished_at: cgovOfficialRun.finishedAt,
-          duration_ms: cgovOfficialRun.durationMs,
-          status: cgovOfficialRun.status,
-          cursor_in: cgovOfficialRun.cursorIn,
-          cursor_out: cgovOfficialRun.cursorOut,
-          total_read: cgovOfficialRun.totalRead,
-          new_count: cgovProvenanceCandidates.length,
-          updated_count: 0,
-          duplicate_count: Math.max(0, cgovOfficialRun.totalRead - cgovProvenanceCandidates.length),
-          rejected_count: cgovOfficialRun.rejectedCount,
-          error_code: cgovOfficialRun.errorCode,
-          error_message: cgovOfficialRun.errorMessage,
-          warnings: cgovOfficialRun.warnings
-        }
-      ]).catch(() => {});
+      await postOptionalV2Table(
+        'source_runs',
+        [
+          {
+            run_key: cgovOfficialRun.runKey,
+            source_id: 'source-comprasgov',
+            trigger_type: 'scheduled',
+            started_at: cgovOfficialRun.startedAt,
+            finished_at: cgovOfficialRun.finishedAt,
+            duration_ms: cgovOfficialRun.durationMs,
+            status: cgovOfficialRun.status,
+            cursor_in: cgovOfficialRun.cursorIn,
+            cursor_out: cgovOfficialRun.cursorOut,
+            total_read: cgovOfficialRun.totalRead,
+            new_count: cgovProvenanceCandidates.length,
+            updated_count: 0,
+            duplicate_count: Math.max(0, cgovOfficialRun.totalRead - cgovProvenanceCandidates.length),
+            rejected_count: cgovOfficialRun.rejectedCount,
+            error_code: cgovOfficialRun.errorCode,
+            error_message: cgovOfficialRun.errorMessage,
+            warnings: cgovOfficialRun.warnings
+          }
+        ],
+        { onConflict: 'run_key' }
+      ).catch(() => {});
 
       if (cgovOfficialRun.status === 'success') {
         await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-comprasgov`, {
@@ -638,7 +706,7 @@ export async function runCloudSweep() {
       }
     };
 
-    const runRes = await postOptionalV2Table('source_runs', [runPayload]);
+    const runRes = await postOptionalV2Table('source_runs', [runPayload], { onConflict: 'run_key' });
     if (runRes.ok) {
       if (pncpOfficialRun?.cursorOut) {
         await persistSourceCursor(

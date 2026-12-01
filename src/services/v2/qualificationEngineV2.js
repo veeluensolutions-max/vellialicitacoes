@@ -143,11 +143,17 @@ function countDistinctUnigramOverlap(vecA, vecB) {
   return overlap;
 }
 
-export function computeSemanticServiceSimilarity(normalizedText, services = []) {
-  const docVec = extractSemanticFeatures(normalizedText);
-  const scores = new Map();
-  if (docVec.size === 0) return scores;
+const semanticServiceVectorsCache = new Map();
+const MAX_SEMANTIC_PROFILE_CACHE = 32;
 
+function getMemoizedServiceVectors(services = []) {
+  const sig = services
+    .map((s) => `${s.id}:${s.name}:${(s.terms || []).length}:${(s.synonyms || []).length}`)
+    .join('|');
+  const cached = semanticServiceVectorsCache.get(sig);
+  if (cached) return cached;
+
+  const compiled = new Map();
   for (const srv of services) {
     const conceptPhrases = SEMANTIC_CONCEPT_PROFILES[srv.id] || [];
     const conceptVec = extractSemanticFeatures(normalizeMatchText(conceptPhrases.join(' ')));
@@ -160,6 +166,30 @@ export function computeSemanticServiceSimilarity(normalizedText, services = []) 
       ].join(' ')
     );
     const srvVec = extractSemanticFeatures(profileText);
+    compiled.set(srv.id, { srvVec, conceptVec });
+  }
+
+  if (semanticServiceVectorsCache.size >= MAX_SEMANTIC_PROFILE_CACHE) {
+    const firstKey = semanticServiceVectorsCache.keys().next().value;
+    if (firstKey !== undefined) semanticServiceVectorsCache.delete(firstKey);
+  }
+  semanticServiceVectorsCache.set(sig, compiled);
+  return compiled;
+}
+
+export function computeSemanticServiceSimilarity(normalizedText, services = []) {
+  const docVec = extractSemanticFeatures(normalizedText);
+  const scores = new Map();
+  if (docVec.size === 0) return scores;
+
+  const serviceVectors = getMemoizedServiceVectors(services);
+  for (const srv of services) {
+    const entry = serviceVectors.get(srv.id);
+    if (!entry) {
+      scores.set(srv.id, 0);
+      continue;
+    }
+    const { srvVec, conceptVec } = entry;
 
     // Exige pelo menos 2 tokens técnicos distintos em comum para evitar falsos positivos por palavra única genérica
     const sharedTokens = countDistinctUnigramOverlap(docVec, srvVec);
@@ -212,6 +242,17 @@ const REQUIREMENT_PATTERNS = Object.freeze([
 ]);
 
 const qualificationCache = new Map();
+const MAX_QUALIFICATION_CACHE_ENTRIES = 500;
+
+function setBoundedCache(key, value) {
+  if (qualificationCache.has(key)) {
+    qualificationCache.delete(key);
+  } else if (qualificationCache.size >= MAX_QUALIFICATION_CACHE_ENTRIES) {
+    const oldestKey = qualificationCache.keys().next().value;
+    if (oldestKey !== undefined) qualificationCache.delete(oldestKey);
+  }
+  qualificationCache.set(key, value);
+}
 
 export function normalizeMatchText(text) {
   return String(text || '')
@@ -770,11 +811,13 @@ export function qualifyOpportunitySync(opp, options = {}) {
 export async function qualifyOpportunityWithEvidence(opp, options = {}) {
   const modelVersion = options.modelVersion || QUALIFICATION_MODEL_VERSION;
   const services = options.services || taxonomyService.listServices({ onlyEnabled: true });
+  const normalizedPagesForHash = splitDocumentIntoPages(opp?.documentPages || opp?.extractedText || '');
   const inputHash = await computePayloadHash({
     id: opp?.id || null,
     object: opp?.object || opp?.title || '',
     description: opp?.description || '',
-    extractedText: typeof opp?.extractedText === 'string' ? opp.extractedText.slice(0, 2000) : '',
+    extractedText: typeof opp?.extractedText === 'string' ? opp.extractedText : '',
+    documentPages: normalizedPagesForHash.map((p) => `${p.page}:${p.text}`),
     state: opp?.state || '',
     estimatedValue: opp?.estimatedValue || '',
     endDate: opp?.endDate || '',
@@ -838,7 +881,7 @@ export async function qualifyOpportunityWithEvidence(opp, options = {}) {
           cacheHit: false,
           inputHash
         };
-        qualificationCache.set(cacheKey, result);
+        setBoundedCache(cacheKey, result);
         return result;
       }
 
@@ -850,7 +893,7 @@ export async function qualifyOpportunityWithEvidence(opp, options = {}) {
         cacheHit: false,
         inputHash
       };
-      qualificationCache.set(cacheKey, fallbackResult);
+      setBoundedCache(cacheKey, fallbackResult);
       return fallbackResult;
     } catch (err) {
       const fallbackResult = {
@@ -860,7 +903,7 @@ export async function qualifyOpportunityWithEvidence(opp, options = {}) {
         cacheHit: false,
         inputHash
       };
-      qualificationCache.set(cacheKey, fallbackResult);
+      setBoundedCache(cacheKey, fallbackResult);
       return fallbackResult;
     }
   }
@@ -871,12 +914,13 @@ export async function qualifyOpportunityWithEvidence(opp, options = {}) {
     cacheHit: false,
     inputHash
   };
-  qualificationCache.set(cacheKey, finalRes);
+  setBoundedCache(cacheKey, finalRes);
   return finalRes;
 }
 
 export function clearQualificationCache() {
   qualificationCache.clear();
+  semanticServiceVectorsCache.clear();
 }
 
 /**

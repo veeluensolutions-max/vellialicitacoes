@@ -139,7 +139,7 @@ function matchesDateRange(rawDate, { periodDays = null, dateFrom = null, dateTo 
   return true;
 }
 
-function matchesSourceFilter(rawSource, filterSource) {
+export function matchesSourceFilter(rawSource, filterSource) {
   if (!filterSource || filterSource === 'ALL') return true;
   const a = String(rawSource || '').trim().toLowerCase();
   const b = String(filterSource).trim().toLowerCase();
@@ -191,6 +191,10 @@ export function computeCommercialIndicators({
 
   const scopedOpps = opportunities.filter((o) => {
     if (!o) return false;
+    if (activeFilters.entityKind) {
+      const oppKind = String(o.kind || (/dispensa/i.test(String(o.modality || '')) ? 'DISPENSA' : 'EDITAL')).toUpperCase();
+      if (oppKind !== activeFilters.entityKind) return false;
+    }
     if (scopeFilter && normalizeCompanyId(o.companyId || o.recommendedCompany) !== scopeFilter) return false;
     if (activeFilters.uf && String(o.state || o.uf || '').toUpperCase() !== activeFilters.uf) return false;
     if (!matchesSourceFilter(o.sourceId || o.portal, activeFilters.sourceId)) return false;
@@ -828,8 +832,12 @@ export class CommercialPipelineService {
         ? VALUE_STATUS.PROPOSTO
         : payload?.valueStatus || VALUE_STATUS.NAO_INFORMADO;
 
+    const companyCode = companyId === 'excelencia-ambiental' ? 'EX' : 'VL';
+    const safeEntityToken = entityId.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 64) || Date.now().toString(36);
+    const deterministicId = `PIPE-${entityKind}-${companyCode}-${safeEntityToken}`;
+
     const created = {
-      id: `PIPE-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      id: deterministicId,
       entityKind,
       entityId,
       canonicalKey,

@@ -1,8 +1,9 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import RadarConsolidatedView from './components/RadarConsolidatedView';
 import LoginView from './components/LoginView';
+import ChunkErrorBoundary from './components/ChunkErrorBoundary';
 
 const OpportunitiesView = lazy(() => import('./components/OpportunitiesView'));
 const ExpiredOpportunitiesView = lazy(() => import('./components/ExpiredOpportunitiesView'));
@@ -20,11 +21,7 @@ import { internalChatService } from './services/internalChatService';
 import { userPresenceService } from './services/userPresenceService';
 import { OpportunityService } from './services/opportunityService';
 import { opportunityRepository } from './services/opportunityRepository';
-import { MultiSourceSyncManager } from './services/multisource/multiSourceSyncManager';
 import { EventBus, VELLIA_EVENTS } from './services/eventBus';
-import { pncpContinuousIngestionWorker } from './services/pncp/pncpContinuousIngestionWorker';
-import { petronectContinuousIngestionWorker } from './services/petronect/petronectContinuousIngestionWorker';
-import { comprasGovContinuousIngestionWorker } from './services/comprasgov/comprasGovContinuousIngestionWorker';
 import { cloudSyncService } from './services/cloud/cloudSyncService';
 import { isFeatureEnabled } from './config/featureFlags';
 import { sourceCatalogService } from './services/v2/sourceCatalogService';
@@ -66,6 +63,11 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(() => authAccessService.getCurrentSession());
   const permissions = getUserPermissions(currentUser);
   const effectiveCompanyScope = permissions.lockedCompanyScope || selectedCompanyScope;
+  const resolvedActiveTab =
+    (activeTab === 'acessos' && !permissions.canManageAccess) ||
+    (activeTab === 'auditoria' && !permissions.canViewAuditLogs)
+      ? 'radar'
+      : activeTab;
 
   useEffect(() => {
     const unsubSession = EventBus.subscribe('vellia-auth-session-changed', (payload) => {
@@ -80,26 +82,19 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser) return;
-    if (permissions.lockedCompanyScope && selectedCompanyScope !== permissions.lockedCompanyScope) {
-      setSelectedCompanyScope(permissions.lockedCompanyScope);
+    if (permissions.lockedCompanyScope) {
       localStorage.setItem('vellia_selected_company_scope', permissions.lockedCompanyScope);
     }
-    if (activeTab === 'acessos' && !permissions.canManageAccess) {
-      setActiveTab('radar');
-    }
-    if (activeTab === 'auditoria' && !permissions.canViewAuditLogs) {
-      setActiveTab('radar');
-    }
-  }, [currentUser, permissions.lockedCompanyScope, permissions.canManageAccess, permissions.canViewAuditLogs, selectedCompanyScope, activeTab]);
+  }, [currentUser, permissions.lockedCompanyScope]);
 
-  const handleSelectCompanyScope = (scope) => {
+  const handleSelectCompanyScope = useCallback((scope) => {
     const nextScope = permissions.lockedCompanyScope || scope;
     setSelectedCompanyScope(nextScope);
     localStorage.setItem('vellia_selected_company_scope', nextScope);
     EventBus.emit('vellia-company-scope-changed', { scope: nextScope });
-  };
+  }, [permissions.lockedCompanyScope]);
 
-  const handleSetActiveTab = (tab) => {
+  const handleSetActiveTab = useCallback((tab) => {
     if (tab === 'acessos' && !permissions.canManageAccess) {
       setActiveTab('radar');
       return;
@@ -109,7 +104,7 @@ export default function App() {
       return;
     }
     setActiveTab(tab);
-  };
+  }, [permissions.canManageAccess, permissions.canViewAuditLogs]);
 
   const handleLogout = () => {
     userPresenceService.stop();
@@ -160,10 +155,26 @@ export default function App() {
     }
 
     const runBrowserWorkers = isFeatureEnabled('browserHeavyWorkers');
+    let activeWorkers = [];
+    let cancelled = false;
     if (runBrowserWorkers) {
-      pncpContinuousIngestionWorker.start(10);
-      comprasGovContinuousIngestionWorker.start(15, { initialDelayMs: 15000 });
-      petronectContinuousIngestionWorker.start(20, { initialDelayMs: 30000 });
+      Promise.all([
+        import('./services/pncp/pncpContinuousIngestionWorker'),
+        import('./services/comprasgov/comprasGovContinuousIngestionWorker'),
+        import('./services/petronect/petronectContinuousIngestionWorker')
+      ])
+        .then(([pncpMod, cgovMod, petroMod]) => {
+          if (cancelled) return;
+          pncpMod.pncpContinuousIngestionWorker.start(10);
+          cgovMod.comprasGovContinuousIngestionWorker.start(15, { initialDelayMs: 15000 });
+          petroMod.petronectContinuousIngestionWorker.start(20, { initialDelayMs: 30000 });
+          activeWorkers = [
+            pncpMod.pncpContinuousIngestionWorker,
+            cgovMod.comprasGovContinuousIngestionWorker,
+            petroMod.petronectContinuousIngestionWorker
+          ];
+        })
+        .catch(() => {});
     }
 
     internalChatService.setActiveContext({ userId: currentUser.id });
@@ -171,10 +182,11 @@ export default function App() {
     userPresenceService.start(currentUser);
 
     return () => {
-      if (runBrowserWorkers) {
-        pncpContinuousIngestionWorker.pause();
-        petronectContinuousIngestionWorker.pause();
-        comprasGovContinuousIngestionWorker.pause();
+      cancelled = true;
+      for (const worker of activeWorkers) {
+        try {
+          worker.pause();
+        } catch {}
       }
       userPresenceService.stop();
       cloudSyncService.stop();
@@ -182,8 +194,22 @@ export default function App() {
     };
   }, [currentUser]);
 
-  // Listener para navegação contextual entre Radar e Editais
+  // Listener para navegação contextual entre Radar e Editais (sempre aplicando RBAC e escopo travado)
   useEffect(() => {
+    const ALLOWED_TABS = new Set([
+      'radar',
+      'oportunidades',
+      'futuras',
+      'privadas',
+      'funil',
+      'agenda',
+      'vencidas',
+      'cofre',
+      'chat',
+      'portais',
+      'acessos',
+      'auditoria'
+    ]);
     const handleNavigateTab = (e) => {
       const { tab, companyScope, company, searchQuery: nextSearch, decisionFilter } = e.detail || {};
       if (companyScope) {
@@ -193,29 +219,7 @@ export default function App() {
         setSearchQuery(nextSearch);
       }
       if (tab) {
-        setActiveTab(
-          tab === 'oportunidades'
-            ? 'oportunidades'
-            : tab === 'futuras'
-              ? 'futuras'
-              : tab === 'privadas'
-                ? 'privadas'
-                : tab === 'funil'
-                  ? 'funil'
-                  : tab === 'agenda'
-              ? 'agenda'
-              : tab === 'vencidas'
-                ? 'vencidas'
-                : tab === 'cofre'
-                  ? 'cofre'
-                  : tab === 'chat'
-                    ? 'chat'
-                    : tab === 'portais'
-                      ? 'portais'
-                      : tab === 'acessos'
-                        ? 'acessos'
-                        : 'radar'
-        );
+        handleSetActiveTab(ALLOWED_TABS.has(tab) ? tab : 'radar');
       }
       if (company || nextSearch !== undefined || decisionFilter) {
         setTimeout(() => {
@@ -228,9 +232,9 @@ export default function App() {
     };
     window.addEventListener('vellia-navigate-tab', handleNavigateTab);
     return () => window.removeEventListener('vellia-navigate-tab', handleNavigateTab);
-  }, []);
+  }, [handleSelectCompanyScope, handleSetActiveTab]);
 
-  // Sincronização e Varredura Multi-fonte (PNCP + Compras.gov.br + Petronect)
+  // Sincronização e Varredura Multi-fonte (carrega o gerenciador sob demanda para manter o bundle inicial leve)
   const handleRefresh = async (options = {}) => {
     if (isSyncing) return;
     setIsSyncing(true);
@@ -241,6 +245,7 @@ export default function App() {
     });
 
     try {
+      const { MultiSourceSyncManager } = await import('./services/multisource/multiSourceSyncManager');
       const summary = isReset
         ? await MultiSourceSyncManager.resetAndActivateRealData()
         : await MultiSourceSyncManager.runFullMultiSourceSweep();
@@ -290,7 +295,7 @@ export default function App() {
 
       {/* Menu Lateral Corporativo */}
       <Sidebar
-        activeTab={activeTab}
+        activeTab={resolvedActiveTab}
         setActiveTab={handleSetActiveTab}
         mobileOpen={mobileOpen}
         setMobileOpen={setMobileOpen}
@@ -306,7 +311,7 @@ export default function App() {
       {/* Área Principal */}
       <div className="main-wrapper">
         <Header
-          activeTab={activeTab}
+          activeTab={resolvedActiveTab}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
           onToggleMobile={() => setMobileOpen(!mobileOpen)}
@@ -320,6 +325,7 @@ export default function App() {
         />
 
         <main className="content-area" aria-label="Conteúdo principal">
+          <ChunkErrorBoundary key={resolvedActiveTab}>
           <Suspense
             fallback={
               <div className="v-page" role="status" aria-live="polite" style={{ padding: '40px 24px', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
@@ -327,7 +333,7 @@ export default function App() {
               </div>
             }
           >
-          {activeTab === 'oportunidades' ? (
+          {resolvedActiveTab === 'oportunidades' ? (
             <OpportunitiesView
               selectedCompanyScope={effectiveCompanyScope}
               externalSearchQuery={searchQuery}
@@ -335,49 +341,49 @@ export default function App() {
               permissions={permissions}
               currentUser={currentUser}
             />
-          ) : activeTab === 'futuras' && isFeatureEnabled('v2FutureRadar') ? (
+          ) : resolvedActiveTab === 'futuras' && isFeatureEnabled('v2FutureRadar') ? (
             <FutureRadarView
               selectedCompanyScope={effectiveCompanyScope}
               permissions={permissions}
               currentUser={currentUser}
             />
-          ) : activeTab === 'privadas' && isFeatureEnabled('v2PrivateProcurement') ? (
+          ) : resolvedActiveTab === 'privadas' && isFeatureEnabled('v2PrivateProcurement') ? (
             <PrivateProcurementView
               selectedCompanyScope={effectiveCompanyScope}
               permissions={permissions}
               currentUser={currentUser}
             />
-          ) : activeTab === 'funil' && isFeatureEnabled('v2CommercialPipeline') ? (
+          ) : resolvedActiveTab === 'funil' && isFeatureEnabled('v2CommercialPipeline') ? (
             <CommercialPipelineView
               selectedCompanyScope={effectiveCompanyScope}
               permissions={permissions}
               currentUser={currentUser}
             />
-          ) : activeTab === 'agenda' ? (
+          ) : resolvedActiveTab === 'agenda' ? (
             <IntegratedCalendarView
               selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
               permissions={permissions}
             />
-          ) : activeTab === 'vencidas' ? (
+          ) : resolvedActiveTab === 'vencidas' ? (
             <ExpiredOpportunitiesView
               selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
               permissions={permissions}
             />
-          ) : activeTab === 'cofre' ? (
+          ) : resolvedActiveTab === 'cofre' ? (
             <DocumentVaultView
               selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}
               currentUser={currentUser}
               permissions={permissions}
             />
-          ) : activeTab === 'chat' ? (
+          ) : resolvedActiveTab === 'chat' ? (
             <TeamChatView
               currentUser={currentUser}
               permissions={permissions}
             />
-          ) : activeTab === 'portais' ? (
+          ) : resolvedActiveTab === 'portais' ? (
             <ConnectedPortalsView
               onRefreshAll={handleRefresh}
               isGlobalSyncing={isSyncing}
@@ -404,12 +410,12 @@ export default function App() {
                 }
               }}
             />
-          ) : activeTab === 'acessos' && permissions.canManageAccess ? (
+          ) : resolvedActiveTab === 'acessos' && permissions.canManageAccess ? (
             <AccessManagementView
               currentUser={currentUser}
               onLogout={handleLogout}
             />
-          ) : activeTab === 'auditoria' && permissions.canViewAuditLogs ? (
+          ) : resolvedActiveTab === 'auditoria' && permissions.canViewAuditLogs ? (
             <AuditLogsView />
           ) : (
             <RadarConsolidatedView
@@ -442,6 +448,7 @@ export default function App() {
             />
           )}
           </Suspense>
+          </ChunkErrorBoundary>
         </main>
 
         {/* Rodapé Simples */}

@@ -295,6 +295,14 @@ export default function ConnectedPortalsView({
       return;
     }
 
+    if (source.executionMode === 'server_only' || source.corsAllowed === false) {
+      showFeedback(
+        'info',
+        `"${source.shortName}" opera exclusivamente via robô server-side 24/7 (ausência de CORS na API oficial). Use "Atualizar Editais" no topo para carregar os registros já sincronizados na nuvem.`
+      );
+      return;
+    }
+
     setSyncingId(source.id);
     const startedAtMs = Date.now();
     showFeedback('info', `Sincronizando conector ativo "${source.shortName}"...`);

@@ -160,7 +160,7 @@ export class SourceCatalogService {
           }
         }
       }
-    } catch {}
+    } catch { }
     return cloneSeedSources();
   }
 
@@ -179,7 +179,7 @@ export class SourceCatalogService {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(SOURCES_STORAGE_KEY, JSON.stringify(this.sources));
       }
-    } catch {}
+    } catch { }
   }
 
   loadLocalRuns() {
@@ -191,7 +191,7 @@ export class SourceCatalogService {
           if (Array.isArray(parsed)) return parsed.slice(0, MAX_LOCAL_RUNS);
         }
       }
-    } catch {}
+    } catch { }
     return [];
   }
 
@@ -203,7 +203,7 @@ export class SourceCatalogService {
           JSON.stringify(this.runs.slice(0, MAX_LOCAL_RUNS))
         );
       }
-    } catch {}
+    } catch { }
   }
 
   getMigrationStatus() {
@@ -281,7 +281,7 @@ export class SourceCatalogService {
 
       const rows = await res.json();
       if (Array.isArray(rows) && rows.length > 0) {
-        this.sources = rows.map(mapSourceFromDb).filter(Boolean);
+        this.sources = this.mergeWithCanonicalSeed(rows.map(mapSourceFromDb).filter(Boolean));
         this.saveLocalSources();
       }
 
@@ -362,7 +362,7 @@ export class SourceCatalogService {
           }),
           body: JSON.stringify(mapSourceToDb(created))
         });
-      } catch {}
+      } catch { }
     }
 
     if (actor) {
@@ -414,7 +414,7 @@ export class SourceCatalogService {
           }),
           body: JSON.stringify(mapSourceToDb(updated))
         });
-      } catch {}
+      } catch { }
     }
 
     if (actor) {
@@ -489,7 +489,7 @@ export class SourceCatalogService {
 
     if (supabaseClient.isConfigured() && this.cloudMode === 'cloud_synced' && !isAutomatedTestRuntime()) {
       try {
-        const res = await fetch(`${supabaseClient.config.url}/rest/v1/source_runs`, {
+        const res = await fetch(`${supabaseClient.config.url}/rest/v1/source_runs?on_conflict=run_key`, {
           method: 'POST',
           headers: supabaseClient.getHeaders({
             Prefer: 'resolution=merge-duplicates, return=minimal'
@@ -509,18 +509,18 @@ export class SourceCatalogService {
               body: JSON.stringify(
                 normalized.status === 'failed'
                   ? {
-                      last_error_at: normalized.finishedAt,
-                      last_error_message: normalized.errorMessage || normalized.errorCode
-                    }
+                    last_error_at: normalized.finishedAt,
+                    last_error_message: normalized.errorMessage || normalized.errorCode
+                  }
                   : {
-                      last_success_at: normalized.finishedAt,
-                      last_error_message: null
-                    }
+                    last_success_at: normalized.finishedAt,
+                    last_error_message: null
+                  }
               )
             }
-          ).catch(() => {});
+          ).catch(() => { });
         }
-      } catch {}
+      } catch { }
     }
 
     return normalized;

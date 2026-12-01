@@ -246,7 +246,9 @@ export class BuyerCatalogService {
       }
 
       if (Array.isArray(buyerRows) && buyerRows.length > 0) {
-        this.buyers = buyerRows.map((row) => mapBuyerFromDb(row, linksByBuyer)).filter(Boolean);
+        this.buyers = this.mergeWithSeed(
+          buyerRows.map((row) => mapBuyerFromDb(row, linksByBuyer)).filter(Boolean)
+        );
         this.saveLocalBuyers();
       }
 
@@ -308,13 +310,16 @@ export class BuyerCatalogService {
 
     if (this.cloudMode === 'cloud_synced' && supabaseClient.isConfigured() && !isAutomatedTestRuntime()) {
       try {
-        await fetch(`${supabaseClient.config.url}/rest/v1/buyers`, {
+        const res = await fetch(`${supabaseClient.config.url}/rest/v1/buyers`, {
           method: 'POST',
           headers: supabaseClient.getHeaders({
             Prefer: 'resolution=merge-duplicates, return=minimal'
           }),
           body: JSON.stringify(mapBuyerToDb(created))
         });
+        if (!res.ok) {
+          console.warn(`[BuyerCatalogService] Falha ao persistir comprador na nuvem (HTTP ${res.status}).`);
+        }
 
         for (const sourceId of created.linkedSourceIds) {
           await this.linkBuyerSource(created.id, sourceId, { relationType: 'candidate_channel' });
@@ -514,7 +519,7 @@ export class BuyerCatalogService {
     const before = this.buyers[idx];
     const actorName = typeof actor === 'string' ? actor : actor?.name || 'Operador';
     const record = {
-      id: `cnt-${Date.now().toString(36)}`,
+      id: `cnt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       date: entry.date || new Date().toISOString(),
       channel: String(entry.channel || 'Portal / E-mail').trim(),
       contactName: String(entry.contactName || '').trim(),

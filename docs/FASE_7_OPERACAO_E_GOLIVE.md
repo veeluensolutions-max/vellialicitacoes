@@ -52,7 +52,7 @@ Manual definitivo de homologação, operação, segurança, backup/restauração
 Consultar `.env.example` — **nunca commitar `.env` nem inserir valores no código ou logs**:
 
 - **Frontend (Vite / Vercel):** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_FF_V2_SOURCE_CATALOG`, `VITE_FF_BROWSER_HEAVY_WORKERS`, `VITE_FF_V2_DIRECT_PUBLIC_ADAPTERS`, `VITE_FF_V2_QUALIFICATION_ENGINE`, `VITE_FF_V2_FUTURE_RADAR`, `VITE_FF_V2_PRIVATE_PROCUREMENT`, `VITE_FF_V2_COMMERCIAL_PIPELINE`.
-- **Workers Server-side (GitHub Actions Secrets):** `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SWEEP_MAX_PER_QUERY`, `SWEEP_MAX_PAGES`, `DRY_RUN`, `DIGEST_COMPANY_SCOPE`, `RESEND_API_KEY`, `DIGEST_EMAIL_TO`, `DIGEST_EMAIL_FROM`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `WHATSAPP_WEBHOOK_URL`, `WHATSAPP_API_KEY`, `WHATSAPP_TARGET_PHONE`, `DIGEST_WEBHOOK_URL`.
+- **Workers Server-side (GitHub Actions Secrets):** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (recomendada para o pós-cutover RLS; nunca expor em `VITE_*`), `SUPABASE_ANON_KEY`, `SWEEP_MAX_PER_QUERY`, `SWEEP_MAX_PAGES`, `DRY_RUN`, `DIGEST_COMPANY_SCOPE`, `RESEND_API_KEY`, `DIGEST_EMAIL_TO`, `DIGEST_EMAIL_FROM`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `WHATSAPP_WEBHOOK_URL`, `WHATSAPP_API_KEY`, `WHATSAPP_TARGET_PHONE`, `DIGEST_WEBHOOK_URL`.
 
 ### Checklist de Segredos (Antes do Go-Live)
 1. Confirmar `git ls-files .env` vazio.
@@ -82,16 +82,17 @@ Antes de executar qualquer migração em produção, confirmar que as tabelas le
 Todas as 11 migrações foram validadas quanto a:
 - **100% aditivas e idempotentes** (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, backfill de `canonical_key` à prova de duplicatas via `ROW_NUMBER() OVER`).
 - **Zero operações destrutivas** sobre tabelas legadas (nenhum `DROP TABLE`, `TRUNCATE` ou `DELETE FROM public.opportunities`).
-- **Hardening RLS & LGPD (`007`):** `(SELECT auth.uid())`, `SET search_path = public, pg_temp`, `user_profiles_rbac`, `data_retention_policies` e `vellia_prune_old_alerts(p_days)`.
+- **Hardening RLS & LGPD (`007`):** `(SELECT auth.uid())`, `SET search_path = ''`, função `vellia_can_access_company` em modo *fail-closed*, separação explícita entre políticas `*_anon_transition` (`TO anon`) e `*_tenant_auth` (`TO authenticated`) nas 5 tabelas multi-empresa (`commercial_pipeline`, `commercial_pipeline_history`, `private_invitations`, `v2_alerts`, `v2_alert_preferences`), `user_profiles_rbac`, `data_retention_policies` e `vellia_prune_old_alerts(p_days)` com `REVOKE EXECUTE ... FROM PUBLIC, anon`.
 
 Execução recomendada (somente após aprovação humana):
-- **Pacote único consolidado:** executar integralmente `migrations/000_all_v2_migrations_bundle.sql` (`2088` linhas, transação única `BEGIN; ... COMMIT;`) no SQL Editor do Supabase.
+- **Pacote único consolidado:** executar integralmente `migrations/000_all_v2_migrations_bundle.sql` (`2195` linhas, transação única `BEGIN; ... COMMIT;`) no SQL Editor do Supabase.
 - **Execução granular:** aplicar em ordem `001` → `002` → `003` → `004` → `005` → `006` → `007` → `008` → `009` → `010` → `011`.
+- **Corte final pós-migração para Supabase Auth:** após migrar os usuários para Supabase Auth e configurar `SUPABASE_SERVICE_ROLE_KEY` nos GitHub Actions Secrets, remover as políticas `*_anon_transition` das 5 tabelas multi-empresa.
 
 ### 4.4. Plano de Rollback em 3 Camadas
 1. **Rollback instantâneo sem downtime (Feature Flags):** configurar `VITE_FF_V2_*=false` na Vercel e redeploy — oculta os novos módulos mantendo 100% dos dados intactos.
 2. **Rollback de código (Git):** manter a `main` preservada (`f41359c`) ou realizar `git revert` / redeploy do build anterior na Vercel.
-3. **Rollback de banco (ordem inversa `011` → `001`):** executar `migrations/rollback/000_all_v2_migrations_rollback_bundle.sql` (`468` linhas, transação única) ou os scripts individuais `migrations/rollback/011_*_down.sql` até `001_*_down.sql`. Validado em testes automatizados: **nenhum script de rollback toca nas tabelas legadas**.
+3. **Rollback de banco (ordem inversa `011` → `001`):** executar `migrations/rollback/000_all_v2_migrations_rollback_bundle.sql` (`494` linhas, transação única) ou os scripts individuais `migrations/rollback/011_*_down.sql` até `001_*_down.sql`. Validado em testes automatizados: **nenhum script de rollback toca nas tabelas legadas**.
 
 ---
 

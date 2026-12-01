@@ -204,6 +204,18 @@ export function deriveConsolidatedPrivateStatus(byCompany, fallbackStatus = PRIV
     : PRIVATE_SUPPLIER_STATUS.ALVO_IDENTIFICADO;
 }
 
+function parseSafePositiveMoney(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  }
+  const str = String(raw).replace(/[^\d,.-]/g, '').trim();
+  if (!str) return null;
+  const normalized = str.includes(',') ? str.replace(/\./g, '').replace(',', '.') : str;
+  const num = Number(normalized);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 function validateSafeOptionalUrl(rawUrl, fieldLabel = 'URL') {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return null;
@@ -756,7 +768,7 @@ export class PrivateProcurementService {
           }
         }
       }
-    } catch {}
+    } catch { }
     return cloneDefaultPlatforms();
   }
 
@@ -765,7 +777,7 @@ export class PrivateProcurementService {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(PLATFORMS_STORAGE_KEY, JSON.stringify(this.platforms));
       }
-    } catch {}
+    } catch { }
     EventBus.emit(V2_PRIVATE_UPDATED_EVENT, this.getSnapshot());
   }
 
@@ -809,7 +821,7 @@ export class PrivateProcurementService {
           }
         }
       }
-    } catch {}
+    } catch { }
     return cloneDefaultTargets();
   }
 
@@ -818,7 +830,7 @@ export class PrivateProcurementService {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(this.accounts));
       }
-    } catch {}
+    } catch { }
     EventBus.emit(V2_PRIVATE_UPDATED_EVENT, this.getSnapshot());
   }
 
@@ -831,7 +843,7 @@ export class PrivateProcurementService {
           if (Array.isArray(parsed)) return parsed;
         }
       }
-    } catch {}
+    } catch { }
     return []; // ZERO convites fictícios em produção!
   }
 
@@ -840,7 +852,7 @@ export class PrivateProcurementService {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(INVITES_STORAGE_KEY, JSON.stringify(this.invitations));
       }
-    } catch {}
+    } catch { }
     EventBus.emit(V2_PRIVATE_UPDATED_EVENT, this.getSnapshot());
   }
 
@@ -963,9 +975,9 @@ export class PrivateProcurementService {
     const refs = Array.isArray(payload?.buyerReferences)
       ? payload.buyerReferences.map((r) => String(r).trim()).filter(Boolean)
       : String(payload?.buyerReferences || '')
-          .split(/[,;\n]+/)
-          .map((r) => r.trim())
-          .filter(Boolean);
+        .split(/[,;\n]+/)
+        .map((r) => r.trim())
+        .filter(Boolean);
 
     const created = {
       id: `plat-${slug}`,
@@ -981,7 +993,7 @@ export class PrivateProcurementService {
 
     this.platforms = [...this.platforms, created];
     this.saveLocalPlatforms();
-    this._persistPlatformToCloud(created).catch(() => {});
+    this._persistPlatformToCloud(created).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1011,7 +1023,7 @@ export class PrivateProcurementService {
 
     this.platforms[idx] = updated;
     this.saveLocalPlatforms();
-    this._persistPlatformToCloud(updated).catch(() => {});
+    this._persistPlatformToCloud(updated).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1041,9 +1053,9 @@ export class PrivateProcurementService {
     const units = Array.isArray(payload?.units)
       ? payload.units.map((u) => String(u).trim()).filter(Boolean)
       : String(payload?.units || '')
-          .split(/[,;\n]+/)
-          .map((u) => u.trim())
-          .filter(Boolean);
+        .split(/[,;\n]+/)
+        .map((u) => u.trim())
+        .filter(Boolean);
 
     const byCompany = normalizePrivateCompanyHomologation(
       payload?.supplierStatusByCompany,
@@ -1083,7 +1095,7 @@ export class PrivateProcurementService {
 
     this.accounts = [created, ...this.accounts];
     this.saveLocalAccounts();
-    this._persistAccountToCloud(created).catch(() => {});
+    this._persistAccountToCloud(created).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1141,7 +1153,7 @@ export class PrivateProcurementService {
 
     this.accounts[idx] = updated;
     this.saveLocalAccounts();
-    this._persistAccountToCloud(updated).catch(() => {});
+    this._persistAccountToCloud(updated).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1201,7 +1213,7 @@ export class PrivateProcurementService {
 
     this.accounts[idx] = updated;
     this.saveLocalAccounts();
-    this._persistAccountToCloud(updated).catch(() => {});
+    this._persistAccountToCloud(updated).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1237,7 +1249,7 @@ export class PrivateProcurementService {
         updatedAt: new Date().toISOString()
       };
       this.saveLocalAccounts();
-      this._persistAccountToCloud(this.accounts[idx]).catch(() => {});
+      this._persistAccountToCloud(this.accounts[idx]).catch(() => { });
       if (actor) {
         recordAuditEvent({
           userName: actor.name || actor,
@@ -1260,7 +1272,7 @@ export class PrivateProcurementService {
       updatedAt: new Date().toISOString()
     };
     this.saveLocalAccounts();
-    this._persistAccountToCloud(this.accounts[idx]).catch(() => {});
+    this._persistAccountToCloud(this.accounts[idx]).catch(() => { });
     if (actor) {
       recordAuditEvent({
         userName: actor.name || actor,
@@ -1298,7 +1310,7 @@ export class PrivateProcurementService {
 
     this.accounts[idx] = updated;
     this.saveLocalAccounts();
-    this._persistAccountToCloud(updated).catch(() => {});
+    this._persistAccountToCloud(updated).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1318,11 +1330,7 @@ export class PrivateProcurementService {
       throw new Error('Comprador e descrição/objeto do convite são obrigatórios.');
     }
 
-    const valNum =
-      typeof payload?.estimatedValue === 'number' && payload.estimatedValue > 0
-        ? payload.estimatedValue
-        : Number(String(payload?.estimatedValue || '').replace(/\./g, '').replace(',', '.')) || null;
-    const validEst = valNum && Number.isFinite(valNum) && valNum > 0 ? valNum : null;
+    const validEst = parseSafePositiveMoney(payload?.estimatedValue);
 
     const nowIso = new Date().toISOString();
     const actorName = typeof actor === 'string' ? actor : actor?.name || 'Operador';
@@ -1358,7 +1366,7 @@ export class PrivateProcurementService {
 
     this.invitations = [invite, ...this.invitations];
     this.saveLocalInvitations();
-    this._persistInvitationToCloud(invite).catch(() => {});
+    this._persistInvitationToCloud(invite).catch(() => { });
 
     if (actor) {
       recordAuditEvent({
@@ -1433,9 +1441,8 @@ export class PrivateProcurementService {
     const parseMoney = (raw, fallback) => {
       if (raw === undefined) return fallback;
       if (raw === '' || raw === null) return null;
-      if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
-      const n = Number(String(raw).replace(/\./g, '').replace(',', '.'));
-      return Number.isFinite(n) && n > 0 ? n : fallback;
+      const parsed = parseSafePositiveMoney(raw);
+      return parsed !== null ? parsed : fallback;
     };
 
     const propVal = parseMoney(extra.proposedValue, before.proposedValue);
@@ -1469,7 +1476,7 @@ export class PrivateProcurementService {
 
     this.invitations[idx] = updated;
     this.saveLocalInvitations();
-    this._persistInvitationToCloud(updated).catch(() => {});
+    this._persistInvitationToCloud(updated).catch(() => { });
 
     if (actor) {
       recordAuditEvent({

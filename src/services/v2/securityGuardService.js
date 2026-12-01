@@ -117,9 +117,11 @@ function isPrivateOrLoopbackHost(hostname) {
     host === '0.0.0.0' ||
     host === '::1' ||
     host === '::' ||
+    host.startsWith('::ffff:') ||
+    host.startsWith('0:0:0:0:0:ffff:') ||
     host.startsWith('fc') ||
     host.startsWith('fd') ||
-    host.startsWith('fe80:')
+    /^fe[89ab][0-9a-f]:/.test(host)
   ) {
     return true;
   }
@@ -127,7 +129,9 @@ function isPrivateOrLoopbackHost(hostname) {
   // IPv4 privado / loopback / link-local (inclui AWS/GCP/Azure IMDS 169.254.169.254)
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    const octets = [Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]), Number(ipv4[4])];
+    if (octets.some((o) => o > 255)) return true;
+    const [a, b] = octets;
     if (a === 127) return true; // Loopback
     if (a === 10) return true; // RFC1918
     if (a === 0) return true; // Current network
@@ -220,14 +224,61 @@ export function validateAttachmentSafety({ fileName = '', mimeType = '', sizeByt
 
 /**
  * Sanitiza HTML não confiável oriundo de editais ou fontes externas (remove scripts, iframes, handlers e URLs perigosas).
+ * Executa passagens iterativas até ponto fixo para impedir bypass por tags aninhadas (<scr<script>ipt>) ou atributos sem espaço (<svg/onload=...>).
  */
 export function sanitizeUntrustedHtml(rawHtml) {
-  let out = String(rawHtml || '');
-  out = out.replace(/<\s*(script|iframe|object|embed|style|link|meta|base)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
-  out = out.replace(/<\s*(script|iframe|object|embed|style|link|meta|base)[^>]*\/?>/gi, '');
-  out = out.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  out = out.replace(/(href|src|action)\s*=\s*(['"]?)\s*(javascript:|vbscript:|data:\s*text\/html)/gi, '$1=$2blocked:');
+  let out = String(rawHtml || '')
+    .split('')
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 32 || code === 9 || code === 10 || code === 13;
+    })
+    .join('');
+  let prev = '';
+  let passes = 0;
+
+  while (out !== prev && passes < 6) {
+    prev = out;
+    passes += 1;
+    out = out.replace(/<\s*(script|iframe|object|embed|style|link|meta|base|svg)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+    out = out.replace(/<\s*(script|iframe|object|embed|style|link|meta|base|svg)\b[^>]*\/?>/gi, '');
+    out = out.replace(/(?:[\s/]+)on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    out = out.replace(
+      /(href|src|action|formaction)\s*=\s*(['"]?)\s*(?:(?:javascript|vbscript)|data\s*:\s*text\/html)\s*:/gi,
+      '$1=$2blocked:'
+    );
+  }
   return out.trim();
+}
+
+/**
+ * Neutraliza CSV Formula Injection (CWE-1236 / OWASP) antes de exportar para Excel.
+ * Preserva números negativos simples (ex.: "-12,50" ou "-42") mas prefixa apóstrofo em fórmulas (=, +, @, -, \t, \r).
+ */
+export function neutralizeCsvFormula(rawValue) {
+  const str = String(rawValue ?? '').replace(/\r?\n/g, ' ').trim();
+  if (!str) return '';
+  if (/^[=+@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  if (str.startsWith('-') && !/^-\d+(?:[.,]\d+)?$/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+/**
+ * Valida se uma URL externa é segura para uso em atributos href (somente http: ou https:).
+ */
+export function isSafeHttpUrl(rawUrl) {
+  const value = String(rawUrl || '').trim();
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 const SENSITIVE_KEY_PATTERN = /(password|senha|passwd|secret|token|api[_-]?key|service[_-]?role|authorization|cookie|private[_-]?key|credential)/i;

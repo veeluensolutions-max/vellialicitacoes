@@ -1430,13 +1430,13 @@ CREATE TRIGGER trg_user_profiles_rbac_updated_at
   BEFORE UPDATE ON public.user_profiles_rbac
   FOR EACH ROW EXECUTE FUNCTION public.vellia_set_updated_at();
 
--- 2. FUNÇÕES AUXILIARES DE AUTORIZAÇÃO PARA RLS (SECURITY DEFINER + search_path seguro)
+-- 2. FUNÇÕES AUXILIARES DE AUTORIZAÇÃO PARA RLS (SECURITY DEFINER + search_path vazio/seguro)
 CREATE OR REPLACE FUNCTION public.vellia_current_role()
 RETURNS TEXT
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = ''
 AS $$
   SELECT COALESCE(
     (SELECT role FROM public.user_profiles_rbac WHERE auth_user_id = (SELECT auth.uid()) AND active = true LIMIT 1),
@@ -1449,7 +1449,7 @@ RETURNS TEXT
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = ''
 AS $$
   SELECT COALESCE(
     (SELECT company_scope FROM public.user_profiles_rbac WHERE auth_user_id = (SELECT auth.uid()) AND active = true LIMIT 1),
@@ -1457,16 +1457,17 @@ AS $$
   );
 $$;
 
+-- Padrão fail-closed: sem sessão JWT autenticada (auth.uid() IS NULL) retorna FALSE.
 CREATE OR REPLACE FUNCTION public.vellia_can_access_company(p_company_id TEXT)
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = ''
 AS $$
   SELECT
     CASE
-      WHEN (SELECT auth.uid()) IS NULL THEN true -- Mantém compatibilidade durante transição pré-cutover
+      WHEN (SELECT auth.uid()) IS NULL THEN false
       WHEN public.vellia_current_role() = 'ADMIN' THEN true
       WHEN public.vellia_current_company_scope() = 'ALL' THEN true
       WHEN p_company_id IS NULL OR p_company_id = 'ALL' THEN true
@@ -1474,7 +1475,18 @@ AS $$
     END;
 $$;
 
+REVOKE EXECUTE ON FUNCTION public.vellia_current_role() FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.vellia_current_company_scope() FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.vellia_can_access_company(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.vellia_current_role() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.vellia_current_company_scope() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.vellia_can_access_company(TEXT) TO authenticated, service_role;
+
 -- 3. POLÍTICAS RLS ESTRITAS PARA SESSÕES AUTENTICADAS (JWT) NAS TABELAS MULTI-EMPRESA V2
+--    Importante (Postgres RLS): políticas PERMISSIVE são combinadas com OR.
+--    Portanto, as políticas legadas *_all (TO anon, authenticated) são substituídas por:
+--      a) *_anon_transition (exclusivamente TO anon, a ser removida no cutover final do Supabase Auth)
+--      b) *_tenant_auth (exclusivamente TO authenticated, impondo isolamento por empresa e papel RBAC)
 ALTER TABLE public.user_profiles_rbac ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "vellia_user_profiles_self_or_admin" ON public.user_profiles_rbac;
@@ -1484,7 +1496,7 @@ CREATE POLICY "vellia_user_profiles_self_or_admin"
   TO authenticated
   USING (
     auth_user_id = (SELECT auth.uid())
-    OR public.vellia_current_role() = 'ADMIN'
+    OR (SELECT public.vellia_current_role()) = 'ADMIN'
   );
 
 DROP POLICY IF EXISTS "vellia_user_profiles_admin_write" ON public.user_profiles_rbac;
@@ -1492,41 +1504,126 @@ CREATE POLICY "vellia_user_profiles_admin_write"
   ON public.user_profiles_rbac
   FOR ALL
   TO authenticated
-  USING (public.vellia_current_role() = 'ADMIN')
-  WITH CHECK (public.vellia_current_role() = 'ADMIN');
+  USING ((SELECT public.vellia_current_role()) = 'ADMIN')
+  WITH CHECK ((SELECT public.vellia_current_role()) = 'ADMIN');
 
 -- Isolamento por empresa para commercial_pipeline sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_all" ON public.commercial_pipeline;
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_anon_transition" ON public.commercial_pipeline;
+CREATE POLICY "vellia_commercial_pipeline_anon_transition"
+  ON public.commercial_pipeline
+  FOR ALL
+  TO anon
+  USING (true)
+  WITH CHECK (true);
+
 DROP POLICY IF EXISTS "vellia_commercial_pipeline_tenant_auth" ON public.commercial_pipeline;
 CREATE POLICY "vellia_commercial_pipeline_tenant_auth"
   ON public.commercial_pipeline
   FOR ALL
   TO authenticated
-  USING (public.vellia_can_access_company(company_id))
+  USING ((SELECT public.vellia_can_access_company(company_id)))
   WITH CHECK (
-    public.vellia_can_access_company(company_id)
-    AND public.vellia_current_role() IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
+    (SELECT public.vellia_can_access_company(company_id))
+    AND (SELECT public.vellia_current_role()) IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
+  );
+
+-- Isolamento por empresa para commercial_pipeline_history sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_history_all" ON public.commercial_pipeline_history;
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_history_anon_transition" ON public.commercial_pipeline_history;
+CREATE POLICY "vellia_commercial_pipeline_history_anon_transition"
+  ON public.commercial_pipeline_history
+  FOR ALL
+  TO anon
+  USING (true)
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_commercial_pipeline_history_tenant_auth" ON public.commercial_pipeline_history;
+CREATE POLICY "vellia_commercial_pipeline_history_tenant_auth"
+  ON public.commercial_pipeline_history
+  FOR ALL
+  TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.commercial_pipeline cp
+      WHERE cp.id = pipeline_id
+        AND (SELECT public.vellia_can_access_company(cp.company_id))
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.commercial_pipeline cp
+      WHERE cp.id = pipeline_id
+        AND (SELECT public.vellia_can_access_company(cp.company_id))
+    )
+    AND (SELECT public.vellia_current_role()) IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
   );
 
 -- Isolamento por empresa para private_invitations sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_private_invites_all" ON public.private_invitations;
+DROP POLICY IF EXISTS "vellia_private_invites_anon_transition" ON public.private_invitations;
+CREATE POLICY "vellia_private_invites_anon_transition"
+  ON public.private_invitations
+  FOR ALL
+  TO anon
+  USING (true)
+  WITH CHECK (true);
+
 DROP POLICY IF EXISTS "vellia_private_invitations_tenant_auth" ON public.private_invitations;
 CREATE POLICY "vellia_private_invitations_tenant_auth"
   ON public.private_invitations
   FOR ALL
   TO authenticated
-  USING (public.vellia_can_access_company(company_id))
+  USING ((SELECT public.vellia_can_access_company(company_id)))
   WITH CHECK (
-    public.vellia_can_access_company(company_id)
-    AND public.vellia_current_role() IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
+    (SELECT public.vellia_can_access_company(company_id))
+    AND (SELECT public.vellia_current_role()) IN ('ADMIN', 'GESTOR_EMPRESA', 'DIRETORIA', 'ANALISTA')
   );
 
 -- Isolamento por empresa para v2_alerts sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_v2_alerts_all" ON public.v2_alerts;
+DROP POLICY IF EXISTS "vellia_v2_alerts_anon_transition" ON public.v2_alerts;
+CREATE POLICY "vellia_v2_alerts_anon_transition"
+  ON public.v2_alerts
+  FOR ALL
+  TO anon
+  USING (true)
+  WITH CHECK (true);
+
 DROP POLICY IF EXISTS "vellia_v2_alerts_tenant_auth" ON public.v2_alerts;
 CREATE POLICY "vellia_v2_alerts_tenant_auth"
   ON public.v2_alerts
   FOR ALL
   TO authenticated
-  USING (public.vellia_can_access_company(company_id))
-  WITH CHECK (public.vellia_can_access_company(company_id));
+  USING ((SELECT public.vellia_can_access_company(company_id)))
+  WITH CHECK ((SELECT public.vellia_can_access_company(company_id)));
+
+-- Isolamento por empresa/usuário para v2_alert_preferences sob sessão autenticada
+DROP POLICY IF EXISTS "vellia_v2_alert_preferences_all" ON public.v2_alert_preferences;
+DROP POLICY IF EXISTS "vellia_v2_alert_preferences_anon_transition" ON public.v2_alert_preferences;
+CREATE POLICY "vellia_v2_alert_preferences_anon_transition"
+  ON public.v2_alert_preferences
+  FOR ALL
+  TO anon
+  USING (true)
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "vellia_v2_alert_preferences_tenant_auth" ON public.v2_alert_preferences;
+CREATE POLICY "vellia_v2_alert_preferences_tenant_auth"
+  ON public.v2_alert_preferences
+  FOR ALL
+  TO authenticated
+  USING (
+    user_id = (SELECT auth.uid())::text
+    OR (SELECT public.vellia_current_role()) = 'ADMIN'
+  )
+  WITH CHECK (
+    (
+      user_id = (SELECT auth.uid())::text
+      OR (SELECT public.vellia_current_role()) = 'ADMIN'
+    )
+    AND (SELECT public.vellia_can_access_company(company_scope))
+  );
 
 -- 4. POLÍTICAS DE RETENÇÃO E EXCLUSÃO LGPD (V2 Seção 12)
 CREATE TABLE IF NOT EXISTS public.data_retention_policies (
@@ -1546,16 +1643,23 @@ INSERT INTO public.data_retention_policies (table_name, retention_days, legal_ba
   ('commercial_pipeline_history', 1825, 'Auditoria comercial e governança', 'retain_audit', 'Retenção de 5 anos para rastreabilidade de propostas e margens.')
 ON CONFLICT (table_name) DO NOTHING;
 
--- Função segura de expurgo de alertas antigos (executa apenas sobre itens lidos/dispensados)
+-- Função segura de expurgo de alertas antigos (restrita a ADMIN ou service_role; nunca invocável por anon)
 CREATE OR REPLACE FUNCTION public.vellia_prune_old_alerts(p_days INTEGER DEFAULT 180)
 RETURNS INTEGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = ''
 AS $$
 DECLARE
   v_deleted INTEGER := 0;
+  v_jwt_role TEXT := COALESCE(current_setting('request.jwt.claim.role', true), '');
 BEGIN
+  IF v_jwt_role <> 'service_role'
+     AND current_user <> 'postgres'
+     AND public.vellia_current_role() <> 'ADMIN' THEN
+    RAISE EXCEPTION 'Acesso negado: apenas ADMIN ou service_role pode executar expurgo de alertas.';
+  END IF;
+
   IF p_days < 30 THEN
     RAISE EXCEPTION 'Janela mínima de retenção para alertas é 30 dias.';
   END IF;
@@ -1568,6 +1672,9 @@ BEGIN
   RETURN v_deleted;
 END;
 $$;
+
+REVOKE EXECUTE ON FUNCTION public.vellia_prune_old_alerts(INTEGER) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.vellia_prune_old_alerts(INTEGER) TO authenticated, service_role;
 
 GRANT SELECT ON public.data_retention_policies TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_profiles_rbac TO authenticated;

@@ -21,6 +21,7 @@ import {
   suggestOpportunityLinks
 } from '../services/v2/futureRadarService';
 import { FUTURE_ENTITY_TYPE } from '../services/v2/adapters/futureRadarAdapters';
+import { isSafeHttpUrl } from '../services/v2/securityGuardService';
 import { OpportunityService } from '../services/opportunityService';
 import { BRAZIL_STATES } from '../utils/brazilStates';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
@@ -509,7 +510,7 @@ export default function FutureRadarView({
                             </button>
                           )}
 
-                          {item.officialUrl && (
+                          {isSafeHttpUrl(item.officialUrl) && (
                             <a
                               href={item.officialUrl}
                               target="_blank"

@@ -5,12 +5,43 @@
  */
 
 const STORAGE_KEY_CONFIG = 'vellia_supabase_config_v1';
+const STORAGE_KEY_ACCESS_TOKEN = 'vellia_supabase_auth_jwt_v1';
 const DEFAULT_URL = 'https://ffgidusykmmvbhtyzmlf.supabase.co';
 const DEFAULT_ANON_KEY = 'sb_publishable_RAd1LJ2wNKF0RU1QQOolyA_-HDbgmLu';
 
 export class SupabaseClient {
   constructor() {
     this.config = this.loadConfig();
+    this.accessToken = this.loadAccessToken();
+  }
+
+  loadAccessToken() {
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage && typeof window.sessionStorage.getItem === 'function') {
+        const token = window.sessionStorage.getItem(STORAGE_KEY_ACCESS_TOKEN);
+        if (token && token.trim()) return token.trim();
+      }
+    } catch {}
+    return null;
+  }
+
+  setAccessToken(jwtToken) {
+    const clean = typeof jwtToken === 'string' && jwtToken.trim() ? jwtToken.trim() : null;
+    this.accessToken = clean;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        if (clean) window.sessionStorage.setItem(STORAGE_KEY_ACCESS_TOKEN, clean);
+        else window.sessionStorage.removeItem(STORAGE_KEY_ACCESS_TOKEN);
+      }
+    } catch {}
+  }
+
+  clearAccessToken() {
+    this.setAccessToken(null);
+  }
+
+  hasAuthenticatedJwt() {
+    return Boolean(this.accessToken);
   }
 
   loadConfig() {
@@ -49,11 +80,14 @@ export class SupabaseClient {
     };
   }
 
-  saveConfig(url, anonKey) {
+  saveConfig(url, anonKey, { persistToBrowser = true } = {}) {
+    const cleanKey = (anonKey || '').trim();
     this.config = {
       url: (url || '').trim().replace(/\/+$/, ''),
-      anonKey: (anonKey || '').trim()
+      anonKey: cleanKey
     };
+    const looksLikeServerSecret = /^sb_secret_/i.test(cleanKey);
+    if (!persistToBrowser || looksLikeServerSecret) return;
     try {
       if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.setItem === 'function') {
         window.localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(this.config));
@@ -68,9 +102,10 @@ export class SupabaseClient {
   }
 
   getHeaders(customHeaders = {}) {
+    const bearerToken = this.accessToken || this.config.anonKey;
     return {
       'apikey': this.config.anonKey,
-      'Authorization': `Bearer ${this.config.anonKey}`,
+      'Authorization': `Bearer ${bearerToken}`,
       'Content-Type': 'application/json',
       ...customHeaders
     };

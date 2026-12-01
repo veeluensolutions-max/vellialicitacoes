@@ -4,8 +4,10 @@
  * e impressão direta em PDF vetorial A4 no padrão visual Claro Corporativo.
  */
 
+import { neutralizeCsvFormula, isSafeHttpUrl } from './v2/securityGuardService.js';
+
 function escapeCsvCell(value) {
-  const str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
+  const str = neutralizeCsvFormula(value);
   if (str.includes(';') || str.includes('"') || str.includes(',')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -478,7 +480,10 @@ export class ExportReportService {
   <div class="card">
     <h2>Documentos Oficiais no PNCP (${attachments.length})</h2>
     <ul>
-      ${attachments.map((doc) => `<li><strong>${escapeHtml(doc.typeName)}</strong>: ${escapeHtml(doc.title)} — <a href="${escapeHtml(doc.downloadUrl)}">${escapeHtml(doc.downloadUrl)}</a></li>`).join('')}
+      ${attachments.map((doc) => {
+        const safeHref = isSafeHttpUrl(doc.downloadUrl) ? escapeHtml(doc.downloadUrl) : null;
+        return `<li><strong>${escapeHtml(doc.typeName)}</strong>: ${escapeHtml(doc.title)} — ${safeHref ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeHref}</a>` : escapeHtml(doc.downloadUrl || 'Link indisponível')}</li>`;
+      }).join('')}
     </ul>
   </div>` : ''}
 

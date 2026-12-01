@@ -83,7 +83,12 @@ export function sanitizeValidIsoDate(rawDate) {
 function parsePositiveNumberOrNull(value) {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
   if (typeof value === 'string' && value.trim()) {
-    const num = Number(value.replace(/\./g, '').replace(',', '.'));
+    const cleaned = value.replace(/[^\d,.-]/g, '').trim();
+    if (!cleaned) return null;
+    const normalized = cleaned.includes(',')
+      ? cleaned.replace(/\./g, '').replace(',', '.')
+      : cleaned;
+    const num = Number(normalized);
     if (Number.isFinite(num) && num > 0) return num;
   }
   return null;

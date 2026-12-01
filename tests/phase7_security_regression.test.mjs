@@ -21,6 +21,8 @@ import {
   validateExternalOfficialUrl,
   validateAttachmentSafety,
   sanitizeUntrustedHtml,
+  neutralizeCsvFormula,
+  isSafeHttpUrl,
   redactSecretsFromObject,
   assertAuthorizedAction,
   computeRbacPermissions,
@@ -28,10 +30,22 @@ import {
 } from '../src/services/v2/securityGuardService.js';
 import { hashPassword, verifyPassword, isPasswordHash } from '../src/services/passwordCrypto.js';
 import { ExportReportService } from '../src/services/exportReportService.js';
-import { CommercialPipelineService, computeCommercialIndicators } from '../src/services/v2/commercialPipelineService.js';
+import {
+  CommercialPipelineService,
+  computeCommercialIndicators,
+  matchesSourceFilter
+} from '../src/services/v2/commercialPipelineService.js';
 import { PrivateProcurementService, PRIVATE_SUPPLIER_STATUS } from '../src/services/v2/privateProcurementService.js';
+import { FutureRadarService } from '../src/services/v2/futureRadarService.js';
+import { applyContractAmendment, FUTURE_ENTITY_TYPE } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import { AlertCenterV2Service } from '../src/services/v2/alertCenterV2Service.js';
-import { evaluateLabeledDataset } from '../src/services/v2/qualificationEngineV2.js';
+import {
+  evaluateLabeledDataset,
+  qualifyOpportunityWithEvidence,
+  clearQualificationCache
+} from '../src/services/v2/qualificationEngineV2.js';
+import { SupabaseClient } from '../src/services/cloud/supabaseClient.js';
+import { authAccessService, matchesCompanyScope } from '../src/services/authAccessService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -434,7 +448,13 @@ test('Integridade de Migrações (001–011): cada migração aditiva possui rol
   // Valida hardening RLS e LGPD da Migração 007
   const mig007 = fs.readFileSync(path.join(ROOT_DIR, 'migrations/007_v2_security_rls_hardening.sql'), 'utf8');
   assert.ok(mig007.includes('(SELECT auth.uid())'), 'RLS 007 deve usar (SELECT auth.uid()) para initPlan caching');
-  assert.ok(mig007.includes('SET search_path = public, pg_temp'), 'Funções SECURITY DEFINER devem fixar search_path');
+  assert.ok(mig007.includes("SET search_path = ''"), 'Funções SECURITY DEFINER devem fixar search_path vazio');
+  assert.ok(mig007.includes('WHEN (SELECT auth.uid()) IS NULL THEN false'), 'vellia_can_access_company deve ser fail-closed');
+  assert.equal(mig007.includes('WHEN (SELECT auth.uid()) IS NULL THEN true'), false, 'Não pode haver fail-open em vellia_can_access_company');
+  assert.ok(mig007.includes('REVOKE EXECUTE ON FUNCTION public.vellia_prune_old_alerts(INTEGER) FROM PUBLIC, anon;'), 'RPC de expurgo deve revogar PUBLIC e anon');
+  assert.ok(mig007.includes('DROP POLICY IF EXISTS "vellia_commercial_pipeline_all"'), 'Deve remover política permissiva antiga TO anon, authenticated');
+  assert.ok(mig007.includes('vellia_commercial_pipeline_history_tenant_auth'), 'Histórico do funil deve ter isolamento tenant-aware');
+  assert.ok(mig007.includes('vellia_v2_alert_preferences_tenant_auth'), 'Preferências de alertas devem ter política tenant-aware');
   assert.ok(mig007.includes('data_retention_policies'), 'Migração 007 deve incluir políticas de retenção LGPD');
 });
 
@@ -467,4 +487,208 @@ test('Regressão de Exportações Legadas: CSV e PDF de editais abertos permanec
 
   const singleHtml = ExportReportService.buildSingleOpportunityPdfHtml(sampleOpps[0]);
   assert.ok(singleHtml.includes('FICHA TÉCNICA DO EDITAL #PE-010/2026'));
+});
+
+test('Code Review Hardening — SSRF IPv4-mapped IPv6, XSS iterativo e CSV Formula Injection (CWE-1236)', () => {
+  // SSRF IPv4-mapped IPv6
+  assert.equal(validateExternalOfficialUrl('http://[::ffff:169.254.169.254]/latest/meta-data/').valid, false);
+  assert.equal(validateExternalOfficialUrl('http://[::ffff:127.0.0.1]/admin').valid, false);
+
+  // XSS sem espaço e tags aninhadas
+  const svgPayload = sanitizeUntrustedHtml('<svg/onload=alert(1)>Texto seguro');
+  assert.equal(/onload|svg/i.test(svgPayload), false);
+  assert.ok(svgPayload.includes('Texto seguro'));
+
+  const nestedScript = sanitizeUntrustedHtml('<scr<script>ipt>alert(1)</scr</script>ipt>Limpo');
+  assert.equal(/<script/i.test(nestedScript), false);
+  assert.ok(nestedScript.includes('Limpo'));
+
+  // CSV Formula Injection
+  assert.equal(neutralizeCsvFormula('=HYPERLINK("http://evil.com","click")'), `'=HYPERLINK("http://evil.com","click")`);
+  assert.equal(neutralizeCsvFormula('+cmd|/C calc'), `'+cmd|/C calc`);
+  assert.equal(neutralizeCsvFormula('@SUM(1+1)'), `'@SUM(1+1)`);
+  assert.equal(neutralizeCsvFormula('-1+1'), `'-1+1`);
+  assert.equal(neutralizeCsvFormula('-12,50'), '-12,50'); // número negativo legítimo preservado
+
+  // PDF bloqueia links javascript: em anexos
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeHttpUrl('https://pncp.gov.br/edital.pdf'), true);
+  const singleWithEvilLink = ExportReportService.buildSingleOpportunityPdfHtml(
+    { id: '1', number: '1/2026', title: 'Teste', client: 'Org', location: 'PE', endDate: '31/12/2026' },
+    { attachments: [{ typeName: 'Edital', title: 'Malicioso', downloadUrl: 'javascript:alert(1)' }] }
+  );
+  assert.equal(singleWithEvilLink.includes('href="javascript:'), false);
+});
+
+test('Code Review Hardening — SupabaseClient JWT, RBAC em authAccessService e simetria de matchesCompanyScope', () => {
+  const client = new SupabaseClient();
+  client.saveConfig('https://example.supabase.co', 'anon-key-public', { persistToBrowser: false });
+  assert.equal(client.getHeaders().Authorization, 'Bearer anon-key-public');
+
+  client.setAccessToken('jwt.session.token');
+  assert.equal(client.hasAuthenticatedJwt(), true);
+  assert.equal(client.getHeaders().Authorization, 'Bearer jwt.session.token');
+  assert.equal(client.getHeaders().apikey, 'anon-key-public');
+
+  client.clearAccessToken();
+  assert.equal(client.hasAuthenticatedJwt(), false);
+  assert.equal(client.getHeaders().Authorization, 'Bearer anon-key-public');
+
+  // Simetria de matchesCompanyScope para oportunidade sem empresa atribuída
+  assert.equal(matchesCompanyScope({ recommendedCompany: '' }, 'veeluen-solutions'), false);
+  assert.equal(matchesCompanyScope({ recommendedCompany: '' }, 'excelencia-ambiental'), false);
+  assert.equal(matchesCompanyScope({ recommendedCompany: '' }, 'ALL'), true);
+
+  // RBAC enforcement em authAccessService
+  const viewerActor = { id: 'v1', role: 'VISUALIZADOR', companyScope: 'ALL', status: 'ATIVO' };
+  assert.throws(
+    () => authAccessService.createUser({ name: 'X', login: 'x@x.com', password: '1234' }, viewerActor),
+    /Acesso negado/
+  );
+  assert.throws(
+    () => authAccessService.deleteUser('usr-master-admin', viewerActor),
+    /Acesso negado/
+  );
+});
+
+test('Code Review Hardening — Parse monetário sem erro de 100x em Compras Privadas e Radar Futuro + URL segura', () => {
+  const privSvc = new PrivateProcurementService();
+  const invDot = privSvc.createManualInvite({
+    buyerName: 'Gerdau',
+    object: 'Amostragem isocinética de chaminé',
+    estimatedValue: '185000.50'
+  });
+  assert.equal(invDot.estimatedValue, 185000.5);
+
+  const invBr = privSvc.createManualInvite({
+    buyerName: 'Braskem',
+    object: 'Monitoramento de qualidade do ar',
+    estimatedValue: 'R$ 185.000,50'
+  });
+  assert.equal(invBr.estimatedValue, 185000.5);
+
+  const updatedInv = privSvc.updateInviteStage(invDot.id, 'proposta_enviada', {
+    proposedValue: '172500.75'
+  });
+  assert.equal(updatedInv.proposedValue, 172500.75);
+
+  const futureSvc = new FutureRadarService();
+  const ctr = futureSvc.createManualRecord({
+    entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+    buyerName: 'COMPESA',
+    object: 'Operação de estação de tratamento de esgoto',
+    value: '250000.25',
+    officialUrl: 'https://pncp.gov.br/app/contratos/1'
+  });
+  assert.equal(ctr.currentValue, 250000.25);
+
+  const amended = applyContractAmendment(ctr, { newValue: '310000.80' });
+  assert.equal(amended.currentValue, 310000.8);
+
+  assert.throws(
+    () =>
+      futureSvc.createManualRecord({
+        entityType: FUTURE_ENTITY_TYPE.PCA,
+        buyerName: 'Teste',
+        object: 'Objeto qualquer',
+        officialUrl: 'javascript:alert(1)'
+      }),
+    /URL oficial inválida/
+  );
+});
+
+test('Code Review Hardening — matchesSourceFilter Compras.gov.br, filtro entityKind, ID determinístico e markAllRead em lote', async () => {
+  assert.equal(matchesSourceFilter('Compras.gov.br', 'source-comprasgov'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-pncp'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-comprasgov'), false);
+
+  // Filtro entityKind = CONVITE não deve vazar editais públicos em uniqueOpportunities
+  const indInviteOnly = computeCommercialIndicators({
+    opportunities: [
+      { id: 'opp-1', portal: 'PNCP', state: 'PE', recommendedCompany: 'Veeluen Solutions', v2Score: 85 }
+    ],
+    pipelineItems: [
+      {
+        id: 'PIPE-CONVITE-VL-INV1',
+        entityKind: 'CONVITE',
+        entityId: 'INV1',
+        companyId: 'veeluen-solutions',
+        stage: 'qualificada',
+        uf: 'PE',
+        sourceId: 'plat-ariba'
+      }
+    ],
+    filters: { entityKind: 'CONVITE' }
+  });
+  assert.equal(indInviteOnly.uniqueOpportunities.count, 0);
+  assert.equal(indInviteOnly.totalPipelineItems, 1);
+
+  // ID determinístico em duas instâncias independentes
+  const svcA = new CommercialPipelineService();
+  const svcB = new CommercialPipelineService();
+  const itemA = svcA.upsertItem({
+    entityKind: 'EDITAL',
+    entityId: 'PNCP-2026-999',
+    companyId: 'excelencia-ambiental',
+    title: 'Monitoramento atmosférico'
+  });
+  const itemB = svcB.upsertItem({
+    entityKind: 'EDITAL',
+    entityId: 'PNCP-2026-999',
+    companyId: 'excelencia-ambiental',
+    title: 'Monitoramento atmosférico'
+  });
+  assert.equal(itemA.id, itemB.id);
+
+  // AlertCenterV2Service._patchAlertsBatchToCloud usa 1 único PATCH em lote (id=in.(...))
+  const alertSvc = new AlertCenterV2Service();
+  alertSvc.cloudMode = 'cloud_synced';
+  const patchCalls = [];
+  const fakeClient = {
+    config: { url: 'https://fake.supabase.co' },
+    isConfigured: () => true,
+    getHeaders: (h = {}) => h
+  };
+  const okBatch = await alertSvc._patchAlertsBatchToCloud(
+    ['ALT-1', 'ALT-2', 'ALT-3'],
+    { delivery_status: 'read' },
+    {
+      client: fakeClient,
+      fetchImpl: async (url, opts) => {
+        patchCalls.push({ url, method: opts.method });
+        return { ok: true, status: 204 };
+      }
+    }
+  );
+  assert.equal(okBatch, true);
+  assert.equal(patchCalls.length, 1);
+  assert.equal(patchCalls[0].method, 'PATCH');
+  assert.ok(patchCalls[0].url.includes('id=in.('));
+});
+
+test('Code Review Hardening — Cache bounded + inputHash completo no motor V2 e ChunkErrorBoundary no App.jsx', async () => {
+  clearQualificationCache();
+  const prefix = 'A'.repeat(2100);
+  const res1 = await qualifyOpportunityWithEvidence({
+    id: 'TR-HASH-1',
+    object: 'Contratação de serviço técnico',
+    extractedText: `${prefix} amostragem isocinetica de chamines`,
+    state: 'PE'
+  });
+  const res2 = await qualifyOpportunityWithEvidence({
+    id: 'TR-HASH-1',
+    object: 'Contratação de serviço técnico',
+    extractedText: `${prefix} operacao de estacao de tratamento de esgoto`,
+    state: 'PE'
+  });
+  assert.notEqual(res1.inputHash, res2.inputHash, 'Texto após 2000 chars deve alterar inputHash');
+  assert.equal(res2.cacheHit, false);
+
+  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');
+  assert.ok(appSrc.includes('ChunkErrorBoundary'), 'App.jsx deve proteger <Suspense> com ChunkErrorBoundary');
+  assert.equal(
+    appSrc.includes("import { petronectContinuousIngestionWorker }"),
+    false,
+    'App.jsx não deve importar estaticamente workers pesados desabilitados por padrão'
+  );
 });

@@ -13,9 +13,10 @@
 
 import { EventBus } from '../eventBus.js';
 import { supabaseClient } from '../cloud/supabaseClient.js';
-import { recordAuditEvent } from '../auditTrailCloudService.js';
+import { recordAuditEvent, isAutomatedTestRuntime } from '../auditTrailCloudService.js';
 import { qualifyOpportunitySync } from './qualificationEngineV2.js';
 import { computeJaccardSimilarity } from './conservativeDedupService.js';
+import { validateExternalOfficialUrl } from './securityGuardService.js';
 import {
   FUTURE_ENTITY_TYPE,
   FUTURE_LIFECYCLE,
@@ -393,6 +394,7 @@ export class FutureRadarService {
 
   async _persistItemToCloud(item, { fetchImpl = globalThis.fetch, client = supabaseClient } = {}) {
     if (!item || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) return false;
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const { table, row } = this._mapItemToCloud(item);
       const res = await fetchImpl(`${client.config.url}/rest/v1/${table}`, {
@@ -410,6 +412,7 @@ export class FutureRadarService {
     if (!Array.isArray(items) || items.length === 0 || this.cloudMode !== 'cloud_synced' || !client?.isConfigured()) {
       return false;
     }
+    if (fetchImpl === globalThis.fetch && isAutomatedTestRuntime()) return false;
     try {
       const byTable = new Map();
       for (const item of items) {
@@ -598,17 +601,34 @@ export class FutureRadarService {
     }
 
     const dateCheck = sanitizeValidIsoDate(payload?.targetDate || payload?.plannedDate || payload?.endDate);
-    const valNum =
-      typeof payload?.value === 'number' && payload.value > 0
-        ? payload.value
-        : Number(String(payload?.value || '').replace(/\./g, '').replace(',', '.')) || null;
-    const validVal = valNum && Number.isFinite(valNum) && valNum > 0 ? valNum : null;
+    let validVal = null;
+    if (typeof payload?.value === 'number' && Number.isFinite(payload.value) && payload.value > 0) {
+      validVal = payload.value;
+    } else if (typeof payload?.value === 'string' && payload.value.trim()) {
+      const cleanedVal = payload.value.replace(/[^\d,.-]/g, '').trim();
+      const normalizedVal = cleanedVal.includes(',')
+        ? cleanedVal.replace(/\./g, '').replace(',', '.')
+        : cleanedVal;
+      const parsedVal = Number(normalizedVal);
+      if (Number.isFinite(parsedVal) && parsedVal > 0) validVal = parsedVal;
+    }
 
+    const rawOfficialUrl = String(payload?.officialUrl || '').trim();
+    let safeOfficialUrl = null;
+    if (rawOfficialUrl) {
+      const urlCheck = validateExternalOfficialUrl(rawOfficialUrl, { requireOfficialDomain: false });
+      if (!urlCheck.valid) {
+        throw new Error(`URL oficial inválida ou bloqueada por segurança: ${urlCheck.reason}`);
+      }
+      safeOfficialUrl = urlCheck.normalizedUrl;
+    }
+
+    const uidSuffix = Math.random().toString(36).slice(2, 6);
     const record = enrichFutureRecordWithTaxonomy({
-      id: `MANUAL-${entityType}-${Date.now().toString(36)}`,
+      id: `MANUAL-${entityType}-${Date.now().toString(36)}-${uidSuffix}`,
       entityType,
       sourceId: 'manual',
-      externalId: payload?.externalId || `manual-${Date.now()}`,
+      externalId: payload?.externalId || `manual-${Date.now()}-${uidSuffix}`,
       buyerName,
       buyerCnpj: String(payload?.buyerCnpj || '').replace(/\D+/g, ''),
       uf: String(payload?.uf || 'PE').toUpperCase().slice(0, 2),
@@ -632,7 +652,7 @@ export class FutureRadarService {
       amendmentsCount: 0,
       amendmentsHistory: [],
       lifecycleStatus: FUTURE_LIFECYCLE.PREVISTO,
-      officialUrl: String(payload?.officialUrl || '').trim() || null,
+      officialUrl: safeOfficialUrl,
       notes: String(payload?.notes || '').trim()
     });
 

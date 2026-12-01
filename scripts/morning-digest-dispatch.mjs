@@ -22,9 +22,12 @@ import {
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const envKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const envKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY;
   if (envUrl && envKey) {
-    supabaseClient.saveConfig(envUrl, envKey);
+    supabaseClient.saveConfig(envUrl, envKey, { persistToBrowser: false });
   }
 }
 
@@ -83,6 +86,7 @@ async function sendViaResend(digest) {
 
   const resp = await fetch('https://api.resend.com/emails', {
     method: 'POST',
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json'
@@ -114,6 +118,7 @@ async function sendViaTelegram(digest) {
 
   const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       chat_id: chatId,
@@ -157,11 +162,12 @@ export async function runMorningDigest() {
   configureSupabaseFromEnv();
 
   console.log(`[Vellia Morning Digest V2] Iniciando geração do resumo matinal (dryRun=${dryRun}, scope=${companyScope})...`);
-  const [allOpps, vaultDocs, v2Sources, v2Runs, v2Contracts, v2Atas, v2Pipeline] = await Promise.all([
+  const [allOpps, vaultDocs, v2Sources, v2Runs, v2Pcas, v2Contracts, v2Atas, v2Pipeline] = await Promise.all([
     supabaseClient.fetchOpportunities(500),
     supabaseClient.fetchDocumentVault().catch(() => []),
-    fetchOptionalV2Rows('sources', 'select=*&limit=50'),
+    fetchOptionalV2Rows('sources', 'select=*&limit=100'),
     fetchOptionalV2Rows('source_runs', 'select=*&order=started_at.desc&limit=100'),
+    fetchOptionalV2Rows('procurement_plans', 'select=*&limit=100'),
     fetchOptionalV2Rows('public_contracts', 'select=*&limit=100'),
     fetchOptionalV2Rows('price_registration_atas', 'select=*&limit=100'),
     fetchOptionalV2Rows('commercial_pipeline', 'select=*&limit=200')
@@ -186,6 +192,16 @@ export async function runMorningDigest() {
   }));
 
   const futureItems = [
+    ...v2Pcas.map((p) => ({
+      id: p.id,
+      entityType: 'PCA',
+      buyerName: p.buyer_name,
+      object: p.object,
+      plannedDate: p.planned_date,
+      endDate: p.planned_date,
+      companyIds: p.company_ids || [],
+      lifecycleStatus: p.lifecycle_status
+    })),
     ...v2Contracts.map((c) => ({
       id: c.id,
       entityType: 'CONTRATO',
