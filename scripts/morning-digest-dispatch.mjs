@@ -1,22 +1,73 @@
 #!/usr/bin/env node
 /**
- * VELLIA LICITAÇÕES — DISPARADOR AUTOMÁTICO DO RESUMO MATINAL (07H30 BRT)
- * Lê os editais reais no Supabase e envia o resumo executivo para os canais configurados:
+ * VELLIA LICITAÇÕES V2 — DISPARADOR AUTOMÁTICO DO RESUMO MATINAL (07H30 BRT)
+ * Lê os editais reais no Supabase, avalia alertas deduplicados V2 (5 regras) + indicadores reais
+ * com denominadores explícitos e envia o resumo executivo para os canais configurados:
  * - E-mail corporativo via Resend API (RESEND_API_KEY + DIGEST_EMAIL_TO)
  * - Telegram Bot API (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)
- * - WhatsApp / Webhook Corporativo (WHATSAPP_WEBHOOK_URL ou DIGEST_WEBHOOK_URL)
+ * - WhatsApp / Webhook Corporativo (WHATSAPP_WEBHOOK_URL ou DIGEST_WEBHOOK_URL — com proteção SSRF)
  *
  * Modo simulação segura: DRY_RUN=true npm run digest:send
  */
 
 import { supabaseClient } from '../src/services/cloud/supabaseClient.js';
 import { MorningDigestService } from '../src/services/notifications/morningDigestService.js';
+import { evaluateV2AlertCandidates } from '../src/services/v2/alertCenterV2Service.js';
+import { computeCommercialIndicators } from '../src/services/v2/commercialPipelineService.js';
+import { CANONICAL_V2_SOURCES } from '../src/services/v2/v2CatalogModels.js';
+import {
+  validateExternalOfficialUrl,
+  redactSecretsFromObject
+} from '../src/services/v2/securityGuardService.js';
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const envKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (envUrl && envKey) {
     supabaseClient.saveConfig(envUrl, envKey);
+  }
+}
+
+async function fetchOptionalV2Rows(table, query = 'select=*&limit=200') {
+  try {
+    const res = await fetch(`${supabaseClient.config.url}/rest/v1/${table}?${query}`, {
+      method: 'GET',
+      headers: supabaseClient.getHeaders()
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+async function persistDeduplicatedV2Alerts(candidates = []) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return { persisted: false, count: 0 };
+  const payload = candidates.slice(0, 100).map((c, idx) => ({
+    id: `ALT-${Date.now().toString(36)}-${idx}`,
+    dedup_key: c.dedupKey,
+    user_id: c.userId,
+    company_id: c.companyId || 'ALL',
+    entity_kind: c.entityKind || 'EDITAL',
+    entity_id: c.entityId,
+    rule_id: c.ruleId,
+    severity: c.severity || 'info',
+    channel: 'daily_digest',
+    title: c.title,
+    message: c.message,
+    delivery_status: 'sent',
+    metadata: c.metadata || {}
+  }));
+  try {
+    const res = await fetch(`${supabaseClient.config.url}/rest/v1/v2_alerts?on_conflict=dedup_key`, {
+      method: 'POST',
+      headers: supabaseClient.getHeaders({ Prefer: 'resolution=ignore-duplicates, return=minimal' }),
+      body: JSON.stringify(payload)
+    });
+    return { persisted: res.ok, status: res.status, count: res.ok ? payload.length : 0 };
+  } catch {
+    return { persisted: false, count: 0 };
   }
 }
 
@@ -80,13 +131,19 @@ async function sendViaTelegram(digest) {
   return { channel: 'telegram', sent: true };
 }
 
-async function sendViaWebhook(digest) {
+export async function sendViaWebhook(digest) {
   const webhookUrl = (process.env.WHATSAPP_WEBHOOK_URL || process.env.DIGEST_WEBHOOK_URL || '').trim();
   if (!webhookUrl) {
     return { channel: 'webhook_whatsapp', skipped: true, reason: 'WHATSAPP_WEBHOOK_URL / DIGEST_WEBHOOK_URL não configurado' };
   }
 
-  const res = await MorningDigestService.sendToWebhook(webhookUrl, digest, {
+  // Proteção SSRF (Fase 7): impede envio para localhost, IPs privados ou IMDS cloud
+  const urlCheck = validateExternalOfficialUrl(webhookUrl, { requireOfficialDomain: false });
+  if (!urlCheck.valid) {
+    throw new Error(`Webhook bloqueado por segurança SSRF: ${urlCheck.reason}`);
+  }
+
+  const res = await MorningDigestService.sendToWebhook(urlCheck.normalizedUrl, digest, {
     apiKey: (process.env.WHATSAPP_API_KEY || '').trim(),
     phone: (process.env.WHATSAPP_TARGET_PHONE || '').trim()
   });
@@ -94,35 +151,130 @@ async function sendViaWebhook(digest) {
   return { channel: 'webhook_whatsapp', sent: true, status: res.status };
 }
 
-async function runMorningDigest() {
+export async function runMorningDigest() {
   const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
+  const companyScope = process.env.DIGEST_COMPANY_SCOPE || 'ALL';
   configureSupabaseFromEnv();
 
-  console.log(`[Vellia Morning Digest] Iniciando geração do resumo matinal (dryRun=${dryRun})...`);
-  const [allOpps, vaultDocs] = await Promise.all([
+  console.log(`[Vellia Morning Digest V2] Iniciando geração do resumo matinal (dryRun=${dryRun}, scope=${companyScope})...`);
+  const [allOpps, vaultDocs, v2Sources, v2Runs, v2Contracts, v2Atas, v2Pipeline] = await Promise.all([
     supabaseClient.fetchOpportunities(500),
-    supabaseClient.fetchDocumentVault().catch(() => [])
+    supabaseClient.fetchDocumentVault().catch(() => []),
+    fetchOptionalV2Rows('sources', 'select=*&limit=50'),
+    fetchOptionalV2Rows('source_runs', 'select=*&order=started_at.desc&limit=100'),
+    fetchOptionalV2Rows('public_contracts', 'select=*&limit=100'),
+    fetchOptionalV2Rows('price_registration_atas', 'select=*&limit=100'),
+    fetchOptionalV2Rows('commercial_pipeline', 'select=*&limit=200')
   ]);
+
+  const effectiveSources = v2Sources.length > 0
+    ? v2Sources.map((s) => ({
+        id: s.id,
+        shortName: s.short_name || s.name,
+        status: s.status,
+        isActive: s.is_active,
+        lastSuccessAt: s.last_success_at
+      }))
+    : CANONICAL_V2_SOURCES;
+
+  const normalizedRuns = v2Runs.map((r) => ({
+    sourceId: r.source_id,
+    status: r.status,
+    errorCode: r.error_code,
+    errorMessage: r.error_message,
+    startedAt: r.started_at
+  }));
+
+  const futureItems = [
+    ...v2Contracts.map((c) => ({
+      id: c.id,
+      entityType: 'CONTRATO',
+      buyerName: c.buyer_name,
+      object: c.object,
+      endDate: c.end_date,
+      companyIds: c.company_ids || [],
+      lifecycleStatus: c.lifecycle_status
+    })),
+    ...v2Atas.map((a) => ({
+      id: a.id,
+      entityType: 'ATA',
+      buyerName: a.buyer_name,
+      object: a.object,
+      endDate: a.end_date,
+      companyIds: a.company_ids || [],
+      lifecycleStatus: a.lifecycle_status
+    }))
+  ];
+
+  const normalizedPipeline = v2Pipeline.map((p) => ({
+    id: p.id,
+    entityKind: p.entity_kind,
+    entityId: p.entity_id,
+    canonicalKey: p.canonical_key,
+    companyId: p.company_id,
+    sourceId: p.source_id,
+    stage: p.stage,
+    estimatedCost: p.estimated_cost,
+    proposedValue: p.proposed_value,
+    wonValue: p.won_value,
+    realizedCost: p.realized_cost
+  }));
+
+  const v2Alerts = evaluateV2AlertCandidates({
+    userId: 'morning-digest-bot',
+    companyScope,
+    opportunities: allOpps,
+    futureItems,
+    sourceRuns: normalizedRuns,
+    sources: effectiveSources
+  });
+
+  const v2Indicators = computeCommercialIndicators({
+    sources: effectiveSources,
+    sourceRuns: normalizedRuns,
+    opportunities: allOpps,
+    pipelineItems: normalizedPipeline,
+    companyScope
+  });
+
   const digest = MorningDigestService.buildDigestData(allOpps, {
-    companyScope: process.env.DIGEST_COMPANY_SCOPE || 'ALL',
+    companyScope,
     vaultDocuments: vaultDocs
   });
 
   const whatsText = MorningDigestService.buildWhatsAppText(digest);
   const emailHtml = MorningDigestService.buildEmailHtml(digest);
 
+  const v2SummaryBlock = {
+    v2AlertsEvaluated: v2Alerts.length,
+    v2AlertsByRule: v2Alerts.reduce((acc, a) => {
+      acc[a.ruleId] = (acc[a.ruleId] || 0) + 1;
+      return acc;
+    }, {}),
+    v2Indicators: {
+      coverage: `${v2Indicators.coverage.numerator}/${v2Indicators.coverage.denominator}`,
+      uniqueOpportunities: v2Indicators.uniqueOpportunities.count,
+      duplicatesRemoved: v2Indicators.uniqueOpportunities.duplicatesRemoved,
+      qualification: `${v2Indicators.qualification.numerator}/${v2Indicators.qualification.denominator}`,
+      proposalConversion: `${v2Indicators.proposalConversion.numerator}/${v2Indicators.proposalConversion.denominator}`,
+      winRate: `${v2Indicators.winRate.numerator}/${v2Indicators.winRate.denominator}`
+    }
+  };
+
   if (dryRun) {
     console.log('\n--- PRÉVIA WHATSAPP / TEXTO ---\n');
     console.log(whatsText);
-    console.log('\n--- MÉTRICAS CONSOLIDADAS ---\n');
-    console.log(JSON.stringify({
+    console.log('\n--- MÉTRICAS CONSOLIDADAS V2 ---\n');
+    const out = {
       status: 'DRY_RUN_OK',
       subject: digest.subject,
       metrics: digest.metrics,
+      ...v2SummaryBlock,
       whatsTextChars: whatsText.length,
       emailHtmlChars: emailHtml.length
-    }, null, 2));
-    return;
+    };
+    console.log(JSON.stringify(out, null, 2));
+    return out;
   }
 
   const results = [];
@@ -135,33 +287,45 @@ async function runMorningDigest() {
   }
 
   const sentCount = results.filter((r) => r.sent).length;
+  const alertPersist = await persistDeduplicatedV2Alerts(v2Alerts);
 
-  // Registra na trilha de auditoria do Supabase
+  // Registra na trilha de auditoria do Supabase (com redação automática de segredos)
   try {
     await supabaseClient.insertAuditLog({
-      userName: 'Robô Matinal 07h30',
+      userName: 'Robô Matinal V2 07h30',
       module: 'Resumo Matinal',
       action: sentCount > 0 ? 'RESUMO_MATINAL_ENVIADO' : 'RESUMO_MATINAL_GERADO_SEM_CANAL',
       object: digest.subject,
-      diffAfter: { metrics: digest.metrics, results },
+      diffAfter: redactSecretsFromObject({
+        metrics: digest.metrics,
+        ...v2SummaryBlock,
+        v2AlertsPersisted: alertPersist.persisted,
+        results
+      }),
       result: results.some((r) => r.error) ? 'PARCIAL' : 'SUCESSO'
     });
   } catch {}
 
-  console.log(JSON.stringify({
+  const finalOut = {
     status: 'OK',
     subject: digest.subject,
     metrics: digest.metrics,
+    ...v2SummaryBlock,
+    v2AlertsPersisted: alertPersist.persisted,
     dispatchedChannels: sentCount,
     results
-  }, null, 2));
+  };
+  console.log(JSON.stringify(finalOut, null, 2));
 
   if (results.some((r) => r.error) && sentCount === 0) {
     process.exit(1);
   }
+  return finalOut;
 }
 
-runMorningDigest().catch((err) => {
-  console.error('[Vellia Morning Digest] Erro fatal:', err);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, '/')}` || process.argv[1]?.endsWith('morning-digest-dispatch.mjs')) {
+  runMorningDigest().catch((err) => {
+    console.error('[Vellia Morning Digest V2] Erro fatal:', err);
+    process.exit(1);
+  });
+}

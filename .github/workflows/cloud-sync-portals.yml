@@ -1,4 +1,4 @@
-name: Vellia Licitações — Captura Automática 24/7
+name: Vellia Licitações V2 — Captura Automática Oficial 24/7
 
 on:
   schedule:
@@ -7,6 +7,19 @@ on:
     - cron: '0 15 * * *'
     - cron: '0 20 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Simular varredura sem gravar no Supabase (true/false)'
+        required: false
+        default: 'false'
+      lookback_days:
+        description: 'Janela de dias para API oficial Compras.gov.br'
+        required: false
+        default: '3'
+      include_future_arp:
+        description: 'Consultar Atas ARP futuras no Compras.gov.br (true/false)'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -17,7 +30,7 @@ concurrency:
 
 jobs:
   sync-portals-supabase:
-    name: Varredura PNCP, Compras.gov, Petronect, Saneamento & Prefeituras -> Supabase
+    name: Varredura Oficial V2 (PNCP + Compras.gov.br Dados Abertos + ARP) -> Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -30,9 +43,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Executar varredura automática e sincronizar Supabase
+      - name: Executar varredura oficial server-side V2
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SWEEP_MAX_PER_QUERY: '8'
+          SWEEP_LOOKBACK_DAYS: ${{ inputs.lookback_days || '3' }}
+          SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud

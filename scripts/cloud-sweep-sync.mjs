@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /**
- * VELLIA LICITAÇÕES — ROBÔ DE VARREDURA MULTIFONTE 24/7 (CLOUD SWEEP -> SUPABASE)
- * Executa em Node.js puro (GitHub Actions ou cron em servidor) sem depender do navegador aberto.
+ * VELLIA LICITAÇÕES V2 — ROBÔ DE VARREDURA SERVER-SIDE 24/7 (CLOUD SWEEP -> SUPABASE)
+ * Executa em Node.js puro (GitHub Actions ou cron em servidor) sem depender do navegador.
  *
- * Responsabilidades:
- * 1. Lê a base atual em public.opportunities no Supabase (preservando decisões GO/NO-GO, descartes, responsável, checklist e observações).
- * 2. Arquiva automaticamente editais cujo prazo de encerramento já venceu.
- * 3. Varre as 3 fontes oficiais em tempo real com tolerância a falhas independentes:
- *    - PNCP Nacional (Prefeituras, SAAEs, Saneamento e órgãos públicos)
- *    - Compras.gov.br (Comprasnet / Governo Federal)
- *    - Petronect (Grupo Petrobras / Transpetro)
- * 4. Deduplica entre fontes (id, idPncp, número+órgão), persiste em public.opportunities,
- *    atualiza public.connected_portals e registra resumo em public.audit_logs.
+ * Evolução V2:
+ * 1. Suporta DRY_RUN=true para simulação segura 100% read-only (zero gravação no Supabase).
+ * 2. Coleta exclusivamente de APIs públicas oficiais validadas (PNCP + Compras.gov.br Dados Abertos server-only).
+ *    (O filtro Petrobras/Transpetro opera via PNCP oficial, sem scraping proibido.)
+ * 3. Aplica qualificação explicável V2 (Fase 3: negativos contextuais + anti-prompt injection) e
+ *    deduplicação conservadora preservando integralmente decisões humanas (GO/NO-GO, responsável, checklist).
+ * 4. Opcionalmente coleta Atas (ARP) oficiais no Compras.gov.br server-side (SWEEP_FUTURE_RADAR=true)
+ *    para alimentar o Radar de Contratações Futuras (Fase 4) quando a migração 004 estiver aplicada.
+ * 5. Registra telemetria em source_runs, cursores em source_cursors, proveniência em opportunity_sources
+ *    e auditoria com redação automática de segredos (Fase 7) — degradando suavemente se tabelas V2
+ *    ainda não tiverem sido migradas no Supabase.
  */
 
 import { supabaseClient } from '../src/services/cloud/supabaseClient.js';
@@ -24,12 +26,17 @@ import { OpportunityService } from '../src/services/opportunityService.js';
 import { OpportunityRepository } from '../src/services/opportunityRepository.js';
 import { isFeatureEnabled } from '../src/config/featureFlags.js';
 import {
+  buildCanonicalKey,
   buildOpportunitySourceRecord,
   recordOpportunityProvenance
 } from '../src/services/v2/provenanceService.js';
+import { createPncpOfficialAdapter } from '../src/services/v2/adapters/pncpOfficialAdapter.js';
 import { createComprasGovOfficialAdapter } from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
+import { createComprasGovArpAdapter } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import { executeAdapterRun } from '../src/services/v2/ingestionRunnerContract.js';
 import { persistSourceCursor } from '../src/services/v2/publicIngestionPipeline.js';
+import { qualifyOpportunitySync } from '../src/services/v2/qualificationEngineV2.js';
+import { redactSecretsFromObject } from '../src/services/v2/securityGuardService.js';
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -39,14 +46,14 @@ function configureSupabaseFromEnv() {
   }
 }
 
-function buildNumberClientKey(item) {
+export function buildNumberClientKey(item) {
   const num = String(item?.number || '').trim().toLowerCase();
   const cli = String(item?.client || '').trim().toLowerCase().slice(0, 40);
   if (!num || !cli) return null;
   return `${num}::${cli}`;
 }
 
-function mergePreservingHumanWork(existing, incoming) {
+export function mergePreservingHumanWork(existing, incoming) {
   if (!existing) return incoming;
 
   const hasHumanDecision = Boolean(existing.decision);
@@ -79,17 +86,62 @@ function mergePreservingHumanWork(existing, incoming) {
   };
 }
 
-async function runCloudSweep() {
+/**
+ * Aplica qualificação V2 explicável sem alterar decisões humanas existentes.
+ */
+export function attachV2QualificationMetadata(opp) {
+  if (!opp) return { opp, qualification: null };
+  try {
+    const qualification = qualifyOpportunitySync({
+      id: opp.id,
+      object: `${opp.title || ''} ${opp.object || ''}`,
+      client: opp.client,
+      state: opp.state || 'BR',
+      daysLeft: opp.daysLeft,
+      estimatedValue: opp.estimatedValue,
+      hasDocuments: Boolean(opp.pncpUrl || opp.url)
+    });
+    return {
+      opp: {
+        ...opp,
+        canonicalKey: opp.canonicalKey || buildCanonicalKey(opp)
+      },
+      qualification
+    };
+  } catch {
+    return { opp, qualification: null };
+  }
+}
+
+async function postOptionalV2Table(table, rows, { onConflict = null } = {}) {
+  if (!Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
+  const qs = onConflict ? `?on_conflict=${encodeURIComponent(onConflict)}` : '';
+  const res = await fetch(`${supabaseClient.config.url}/rest/v1/${table}${qs}`, {
+    method: 'POST',
+    headers: supabaseClient.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
+    body: JSON.stringify(rows)
+  });
+  if (res.status === 404) {
+    return { ok: false, migrationPending: true, count: 0 };
+  }
+  return { ok: res.ok, status: res.status, count: res.ok ? rows.length : 0 };
+}
+
+export async function runCloudSweep() {
   const startedAt = Date.now();
+  const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
+  const includeFutureArp = String(process.env.SWEEP_FUTURE_RADAR || 'true').toLowerCase() !== 'false';
   configureSupabaseFromEnv();
 
-  console.log('[Vellia Cloud Sweep] Iniciando varredura multifonte 24/7 (PNCP + Compras.gov.br + Petronect)...');
+  console.log(
+    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, futureArp=${includeFutureArp})...`
+  );
   const conn = await supabaseClient.testConnection();
   if (!conn.success) {
-    console.error('[Vellia Cloud Sweep] Falha ao conectar no Supabase:', conn.message);
+    console.error('[Vellia Cloud Sweep V2] Falha ao conectar no Supabase:', conn.message);
     process.exit(1);
   }
-  console.log(`[Vellia Cloud Sweep] Supabase online (${conn.latencyMs}ms).`);
+  console.log(`[Vellia Cloud Sweep V2] Supabase online (${conn.latencyMs}ms).`);
 
   // 1. Carrega registros atuais da nuvem para deduplicação e preservação de decisões humanas
   const existingList = await supabaseClient.fetchOpportunities(500);
@@ -106,11 +158,12 @@ async function runCloudSweep() {
   };
 
   for (const item of existingList) indexRecord(item);
-  console.log(`[Vellia Cloud Sweep] Base atual no Supabase: ${existingList.length} registros.`);
+  console.log(`[Vellia Cloud Sweep V2] Base atual no Supabase: ${existingList.length} registros.`);
 
   // 2. Arquiva editais anteriormente abertos que venceram + recalcula daysLeft dos abertos
   const nowIso = new Date().toISOString();
   const toUpsertMap = new Map();
+  const v2QualificationByOppId = new Map();
   let newlyArchived = 0;
 
   for (const item of existingList) {
@@ -143,71 +196,113 @@ async function runCloudSweep() {
   let newAdded = 0;
   let updatedExisting = 0;
   let skippedDiscarded = 0;
+  let v2HighAdherenceCount = 0;
 
   const ingestCandidate = (enriched) => {
     if (!enriched) return false;
     if (OpportunityRepository.isDemoItem(enriched, { includeExpired: false })) return false;
     if (OpportunityRepository.isExpiredItem(enriched)) return false;
 
-    const ncKey = buildNumberClientKey(enriched);
+    const { opp: enrichedWithKey, qualification } = attachV2QualificationMetadata(enriched);
+    const ncKey = buildNumberClientKey(enrichedWithKey);
     const existing =
-      existingById.get(enriched.id) ||
-      (enriched.idPncp ? existingByPncp.get(enriched.idPncp) : null) ||
+      existingById.get(enrichedWithKey.id) ||
+      (enrichedWithKey.idPncp ? existingByPncp.get(enrichedWithKey.idPncp) : null) ||
       (ncKey ? existingByNumClient.get(ncKey) : null);
 
     if (existing) {
-      // Nunca ressuscita nem sobrescreve editais descartados pelo usuário
       if (OpportunityRepository.isDiscardedItem(existing)) {
         skippedDiscarded++;
         return false;
       }
       updatedExisting++;
-      const merged = mergePreservingHumanWork(existing, enriched);
+      const merged = mergePreservingHumanWork(existing, enrichedWithKey);
       merged.isExpired = false;
       toUpsertMap.set(merged.id, merged);
+      if (qualification) v2QualificationByOppId.set(merged.id, qualification);
       indexRecord(merged);
       return true;
     }
 
     newAdded++;
-    enriched.isExpired = false;
-    toUpsertMap.set(enriched.id, enriched);
-    indexRecord(enriched);
+    enrichedWithKey.isExpired = false;
+    if ((qualification?.primary?.score || 0) >= 80) v2HighAdherenceCount++;
+    toUpsertMap.set(enrichedWithKey.id, enrichedWithKey);
+    if (qualification) v2QualificationByOppId.set(enrichedWithKey.id, qualification);
+    indexRecord(enrichedWithKey);
     return true;
   };
 
   const sourceStats = {
-    pncp: { scanned: 0, status: 'OK' },
-    comprasGov: { scanned: 0, status: 'OK' },
-    petronect: { scanned: 0, status: 'OK' }
+    pncp: { scanned: 0, officialApiRead: 0, status: 'OK' },
+    comprasGov: { scanned: 0, officialApiRead: 0, status: 'OK' },
+    pncpPetrobrasFilter: { scanned: 0, status: 'OK' },
+    futureArp: { scanned: 0, relevant: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' }
   };
+  const skipLegacySearch = String(process.env.SWEEP_SKIP_LEGACY_SEARCH || '').toLowerCase() === 'true';
 
-  // 3A. Varredura PNCP Nacional (Prefeituras, SAAEs, Saneamento e órgãos gerais)
-  try {
-    const maxPerQuery = Number(process.env.SWEEP_MAX_PER_QUERY || 8);
-    const rawPncpItems = await PncpService.sweepCompanyServicesRealTime({
-      queries: REALTIME_SERVICE_SEARCH_QUERIES,
-      maxPerQuery
-    });
-    sourceStats.pncp.scanned = rawPncpItems.length;
-    for (const raw of rawPncpItems) {
-      if (!raw) continue;
-      const enriched = OpportunityService.enrichOpportunity(raw, 'Robô Cloud 24/7 (PNCP)');
-      ingestCandidate(enriched);
+  // 3A-0. API Oficial PNCP Consulta v1 (OpenAPI 3.1.0, rápida e paginada com cursor)
+  let pncpOfficialRun = null;
+  if (isFeatureEnabled('v2DirectPublicAdapters')) {
+    try {
+      const pncpOfficialAdapter = createPncpOfficialAdapter();
+      pncpOfficialRun = await executeAdapterRun('source-pncp', pncpOfficialAdapter, {
+        triggerType: dryRun ? 'test' : 'scheduled',
+        timeoutMs: 15000,
+        maxAttempts: 2,
+        context: {
+          lookbackDays: Number(process.env.SWEEP_LOOKBACK_DAYS || 3),
+          codigoModalidadeContratacao: 6,
+          pagina: 1,
+          tamanhoPagina: 50
+        }
+      });
+      if (pncpOfficialRun.status === 'success' || pncpOfficialRun.status === 'partial') {
+        sourceStats.pncp.officialApiRead = pncpOfficialRun.totalRead;
+        sourceStats.pncp.scanned += pncpOfficialRun.totalRead;
+        for (const item of pncpOfficialRun.items) {
+          const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial PNCP Consulta v1');
+          if (enriched && Number(enriched.score || 0) >= 40) {
+            ingestCandidate(enriched);
+          }
+        }
+      } else {
+        sourceStats.pncp.status = `AVISO_OFICIAL: ${pncpOfficialRun.errorMessage || pncpOfficialRun.errorCode}`;
+      }
+    } catch (err) {
+      sourceStats.pncp.status = `AVISO_OFICIAL: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial PNCP v1:', err.message);
     }
-  } catch (err) {
-    sourceStats.pncp.status = `AVISO: ${err.message}`;
-    console.warn('[Vellia Cloud Sweep] Aviso no coletor PNCP:', err.message);
   }
 
-  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side + fallback)
+  // 3A. Varredura PNCP Nacional complementar por termos de serviço
+  if (!skipLegacySearch) {
+    try {
+      const maxPerQuery = Number(process.env.SWEEP_MAX_PER_QUERY || 8);
+      const rawPncpItems = await PncpService.sweepCompanyServicesRealTime({
+        queries: REALTIME_SERVICE_SEARCH_QUERIES,
+        maxPerQuery
+      });
+      sourceStats.pncp.scanned += rawPncpItems.length;
+      for (const raw of rawPncpItems) {
+        if (!raw) continue;
+        const enriched = OpportunityService.enrichOpportunity(raw, 'Robô Cloud V2 (PNCP Oficial)');
+        ingestCandidate(enriched);
+      }
+    } catch (err) {
+      sourceStats.pncp.status = `AVISO: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso no coletor PNCP:', err.message);
+    }
+  }
+
+  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side — sem CORS no navegador)
   let cgovOfficialRun = null;
   const cgovProvenanceCandidates = [];
   if (isFeatureEnabled('v2DirectPublicAdapters')) {
     try {
       const cgovOfficialAdapter = createComprasGovOfficialAdapter();
       cgovOfficialRun = await executeAdapterRun('source-comprasgov', cgovOfficialAdapter, {
-        triggerType: 'scheduled',
+        triggerType: dryRun ? 'test' : 'scheduled',
         timeoutMs: 20000,
         maxAttempts: 3,
         context: {
@@ -219,6 +314,7 @@ async function runCloudSweep() {
       });
 
       if (cgovOfficialRun.status === 'success' || cgovOfficialRun.status === 'partial') {
+        sourceStats.comprasGov.officialApiRead = cgovOfficialRun.totalRead;
         sourceStats.comprasGov.scanned += cgovOfficialRun.totalRead;
         for (const item of cgovOfficialRun.items) {
           const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial Compras.gov.br Dados Abertos');
@@ -233,45 +329,117 @@ async function runCloudSweep() {
       }
     } catch (err) {
       sourceStats.comprasGov.status = `AVISO_OFICIAL: ${err.message}`;
-      console.warn('[Vellia Cloud Sweep] Aviso na API oficial Compras.gov.br:', err.message);
+      console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial Compras.gov.br:', err.message);
     }
   }
 
-  try {
-    const rawCgovItems = await ComprasGovLiveCollectorService.collectLiveOpportunities();
-    sourceStats.comprasGov.scanned += rawCgovItems.length;
-    for (const raw of rawCgovItems) {
-      if (!raw) continue;
-      const dto = ComprasGovAdapter.toDTO(raw);
-      const entity = ComprasGovAdapter.toEntity(dto);
-      if (!entity) continue;
-      const enriched = OpportunityService.enrichOpportunity(entity, 'Robô Cloud 24/7 (Compras.gov.br)');
-      ingestCandidate(enriched);
+  if (!skipLegacySearch) {
+    try {
+      const rawCgovItems = await ComprasGovLiveCollectorService.collectLiveOpportunities();
+      sourceStats.comprasGov.scanned += rawCgovItems.length;
+      for (const raw of rawCgovItems) {
+        if (!raw) continue;
+        const dto = ComprasGovAdapter.toDTO(raw);
+        const entity = ComprasGovAdapter.toEntity(dto);
+        if (!entity) continue;
+        const enriched = OpportunityService.enrichOpportunity(entity, 'Robô Cloud V2 (Compras.gov.br via PNCP)');
+        ingestCandidate(enriched);
+      }
+    } catch (err) {
+      sourceStats.comprasGov.status = `AVISO: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso no coletor auxiliar Compras.gov.br:', err.message);
     }
-  } catch (err) {
-    sourceStats.comprasGov.status = `AVISO: ${err.message}`;
-    console.warn('[Vellia Cloud Sweep] Aviso no coletor Compras.gov.br:', err.message);
+
+    // 3C. Filtro Petrobras / Transpetro via PNCP oficial (honesto: Petronect direto é disponivel_manualmente)
+    try {
+      const rawPetroItems = await PetronectLiveCollectorService.collectLiveOpportunities();
+      sourceStats.pncpPetrobrasFilter.scanned = rawPetroItems.length;
+      for (const raw of rawPetroItems) {
+        if (!raw) continue;
+        const dto = PetronectAdapter.toDTO(raw);
+        const entity = PetronectAdapter.toEntity(dto);
+        if (!entity) continue;
+        entity.sourceOrigin = 'Robô Cloud V2 (PNCP filtro Petrobras/Transpetro)';
+        ingestCandidate(entity);
+      }
+    } catch (err) {
+      sourceStats.pncpPetrobrasFilter.status = `AVISO: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso no filtro Petrobras/Transpetro:', err.message);
+    }
   }
 
-  // 3C. Varredura Petronect (Grupo Petrobras / Transpetro)
-  try {
-    const rawPetroItems = await PetronectLiveCollectorService.collectLiveOpportunities();
-    sourceStats.petronect.scanned = rawPetroItems.length;
-    for (const raw of rawPetroItems) {
-      if (!raw) continue;
-      const dto = PetronectAdapter.toDTO(raw);
-      const entity = PetronectAdapter.toEntity(dto);
-      if (!entity) continue;
-      entity.sourceOrigin = 'Robô Cloud 24/7 (Petronect)';
-      ingestCandidate(entity);
+  // 3D. Radar de Contratações Futuras (Fase 4): Atas ARP no Compras.gov.br (server-only, 200 OK ~400ms)
+  const relevantArps = [];
+  if (includeFutureArp && isFeatureEnabled('v2FutureRadar')) {
+    try {
+      const arpAdapter = createComprasGovArpAdapter();
+      const arpResult = await arpAdapter.discover(null, {
+        horizonDays: Number(process.env.FUTURE_ARP_HORIZON_DAYS || 120),
+        pagina: 1,
+        tamanhoPagina: 50
+      });
+      const arpItems = Array.isArray(arpResult?.items) ? arpResult.items : [];
+      sourceStats.futureArp.scanned = arpItems.length;
+      for (const ata of arpItems) {
+        const qual = qualifyOpportunitySync({
+          id: ata.id,
+          object: ata.object || '',
+          client: ata.buyerName || '',
+          state: ata.uf || 'BR',
+          daysLeft: 90
+        });
+        const topScore = qual?.primary?.score || 0;
+        if (topScore >= 45 && qual.matchedCompanies.length > 0) {
+          relevantArps.push({
+            id: ata.id,
+            source_id: 'source-comprasgov',
+            external_id: ata.externalId || ata.id,
+            buyer_name: ata.buyerName || 'Órgão Público',
+            buyer_cnpj: ata.buyerCnpj || null,
+            uf: ata.uf || 'BR',
+            ata_number: ata.ataNumber || null,
+            object: ata.object || '',
+            supplier_name: ata.winnerSupplierName || null,
+            start_date: ata.startDate || null,
+            end_date: ata.endDate || null,
+            total_value: ata.totalValue ?? null,
+            value_status: ata.valueStatus || 'nao_informado',
+            lifecycle_status: 'previsto',
+            company_ids: qual.matchedCompanies,
+            confidence: topScore >= 70 ? 'alta' : 'media',
+            official_url: ata.officialUrl || null
+          });
+        }
+      }
+      sourceStats.futureArp.relevant = relevantArps.length;
+    } catch (err) {
+      sourceStats.futureArp.status = `AVISO: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro ARP (Compras.gov.br):', err.message);
     }
-  } catch (err) {
-    sourceStats.petronect.status = `AVISO: ${err.message}`;
-    console.warn('[Vellia Cloud Sweep] Aviso no coletor Petronect:', err.message);
+  }
+
+  const toUpsert = Array.from(toUpsertMap.values());
+  const durationSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+
+  if (dryRun) {
+    const drySummary = {
+      status: 'DRY_RUN_OK',
+      durationSec,
+      sources: sourceStats,
+      newAdded,
+      updatedExisting,
+      skippedDiscarded,
+      newlyArchived,
+      v2HighAdherenceCount,
+      wouldUpsertBatch: toUpsert.length,
+      wouldUpsertFutureArps: relevantArps.length,
+      supabaseExistingCount: existingList.length
+    };
+    console.log(JSON.stringify(drySummary, null, 2));
+    return drySummary;
   }
 
   // 4. Persiste lote consolidado em public.opportunities
-  const toUpsert = Array.from(toUpsertMap.values());
   if (toUpsert.length > 0) {
     const chunkSize = 40;
     for (let i = 0; i < toUpsert.length; i += chunkSize) {
@@ -302,37 +470,36 @@ async function runCloudSweep() {
       await supabaseClient.bulkUpsertConnectedPortals(updatedPortals);
     }
   } catch (err) {
-    console.warn('[Vellia Cloud Sweep] Aviso ao atualizar timestamp dos portais:', err.message);
+    console.warn('[Vellia Cloud Sweep V2] Aviso ao atualizar timestamp dos portais:', err.message);
   }
 
   const finalList = await supabaseClient.fetchOpportunities(500);
   const openFinal = finalList.filter((o) => !o.isExpired && !OpportunityRepository.isDiscardedItem(o)).length;
   const discardedFinal = finalList.filter((o) => OpportunityRepository.isDiscardedItem(o)).length;
   const expiredFinal = finalList.filter((o) => o.isExpired).length;
-  const durationSec = ((Date.now() - startedAt) / 1000).toFixed(1);
 
   const summary = {
     status: 'OK',
-    durationSec: Number(durationSec),
+    durationSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)),
     sources: sourceStats,
     newAdded,
     updatedExisting,
     skippedDiscarded,
     newlyArchived,
+    v2HighAdherenceCount,
     upsertedBatch: toUpsert.length,
+    futureArpsMatched: relevantArps.length,
     supabaseOpenActive: openFinal,
     supabaseDiscarded: discardedFinal,
     supabaseExpiredTotal: expiredFinal,
     supabaseGrandTotal: finalList.length
   };
 
-  // 6. Registra telemetria V2 em public.source_runs e proveniência em public.opportunity_sources (se migração 001 já estiver aplicada)
+  // 6. Telemetria V2 (degrada suavemente se o pacote SQL 001–008 ainda não tiver sido aplicado)
   try {
     const provenanceRecords = [];
     for (const item of toUpsert.slice(0, 120)) {
-      const rec = await buildOpportunitySourceRecord(item, 'source-pncp', {
-        fetchedAt: nowIso
-      });
+      const rec = await buildOpportunitySourceRecord(item, 'source-pncp', { fetchedAt: nowIso });
       if (rec) provenanceRecords.push(rec);
     }
     for (const entry of cgovProvenanceCandidates.slice(0, 60)) {
@@ -346,15 +513,17 @@ async function runCloudSweep() {
       if (rec) provenanceRecords.push(rec);
     }
 
-    const provResult = await recordOpportunityProvenance(provenanceRecords, {
-      client: supabaseClient
-    });
+    const provResult = await recordOpportunityProvenance(provenanceRecords, { client: supabaseClient });
+
+    if (relevantArps.length > 0) {
+      await postOptionalV2Table('price_registration_atas', relevantArps, {
+        onConflict: 'source_id,external_id'
+      }).catch(() => {});
+    }
 
     if (cgovOfficialRun) {
-      await fetch(`${supabaseClient.config.url}/rest/v1/source_runs`, {
-        method: 'POST',
-        headers: supabaseClient.getHeaders({ Prefer: 'resolution=merge-duplicates, return=minimal' }),
-        body: JSON.stringify({
+      await postOptionalV2Table('source_runs', [
+        {
           run_key: cgovOfficialRun.runKey,
           source_id: 'source-comprasgov',
           trigger_type: 'scheduled',
@@ -372,8 +541,16 @@ async function runCloudSweep() {
           error_code: cgovOfficialRun.errorCode,
           error_message: cgovOfficialRun.errorMessage,
           warnings: cgovOfficialRun.warnings
-        })
-      }).catch(() => {});
+        }
+      ]).catch(() => {});
+
+      if (cgovOfficialRun.status === 'success') {
+        await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-comprasgov`, {
+          method: 'PATCH',
+          headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
+          body: JSON.stringify({ last_success_at: nowIso, last_error_message: null })
+        }).catch(() => {});
+      }
 
       await persistSourceCursor(
         {
@@ -396,12 +573,8 @@ async function runCloudSweep() {
       started_at: new Date(startedAt).toISOString(),
       finished_at: new Date().toISOString(),
       duration_ms: Date.now() - startedAt,
-      status:
-        sourceStats.pncp.status === 'OK'
-          ? 'success'
-          : 'partial',
-      total_read:
-        sourceStats.pncp.scanned + sourceStats.comprasGov.scanned + sourceStats.petronect.scanned,
+      status: sourceStats.pncp.status === 'OK' ? 'success' : 'partial',
+      total_read: sourceStats.pncp.scanned + sourceStats.comprasGov.scanned + sourceStats.pncpPetrobrasFilter.scanned,
       new_count: newAdded,
       updated_count: updatedExisting,
       duplicate_count: updatedExisting,
@@ -411,48 +584,56 @@ async function runCloudSweep() {
       metadata: {
         sources: sourceStats,
         provenancePersisted: provResult.persisted,
-        provenanceCount: provResult.count
+        provenanceCount: provResult.count,
+        v2HighAdherenceCount
       }
     };
 
-    const runRes = await fetch(`${supabaseClient.config.url}/rest/v1/source_runs`, {
-      method: 'POST',
-      headers: supabaseClient.getHeaders({
-        Prefer: 'resolution=merge-duplicates, return=minimal'
-      }),
-      body: JSON.stringify(runPayload)
-    });
-
+    const runRes = await postOptionalV2Table('source_runs', [runPayload]);
     if (runRes.ok) {
+      if (pncpOfficialRun?.cursorOut) {
+        await persistSourceCursor(
+          {
+            sourceId: 'source-pncp',
+            scopeKey: 'cloud_sweep_mod6',
+            cursorValue: pncpOfficialRun.cursorOut,
+            lastRunKey: pncpOfficialRun.runKey,
+            lastStatus: pncpOfficialRun.status,
+            lastErrorCode: pncpOfficialRun.errorCode,
+            lastErrorMessage: pncpOfficialRun.errorMessage
+          },
+          { client: supabaseClient }
+        ).catch(() => {});
+      }
       await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-pncp`, {
         method: 'PATCH',
         headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
-        body: JSON.stringify({
-          last_success_at: nowIso,
-          last_error_message: null
-        })
+        body: JSON.stringify({ last_success_at: nowIso, last_error_message: null })
       }).catch(() => {});
     }
   } catch (err) {
-    console.warn('[Vellia Cloud Sweep] Telemetria V2 opcional ignorada:', err.message);
+    console.warn('[Vellia Cloud Sweep V2] Telemetria V2 opcional ignorada:', err.message);
   }
 
-  // 7. Registra evento único resumido na Trilha de Auditoria (aba Robôs & Varreduras)
+  // 7. Registra evento resumido sanitizado na Trilha de Auditoria
   await supabaseClient
     .insertAuditLog({
-      userName: 'Vellia Agent Multifonte',
+      userName: 'Vellia Agent V2',
       module: 'Ingestão Multifonte',
-      action: 'Varredura Cloud 24/7 Concluída',
-      object: `PNCP (${sourceStats.pncp.scanned}) • Compras.gov (${sourceStats.comprasGov.scanned}) • Petronect (${sourceStats.petronect.scanned})`,
-      diffAfter: summary,
+      action: 'Varredura Cloud V2 Concluída',
+      object: `PNCP (${sourceStats.pncp.scanned}) • Compras.gov API (${sourceStats.comprasGov.officialApiRead}) • ARP (${sourceStats.futureArp.relevant})`,
+      diffAfter: redactSecretsFromObject(summary),
       result: 'SUCESSO'
     })
     .catch(() => {});
 
   console.log(JSON.stringify(summary, null, 2));
+  return summary;
 }
 
-runCloudSweep().catch((err) => {
-  console.error('[Vellia Cloud Sweep] Erro fatal:', err);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, '/')}` || process.argv[1]?.endsWith('cloud-sweep-sync.mjs')) {
+  runCloudSweep().catch((err) => {
+    console.error('[Vellia Cloud Sweep V2] Erro fatal:', err);
+    process.exit(1);
+  });
+}
