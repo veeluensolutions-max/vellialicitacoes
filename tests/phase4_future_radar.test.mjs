@@ -24,6 +24,10 @@ import {
   createComprasGovPgcAdapter,
   COMPRASGOV_STRATEGIC_CONTRACT_ORGS,
   COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS,
+  DADOS_PB_STRATEGIC_CONTRACT_ORGS,
+  createDadosPbContractsAdapter,
+  createDadosPbAtasAdapter,
+  createDadosPbPcaAdapter,
   createPncpPcaAdapter
 } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import {
@@ -389,4 +393,122 @@ test('Compras.gov.br SIASG modalidades: diferencia mod=5 (Pregão), mod=3 (Conco
   assert.ok(capturedUrl.includes('contratacaoExcluida=false'));
   assert.equal(res.items[0].kind, 'EDITAL');
   assert.equal(res.items[1].kind, 'DISPENSA');
+});
+
+test('Dados Abertos PB Radar Futuro: Contratos (CAGEPA, higiene LGPD), ARPs e PCA (categoriaItem=SERVICO)', async () => {
+  assert.ok(DADOS_PB_STRATEGIC_CONTRACT_ORGS.some((o) => o.query === 'AGUA' && o.priority === 'P1'));
+  assert.ok(DADOS_PB_STRATEGIC_CONTRACT_ORGS.some((o) => o.query === 'DOCAS' && o.priority === 'P1'));
+
+  const mockJson = (status, body) => ({
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    json: async () => body
+  });
+
+  // 1) Contratos PB (combina objetoComplemento + objeto, omite cpfGestor/nomeGestor)
+  const ctrAdapter = createDadosPbContractsAdapter({
+    fetchImpl: async () =>
+      mockJson(200, {
+        paginacao: { total: 282, pagina: 1, itens_por_pagina: 50, total_paginas: 6 },
+        dados: [
+          {
+            anoInicioVigencia: 2026,
+            registroCge: '26-01966-3',
+            numeroContrato: '0340/2026',
+            nomeOrgao: 'COMPANHIA DE ÁGUA E ESGOTOS DO ESTADO DA PARAÍBA',
+            codigoOrgao: '310601',
+            municipio: 'JOÃO PESSOA',
+            objeto: 'SERVIÇOS DE ENGENHARIA',
+            objetoComplemento: 'Operação de estação de tratamento de esgoto (ETE) e monitoramento de efluentes.',
+            contratado: 'EMPRESA AMBIENTAL LTDA',
+            cnpjCpf: '17.191.995/0001-18',
+            dataInicioVigencia: '2026-12-04',
+            dataTerminoVigencia: '2027-12-04',
+            valorOriginal: 300000,
+            valorAditivos: 50000,
+            valorTotal: 350000,
+            emergencial: 'NÃO',
+            urlContrato: 'https://cge.pb.gov.br/contrato.pdf',
+            aditivo: '[{"num":1},{"num":2}]',
+            nomeGestor: 'FULANO DE TAL',
+            cpfGestor: '***.076.874-**'
+          }
+        ]
+      })
+  });
+  const ctrRes = await ctrAdapter.discover(null, { anoInicioVigencia: 2026, nomeOrgao: 'AGUA' });
+  assert.equal(ctrRes.items.length, 1);
+  assert.equal(ctrRes.items[0].sourceId, 'source-portal-estadual-pb');
+  assert.equal(ctrRes.items[0].uf, 'PB');
+  assert.equal(ctrRes.items[0].city, 'JOÃO PESSOA');
+  assert.equal(ctrRes.items[0].amendmentsCount, 2);
+  assert.equal(ctrRes.items[0].currentValue, 350000);
+  assert.equal(ctrRes.items[0].winnerSupplierNi, '17191995000118');
+  assert.ok(ctrRes.items[0].object.includes('monitoramento de efluentes'));
+  assert.equal(ctrRes.items[0].rawPayload.cpfGestor, undefined);
+  assert.equal(JSON.parse(ctrRes.nextCursor).hasMore, true);
+
+  // 2) ARPs PB (inclui HTTP 404 JSON vazio)
+  const arpAdapter = createDadosPbAtasAdapter({
+    fetchImpl: async (url) => {
+      if (url.includes('mes=13')) return mockJson(404, { message: 'Vazio' });
+      return mockJson(200, {
+        paginacao: { total: 1, pagina: 1, itens_por_pagina: 50, total_paginas: 1 },
+        dados: [
+          {
+            ano: 2026,
+            mes: 12,
+            numeroProcesso: '20.000.2601559.2026',
+            nomeOrgao: 'SEIRHMA',
+            objeto: 'Serviços de hidrojateamento e limpeza de redes de esgoto',
+            situacao: 'EM ANDAMENTO',
+            dataCriacao: '2026-12-04',
+            valorLicitado: 129333.6,
+            linkDocumentoAta: ''
+          }
+        ]
+      });
+    }
+  });
+  const arpRes = await arpAdapter.discover(null, { ano: 2026 });
+  assert.equal(arpRes.items.length, 1);
+  assert.equal(arpRes.items[0].sourceId, 'source-portal-estadual-pb');
+  assert.equal(arpRes.items[0].totalValue, 129333.6);
+  const arpEmpty = await arpAdapter.discover(null, { ano: 2026, mes: 13 });
+  assert.equal(arpEmpty.items.length, 0);
+
+  // 3) PCA PB (categoriaItem=SERVICO)
+  let pcaUrl = '';
+  const pcaAdapter = createDadosPbPcaAdapter({
+    fetchImpl: async (url) => {
+      pcaUrl = url;
+      return mockJson(200, {
+        paginacao: { total: 4214, pagina: 1, itens_por_pagina: 100, total_paginas: 43 },
+        dados: [
+          {
+            ano: 2026,
+            cnpjOrgao: '02221962000104',
+            nomeOrgao: 'SEIRHMA PB',
+            unidade: '31103-SEIRHMA',
+            idItemPca: '12',
+            categoriaItem: 'SERVICO',
+            classeGrupo: '33903905-SERVICOS TECNICOS PROFISSIONAIS',
+            codigoItem: '99812',
+            descricaoItem: 'Serviço de análise de efluentes e monitoramento de emissões atmosféricas.',
+            valorTotal: 420000,
+            dataDesejada: '2027-06-30',
+            linkItemPca: 'https://pncp.gov.br/app/pca/02221962000104/2026/12'
+          }
+        ]
+      });
+    }
+  });
+  const pcaRes = await pcaAdapter.discover(null, { ano: 2026, categoriaItem: 'SERVICO', perPage: 100 });
+  assert.ok(pcaUrl.includes('categoriaItem=SERVICO'));
+  assert.equal(pcaRes.items.length, 1);
+  assert.equal(pcaRes.items[0].sourceId, 'source-portal-estadual-pb');
+  assert.equal(pcaRes.items[0].buyerCnpj, '02221962000104');
+  assert.equal(pcaRes.items[0].plannedDate, '2027-06-30');
+  assert.equal(pcaRes.items[0].estimatedValue, 420000);
 });

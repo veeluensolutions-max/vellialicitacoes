@@ -252,6 +252,14 @@ export default function ConnectedPortalsView({
           (o.url || '').toLowerCase().includes('peintegrado')
       ).length;
     }
+    if (id === 'source-portal-estadual-pb') {
+      return opportunities.filter(
+        (o) =>
+          o.sourceId === 'source-portal-estadual-pb' ||
+          (o.portal || '').toLowerCase().includes('compras pb') ||
+          (o.url || '').toLowerCase().includes('centraldecompras.pb.gov')
+      ).length;
+    }
     return 0;
   };
 

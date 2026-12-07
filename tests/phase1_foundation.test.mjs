@@ -51,18 +51,18 @@ import { BuyerCatalogService } from '../src/services/v2/buyerCatalogService.js';
 // 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
 // ============================================================================
 
-test('Catálogo V2: somente fontes oficialmente validadas (PNCP e Compras.gov.br) estão ativas; nenhum candidato é marcado ativo', () => {
+test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br e Dados Abertos PB) estão ativas; nenhum candidato é marcado ativo', () => {
   const activeSources = CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.ATIVA);
   const activeIds = activeSources.map((s) => s.id).sort();
-  assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp']);
+  assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb']);
 
-  // Todos os candidatos (Onda 1 auditados, Onda 2, Estaduais NE e Plataformas Privadas B2B)
+  // Todos os candidatos (Onda 1 auditados, Onda 2, demais Estaduais NE e Plataformas Privadas B2B)
   // devem permanecer a_validar ou disponivel_manualmente com isActive === false
   const nonValidated = CANONICAL_V2_SOURCES.filter(
-    (s) => s.id !== 'source-pncp' && s.id !== 'source-comprasgov'
+    (s) => s.id !== 'source-pncp' && s.id !== 'source-comprasgov' && s.id !== 'source-portal-estadual-pb'
   );
   assert.equal(CANONICAL_V2_SOURCES.length, 32);
-  assert.equal(nonValidated.length, 30);
+  assert.equal(nonValidated.length, 29);
   for (const cand of nonValidated) {
     assert.notEqual(cand.status, SOURCE_STATUS.ATIVA, `Candidato não validado não pode ser ativo: ${cand.id}`);
     assert.equal(cand.isActive, false, `Candidato não validado não pode ter isActive=true: ${cand.id}`);
@@ -76,11 +76,11 @@ test('Catálogo V2: somente fontes oficialmente validadas (PNCP e Compras.gov.br
     assert.equal(found.isActive, false, `Plataforma B2B deve permanecer inativa: ${sid}`);
   }
 
-  // As 15 fontes da Onda 2 + Estaduais NE foram auditadas na Fase 2 como disponivel_manualmente com evidência
+  // As 14 fontes restantes da Onda 2 + Estaduais NE permanecem disponivel_manualmente com evidência
   const wave2AuditedSources = [
     'source-bbmnet', 'source-compras-br', 'source-licita-mais-brasil',
     'source-licitacoes-caixa', 'source-sistema-s', 'source-m2a-compras', 'source-pregao-banrisul',
-    'source-portal-estadual-al', 'source-portal-estadual-pb', 'source-portal-estadual-rn',
+    'source-portal-estadual-al', 'source-portal-estadual-rn',
     'source-portal-estadual-ce', 'source-portal-estadual-ba', 'source-portal-estadual-se',
     'source-portal-estadual-pi', 'source-portal-estadual-ma'
   ];
@@ -352,7 +352,7 @@ test('Runner resiliente aplica backoff em HTTP 500 e falha imediatamente em HTTP
   const run403 = await executeAdapterRun('source-mock-403', adapter403, {
     triggerType: 'test',
     maxAttempts: 3,
-    sleepFn: async () => {}
+    sleepFn: async () => { }
   });
 
   assert.equal(run403.status, 'failed');

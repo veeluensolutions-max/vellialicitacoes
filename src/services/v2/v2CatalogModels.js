@@ -611,22 +611,25 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
   {
     id: 'source-portal-estadual-pb',
     slug: 'portal-estadual-pb',
-    name: 'Portal Estadual de Compras — Paraíba (PB)',
+    name: 'Dados Abertos Paraíba — Compras PB (CODATA)',
     shortName: 'Compras PB',
-    sourceType: 'public_portal',
+    sourceType: 'public_api',
     category: 'PORTAL_ESTADUAL',
-    baseUrl: 'https://transparencia.pb.gov.br/',
-    docsUrl: 'https://segc.sead.pb.gov.br/efornecedor/',
-    method: 'Cobertura Lei 14.133 via PNCP (UF=PB) + consulta manual / cadastro SEAD e-Fornecedor',
-    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
-    priority: 'P2',
+    baseUrl: 'https://api.dados.pb.gov.br/api/v1',
+    docsUrl: 'https://api.dados.pb.gov.br/swagger/',
+    openApiUrl: 'https://api.dados.pb.gov.br/api/v1/swagger.json',
+    method: 'API pública oficial Swagger 2.0 (CODATA/PB, sem API Key, execução server-side por ausência de CORS) + cadastro SEAD e-Fornecedor',
+    executionMode: 'server_only',
+    corsAllowed: false,
+    status: SOURCE_STATUS.ATIVA,
+    priority: 'P1',
     uf: 'PB',
     esfera: 'E',
-    scheduleCron: null,
-    scheduleIntervalMinutes: null,
-    isActive: false,
-    termsCheckedAt: '2026-12-01T14:11:00Z',
-    termsNotes: 'Auditado em 01/12/2026: https://transparencia.pb.gov.br/ (HTTP 200, 460ms, robots.txt 200); cadastro estadual em segc.sead.pb.gov.br/efornecedor. Monitorar via PNCP (UF=PB) + acesso manual.'
+    scheduleCron: '0 10,15,20 * * *',
+    scheduleIntervalMinutes: 300,
+    isActive: true,
+    termsCheckedAt: '2026-12-07T12:48:00Z',
+    termsNotes: 'Validado ao vivo em 07/12/2026 via Swagger 2.0 oficial v2.0.0 (https://api.dados.pb.gov.br/api/v1/swagger.json, HTTP 200, 39 rotas): /compras/contratacoes (2.641 em 2026, ~41% sem urlPncp incl. Porto de Cabedelo/DOCAS 8/8 Lei 13.303), /compras/contratos (282 CAGEPA), /compras/ata_registro_preco (2.387) e /compras/plano_anual_contratacao (4.214 SERVICO). Filtros vazios retornam HTTP 404 JSON. Deduplicação 1:1 com PNCP via urlPncp. CORS ausente: executa apenas no robô server-side. Cadastro estadual: https://segc.sead.pb.gov.br/efornecedor/.'
   },
   {
     id: 'source-portal-estadual-rn',
@@ -759,7 +762,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-cagece', slug: 'cagece', legalName: 'Companhia de Água e Esgoto do Ceará', tradeName: 'CAGECE', groupName: 'Estado do Ceará', segment: 'SANEAMENTO_PUBLICO', city: 'Fortaleza', uf: 'CE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Saneamento P1 Nordeste.' },
   { id: 'buyer-casal', slug: 'casal', legalName: 'Companhia de Saneamento de Alagoas', tradeName: 'CASAL', groupName: 'Estado de Alagoas', segment: 'SANEAMENTO_PUBLICO', city: 'Maceió', uf: 'AL', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Saneamento P1 Nordeste.' },
   { id: 'buyer-caern', slug: 'caern', legalName: 'Companhia de Águas e Esgotos do Rio Grande do Norte', tradeName: 'CAERN', groupName: 'Estado do Rio Grande do Norte', segment: 'SANEAMENTO_PUBLICO', city: 'Natal', uf: 'RN', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Saneamento P1 Nordeste.' },
-  { id: 'buyer-cagepa', slug: 'cagepa', legalName: 'Companhia de Água e Esgotos da Paraíba', tradeName: 'CAGEPA', groupName: 'Estado da Paraíba', segment: 'SANEAMENTO_PUBLICO', city: 'João Pessoa', uf: 'PB', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Saneamento P1 Nordeste.' },
+  { id: 'buyer-cagepa', slug: 'cagepa', legalName: 'Companhia de Água e Esgotos da Paraíba', tradeName: 'CAGEPA', groupName: 'Estado da Paraíba', segment: 'SANEAMENTO_PUBLICO', city: 'João Pessoa', uf: 'PB', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-pb'], notes: 'Saneamento P1 Nordeste — 282 contratos validados em Dados Abertos PB (CODATA).' },
   { id: 'buyer-deso', slug: 'deso', legalName: 'Companhia de Saneamento de Sergipe', tradeName: 'DESO', groupName: 'Estado de Sergipe', segment: 'SANEAMENTO_PUBLICO', city: 'Aracaju', uf: 'SE', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions'], linkedSourceIds: ['source-pncp'], notes: 'Validar entidade contratante atual e concessões.' },
   { id: 'buyer-sabesp', slug: 'sabesp', legalName: 'Companhia de Saneamento Básico do Estado de São Paulo', tradeName: 'SABESP', groupName: 'SABESP', segment: 'SANEAMENTO_PUBLICO', city: 'São Paulo', uf: 'SP', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Monitorar contratos de maior porte.' },
   { id: 'buyer-copasa', slug: 'copasa', legalName: 'Companhia de Saneamento de Minas Gerais', tradeName: 'COPASA', groupName: 'Estado de Minas Gerais', segment: 'SANEAMENTO_PUBLICO', city: 'Belo Horizonte', uf: 'MG', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Monitorar contratos de maior porte.' },
@@ -844,7 +847,8 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
 
 export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
   'source-pncp',
-  'source-comprasgov'
+  'source-comprasgov',
+  'source-portal-estadual-pb'
 ]);
 
 /**

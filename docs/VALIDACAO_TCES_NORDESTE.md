@@ -1,0 +1,79 @@
+# Validação Oficial ao Vivo — APIs de Dados Abertos dos TCEs e Estados do Nordeste
+
+**Data da auditoria read-only:** `2026-12-07` (~09h40–09h49 BRT)  
+**Política de segurança:** verificação TLS estrita mantida em 100% das chamadas; sem scraping, sem bypass de CAPTCHA/login, sem OAuth privado.
+
+---
+
+## 1. Resumo Executivo (Matriz Comparativa)
+
+| Fonte / Órgão | Base URL oficial | Spec / Auth | CORS | Latência | Frescor 2026 | Veredito |
+|---|---|---|---:|---:|---|---|
+| **Dados Abertos PB (CODATA)** | `https://api.dados.pb.gov.br/api/v1` | Swagger 2.0 (`v2.0.0`, 39 rotas), sem key | Não (`server_only`) | **`46–354 ms`** | **Tempo real** (aberturas até `2026-12-18`, ARPs mês 12) | **🥇 Prioridade 1 — Pronta para integrar** |
+| **TCE-PE (Tome Conta / LICON)** | `https://sistemas.tcepe.tc.br/DadosAbertos` | REST `!json` oficial, sem key | Não (`server_only`) | `224–777 ms` (`Contratos`) / `~12 s` (`LicDet`) | **Ativo** (`maxData 2026-12-04` na COMPESA) | **🥈 Prioridade 2 — Radar de estatais/municípios PE** *(com ressalva técnica abaixo)* |
+| **TCE-CE (SIM 1.0)** | `https://api.tce.ce.gov.br/index.php/sim/1_0` | REST `.json` oficial, sem key (`robots.txt` aberto) | Não (`server_only`) | `202–1.337 ms` | **Defasagem mensal** (`2026-10-30`, ~38d) | **🥉 Prioridade 3 — Radar Futuro de contratos (CE)** |
+| **TCE-RN (SIAI)** | `https://apidadosabertos.tce.rn.gov.br` | Swagger v1 (11 rotas), sem key | Sim (`*`) | `81–2.265 ms` | **0 registros em 2026**; `"Ocorreu um error"` em 2024/2025 | **❌ Não ativar** (backend instável/sem dados) |
+| **TCE-PB (Portal / SAGRES)** | `https://dados-abertos.tce.pb.gov.br` | SPA pública / SAGRES exige OAuth2 | Não | `142 ms` | — | **Manter manual** (usar CODATA PB para o Estado) |
+| **BA (`dados.ba.gov.br` / TCE / TCM)** | `https://dados.ba.gov.br` | CKAN / páginas institucionais | Não | `115–1.191 ms` | TLS inválido no CKAN | **❌ Não ativar** (cadeia TLS incompleta + sem Swagger nos tribunais) |
+| **TCE-SE / TCE-AL** | `dadosabertos.tce.se.gov.br` | `ENOTFOUND` / sem Swagger unificado | — | — | — | **Manter manual + PNCP** |
+
+---
+
+## 2. Detalhamento por Fonte Validada
+
+### 2.1 🥇 Dados Abertos PB — CODATA (`https://api.dados.pb.gov.br/api/v1`)
+- **Swagger oficial:** `https://api.dados.pb.gov.br/api/v1/swagger.json` (`HTTP 200`, `328 ms`, `39` rotas, `Portal de Dados Abertos API v2.0.0`).
+- **Execução:** `server_only` (sem cabeçalho `access-control-allow-origin`). `robots.txt`: `HTTP 404` (sem restrição).
+- **Detalhe de protocolo:** consultas com filtro que retornam 0 registros devolvem **`HTTP 404`** (*ProblemDetails*, esperado pela spec).
+- **Endpoints e volumes reais em 2026:**
+  - **`GET /compras/contratacoes?ano=2026`** (`HTTP 200`, **`71–207 ms`**): **`2.641` contratações** (paginado via `page`/`per_page`), com **`valorEstimado`, `dataAbertura`, `modalidade`, `situacao`, `urlEdital`, `urlContratacao`, `urlPncp`, `documentos`, `participantes`**.
+    - **Achado crítico — `41%` fora do PNCP:** na amostra inicial de `100` registros, **`41/100` não possuíam `urlPncp`**!
+    - **`orgao=DOCAS` (Porto de Cabedelo — comprador P1):** **`8` licitações (`64 ms`), `8/8` (`100%`) sem `urlPncp`**, incluindo pregão `EM ANDAMENTO` com abertura em `2026-12-11` (`R$ 1.901.767,80`).
+    - **`objeto=esgoto`:** **`1` licitação `EM ANDAMENTO` sem `urlPncp`** (*PB Saúde — operação e manutenção de ETE hospitalar, `R$ 389.721,12`*, `70 ms`).
+    - **`orgao=MEIO AMBIENTE` (`SEIRHMA`):** **`51` licitações** (`54 ms`); **`orgao=AGUA` (`AESA`):** **`2`** (`156 ms`); **`objeto=residuo`:** **`7`** (`90 ms`); **`objeto=ambiental`:** **`2`** (`66 ms`).
+  - **`GET /compras/contratos?anoInicioVigencia=2026`** (`HTTP 200`, **`295 ms`**): **`282` contratos só da CAGEPA** (`nomeOrgao=AGUA`, comprador P1!), com `dataTerminoVigencia`, `valorTotal`, `objeto`, `objetoComplemento`, `contratado`, `cnpjCpf`, `emergencial`, `urlContrato`.
+  - **`GET /compras/ata_registro_preco?ano=2026`** (`HTTP 200`, **`46–354 ms`**): **`2.387` ARPs** (já com `mes=12`).
+  - **`GET /compras/plano_anual_contratacao?ano=2026`** (`HTTP 200`, **`89 ms`**): **`16.069` itens de PCA 2026**.
+  - **`GET /compras/itens_contratacoes?ano=2026`**: itens detalhados com filtro `descricao`.
+
+### 2.2 🥈 TCE-PE — Dados Abertos (`https://sistemas.tcepe.tc.br/DadosAbertos`)
+- **Domínios alternativos:** `sistemas.tcepe.tc.br` (`395 ms`) e `sistemas.tce.pe.gov.br` (`497 ms`), ambos `HTTP 200` com TLS válido.
+- **Execução:** `server_only` (sem `CORS`). `robots.txt`: `HTTP 404` (sem restrição).
+- **Tabelas de apoio (`HTTP 200`):** `ModalidadeLicitacao!json` (`55`, `395 ms`), `SituacaoLicitacao!json` (`10`, `400 ms`), `UnidadesJurisdicionadas!json` (**`1.817` unidades**, `436 ms`, `Estado + 185 municípios`).
+- **Alvos estratégicos P1 mapeados em `Contratos!json?AnoContrato=2026` (`224–777 ms`):**
+  - Total geral PE 2026: **`30.805` contratos** (`1.792 ms`, `limiteResultado: 100000`).
+  - **COMPESA (`UG=802`, `CODIGOTCE=999026`):** `145` contratos (`316 ms`, ex.: `05/03/2026 a 05/03/2027`).
+  - **SUAPE (`UG=1041`, `CODIGOTCE=999265`):** `75` contratos (`308 ms`).
+  - **Copergás (`UG=801`):** `74` contratos (`368 ms`).
+  - **Porto do Recife (`UG=809`, `CODIGOTCE=999033`):** `2` contratos (`340 ms`).
+  - **Recife (`Municipio=Recife&Esfera=M`):** `663` contratos (`777 ms`; *distribuídos entre secretarias/autarquias, não na UG `493`*).
+  - **Ipojuca (`UG=293`):** `487` contratos (`249 ms`); **Cabo de Santo Agostinho (`UG=115`):** `208` (`224 ms`); **Goiana (`UG=253`):** `39` (`263 ms`).
+- **Ressalvas técnicas críticas descobertas ao vivo:**
+  1. Em `Contratos!json`, o campo `Objeto` traz apenas a **categoria macro** (ex.: `"5.000 OUTROS"`), não o texto descritivo do serviço — exige cruzamento com `ContratoItemObjeto!json` ou `LicitacoesDetalhes!json` para qualificação ambiental.
+  2. Em `LicitacoesDetalhes!json?ANOPROCESSO=2026&CODIGOUG=802` (**COMPESA**), o servidor retornou **`HTTP 200` em `11.993 ms`** com **`16.573` registros** (`924` ambientais/saneamento, **`DATAEMISSAOEDITAL` até `2026-12-04`**, e **`LinkArquivo` direto para o PDF oficial do edital no LICON**), mas **ignorou o filtro de ano no lado do servidor** (retornou histórico desde 2021+). Para SUAPE/Ipojuca e `LicitacaoUG!json`, o tempo excedeu `10–12 s`. Requer timeout maior (`25–30 s`) ou validação dos parâmetros exatos de data/item no índice `/DadosAbertos/` antes de rodar em cron.
+
+### 2.3 🥉 TCE-CE — SIM 1.0 (`https://api.tce.ce.gov.br/index.php/sim/1_0`)
+- **`robots.txt`:** `HTTP 200` (`#User-agent: * / #Disallow:` — totalmente liberado). Execução: `server_only` (sem `CORS`).
+- **Observação:** o host `api-dados-abertos.tce.ce.gov.br` retornou `HTTP 404` em todas as rotas testadas (`/swagger.json`, `/openapi.json`, `/docs`, `/municipios`, `/licitacoes`). A API ativa é **`api.tce.ce.gov.br/index.php/sim/1_0/*.json`**.
+- **Endpoints validados:**
+  - `municipios.json` (`HTTP 200`, `243 ms`, `184` municípios com `codigo_municipio` e `geoibgeId`).
+  - `contratos.json?codigo_municipio=058&data_contrato=2026-01-01_2026-12-07` (**Fortaleza**): `HTTP 200` (`1.337 ms`), **`584` contratos** (`4` ambientais), mais recente em **`2026-10-30`** (~38 dias de defasagem contábil mensal), com `data_inicio_vigencia_contrato`, `data_fim_vigencia_contrato`, `descricao_objeto_contrato` e `valor_total_contrato`.
+  - `itens_licitacoes.json` (`HTTP 200`, `329 ms`) e `licitantes.json` (`HTTP 200`, `202 ms`).
+  - `licitacoes.json` → `HTTP 404` (`Not Found`).
+- **Melhor uso:** **Radar Futuro (`public_contracts`)** de contratos municipais vincendos no Ceará (não para editais urgentes abertos, por conta do *lag* mensal de ~38 dias).
+
+### 2.4 Fontes NÃO recomendadas para ativação automática
+- **TCE-RN (`apidadosabertos.tce.rn.gov.br`):** Swagger v1 responde (`416 ms`, `CORS: *`) e `JurisdicionadosTCE/json` lista `923` unidades (`CAERN=8`, `PM Mossoró=418`), mas `LicitacaoPublica`/`DispensaDeLicitacao`/`Contratos` retornaram **`0` em 2026** (com *timeouts* de `10 s`) e **`HTTP 200` com corpo `"Ocorreu um error"`** em 2024 e 2025.
+- **Bahia (`dados.ba.gov.br` / TCE-BA / TCM-BA):** `dados.ba.gov.br` CKAN falha com **`UNABLE_TO_VERIFY_LEAF_SIGNATURE`** (cadeia TLS incompleta — proibido desabilitar verificação TLS). `tce.ba.gov.br/dados-abertos` (`634 ms`) e `tcm.ba.gov.br/dados-abertos/` (`785 ms`) são páginas institucionais sem API REST/Swagger pública unificada.
+- **TCE-PB (`dados-abertos.tce.pb.gov.br`):** SPA (`142 ms`) voltada a downloads; APIs *SAGRES Captura* exigem OAuth2 (`login.tce.pb.gov.br`).
+- **TCE-SE (`dadosabertos.tce.se.gov.br`):** `ENOTFOUND` (DNS não resolve); `www.tce.se.gov.br/dadosabertos` → `HTTP 404`.
+
+---
+
+## 3. Plano Recomendado de Integração (Ordem de Maior ROI)
+
+1. **Integrar `Dados Abertos PB (CODATA)` (`source-portal-estadual-pb` / novo adaptador `dadosPbOfficialAdapter.js`, `server_only`):**
+   - Maior ganho imediato com menor risco: API rápida (`<300 ms`), Swagger 2.0, paginada, captura **`~41%` de editais estaduais ausentes no PNCP** (incluindo **Porto de Cabedelo — 100% fora do PNCP** e **ETE PB Saúde**), **282 contratos da CAGEPA**, **2.387 ARPs** e **16.069 itens de PCA 2026** — com deduplicação exata via `urlPncp`.
+2. **Integrar `TCE-PE` (`tcePeOfficialAdapter.js`, `server_only`, foco P1 em Pernambuco):**
+   - Inspecionar primeiro a página HTML `/DadosAbertos/` (`23,6 KB`) para confirmar os parâmetros de filtro de `ContratoItemObjeto!json` e `LicitacoesDetalhes!json`, viabilizando monitoramento de **COMPESA, SUAPE, Copergás, Porto do Recife e polos industriais (Recife, Ipojuca, Cabo, Goiana, Petrolina, Caruaru)** — inclusive estatais Lei 13.303 fora do PNCP, com link direto para o PDF do edital no LICON.
+3. **Opcional (Fase seguinte): `TCE-CE SIM 1.0`** apenas no módulo **Radar Futuro (`public_contracts`)** para antecipar renovações de contratos de saneamento/meio ambiente nos principais municípios do Ceará (Fortaleza, Caucaia, São Gonçalo do Amarante/Pecém, Sobral, Juazeiro do Norte).

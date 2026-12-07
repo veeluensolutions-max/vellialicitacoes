@@ -31,6 +31,11 @@ import {
   formatIsoDateYmd
 } from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
 import {
+  createDadosPbOfficialAdapter,
+  parsePncpEditaisUrl
+} from '../src/services/v2/adapters/dadosPbOfficialAdapter.js';
+import { matchesSourceFilter } from '../src/services/v2/commercialPipelineService.js';
+import {
   runPublicIngestionPipeline,
   computeOverlappingWindow,
   buildSourceSchedulePlan,
@@ -82,10 +87,10 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria Onda 1: apenas PNCP e Compras.gov.br ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br e Dados Abertos PB ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
-  assert.deepEqual(active, ['source-comprasgov', 'source-pncp']);
+  assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb']);
 
   const auditedManualIds = [
     'source-pe-integrado',
@@ -305,7 +310,7 @@ test('Pipeline V2: deduplica PNCP + Compras.gov.br preservando 2 proveniências,
       persistToCloud: false,
       triggerType: 'test',
       maxAttempts: 2,
-      sleepFn: async () => {}
+      sleepFn: async () => { }
     }
   );
 
@@ -470,7 +475,7 @@ test('Pipeline Fase 2: paginação multi-página retomável, falha parcial prese
   // Execução 1: busca páginas 1, 2 e falha na página 3 => status='partial', cursor confirmado = página 3 (após pág 2)
   const run1 = await runPublicIngestionPipeline(
     [{ sourceId: 'source-pncp', adapter: multiPageAdapter, maxPages: 3, scopeKey: 'multi' }],
-    { persistToCloud: false, maxAttempts: 1, sleepFn: async () => {} }
+    { persistToCloud: false, maxAttempts: 1, sleepFn: async () => { } }
   );
 
   assert.deepEqual(pageCalls, [1, 2, 3]);
@@ -482,7 +487,7 @@ test('Pipeline Fase 2: paginação multi-página retomável, falha parcial prese
   // Reexecução idempotente sobre as 2 primeiras páginas: ZERO novos registros duplicados!
   const run2 = await runPublicIngestionPipeline(
     [{ sourceId: 'source-pncp', adapter: multiPageAdapter, maxPages: 2, scopeKey: 'multi' }],
-    { persistToCloud: false, existingOpportunities: run1.opportunities, maxAttempts: 1, sleepFn: async () => {} }
+    { persistToCloud: false, existingOpportunities: run1.opportunities, maxAttempts: 1, sleepFn: async () => { } }
   );
   assert.equal(run2.summary.totalNew, 0);
   assert.equal(run2.summary.uniqueOpportunities, 2);
@@ -510,7 +515,7 @@ test('Agendamento, janela sobreposta e loadSourceCursor (404/200) funcionam de f
 
   assert.equal(pncpPlan.due, false); // rodou há 30 min (< 300 min)
   assert.equal(cgovPlan.due, true); // sem run recente -> pronto para rodar
-  assert.equal(manualPlans.length, 30); // nenhuma fonte manual ou a_validar é agendada automaticamente
+  assert.equal(manualPlans.length, 29); // nenhuma fonte manual ou a_validar é agendada automaticamente
 
   const mockClient = {
     config: { url: 'https://mock-supabase.local' },
@@ -534,4 +539,152 @@ test('Agendamento, janela sobreposta e loadSourceCursor (404/200) funcionam de f
   });
   assert.equal(loaded.found, true);
   assert.equal(loaded.cursorValue, '{"pagina":4}');
+});
+
+test('Dados Abertos PB (CODATA): contrato V2, Swagger 2.0, dedup 1:1 via urlPncp, itens fora do PNCP, 404 JSON vazio vs HTML erro e sanitização de URLs', async () => {
+  const parsedPncp = parsePncpEditaisUrl('https://pncp.gov.br/app/editais/09186982000122/2026/17');
+  assert.equal(parsedPncp.idPncp, '09186982000122-1-000017/2026');
+  assert.equal(parsePncpEditaisUrl('javascript:alert(1)'), null);
+  assert.equal(parsePncpEditaisUrl(''), null);
+
+  const requestedUrls = [];
+  const fetchImpl = async (url) => {
+    requestedUrls.push(url);
+    if (url.includes('/swagger.json')) {
+      return createMockResponse({
+        status: 200,
+        jsonBody: { swagger: '2.0', info: { title: 'Portal de Dados Abertos API', version: '2.0.0' } },
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (url.includes('objeto=inexistente')) {
+      return createMockResponse({
+        status: 404,
+        jsonBody: { message: 'Nenhum registro encontrado.' },
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (url.includes('objeto=quebrado')) {
+      return createMockResponse({
+        status: 404,
+        jsonBody: null,
+        headers: { 'content-type': 'text/html' }
+      });
+    }
+    if (url.includes('cadastroCge=26-00136-9')) {
+      return createMockResponse({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        jsonBody: {
+          paginacao: { total: 1, pagina: 1, itens_por_pagina: 1, total_paginas: 1 },
+          dados: [
+            {
+              cadastroCge: '26-00136-9',
+              numeroProcesso: '25.510.000030.2026',
+              numeroLicitacao: '030/2026',
+              nomeOrgao: 'SES/PB SAUDE',
+              objeto: 'OPERAÇÃO E MANUTENÇÃO DE ETE HOSPITALAR',
+              modalidade: 'SELEÇÃO DE FORNECEDORES',
+              situacao: 'EM ANDAMENTO',
+              dataCriacao: '2026-01-21',
+              dataAbertura: '2026-12-20',
+              valorEstimado: 389721.12,
+              urlPncp: '',
+              urlContratacao: 'https://centraldecompras.pb.gov.br/edital/30',
+              documentos: JSON.stringify([
+                { documento: 'EDITAL', url: 'https://centraldecompras.pb.gov.br/edital.pdf', situacao: 'Ativo' },
+                { documento: 'MALICIOSO', url: 'javascript:alert(1)', situacao: 'Ativo' }
+              ])
+            }
+          ]
+        }
+      });
+    }
+    return createMockResponse({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      jsonBody: {
+        paginacao: { total: 2, pagina: 1, itens_por_pagina: 50, total_paginas: 1 },
+        dados: [
+          {
+            cadastroCge: '26-01823-5',
+            numeroProcesso: '27.201.000442.2026',
+            numeroLicitacao: '145/2026',
+            nomeOrgao: 'SEIRHMA PB',
+            objeto: 'MONITORAMENTO DE QUALIDADE DO AR E RUÍDO AMBIENTAL',
+            modalidade: 'PREGÃO ELETRÔNICO',
+            situacao: 'EM ANDAMENTO',
+            dataCriacao: '2026-11-20',
+            dataAbertura: '2026-12-18',
+            valorEstimado: 2782878,
+            registroPreco: 'S',
+            urlPncp: 'https://pncp.gov.br/app/editais/09186982000122/2026/17',
+            urlContratacao: 'https://centraldecompras.pb.gov.br/edital/145',
+            documentos: '[]'
+          },
+          {
+            cadastroCge: '26-02282-6',
+            numeroProcesso: '31.203.000075.2026',
+            numeroLicitacao: '008/2026',
+            nomeOrgao: 'SEIE/COMPANHIA DOCAS DA PARAÍBA',
+            objeto: 'DISPENSA PARA ANÁLISE DE EFLUENTES NO PORTO DE CABEDELO',
+            modalidade: 'DISPENSA DE LICITAÇÃO',
+            situacao: 'EM ANDAMENTO',
+            dataCriacao: '2026-11-12',
+            dataAbertura: '2026-12-11',
+            valorEstimado: 0,
+            registroPreco: 'N',
+            amparoLegal: 'Lei 13.303/2016, Art. 28',
+            urlPncp: '',
+            urlContratacao: 'https://centraldecompras.pb.gov.br/edital/008',
+            documentos: JSON.stringify([
+              { documento: 'EDITAL', url: 'http://centraldecompras.pb.gov.br/edital.pdf', situacao: 'Ativo' },
+              { documento: 'XSS', url: 'data:text/html,boom', situacao: 'Ativo' }
+            ])
+          }
+        ]
+      }
+    });
+  };
+
+  const adapter = createDadosPbOfficialAdapter({ fetchImpl });
+  assert.equal(validateAdapterContract(adapter).valid, true);
+  assert.equal(adapter.executionMode, 'server_only');
+
+  const health = await adapter.healthCheck();
+  assert.equal(health.ok, true);
+  assert.equal(health.version, '2.0.0');
+
+  const res = await adapter.discover(null, { ano: 2026, perPage: 50 });
+  assert.equal(res.items.length, 2);
+  assert.equal(res.items[0].canonicalKey, 'pncp:09186982000122-1-000017/2026');
+  assert.equal(res.items[0].clientCnpj, '09186982000122');
+  assert.equal(res.items[0].hasPncpLink, true);
+  assert.equal(res.items[0].srp, true);
+  assert.equal(res.items[0].valueStatus, VALUE_STATUS.ESTIMADO);
+
+  assert.equal(res.items[1].hasPncpLink, false);
+  assert.equal(res.items[1].idPncp, null);
+  assert.equal(res.items[1].kind, 'DISPENSA');
+  assert.equal(res.items[1].valueStatus, VALUE_STATUS.NAO_INFORMADO);
+  assert.equal(res.items[1].attachments.length, 1); // bloqueou data:text/html
+  assert.ok(res.items[1].canonicalKey.startsWith('org:'));
+
+  // HTTP 404 JSON documentado -> lista vazia (sem erro)
+  const emptyRes = await adapter.discover(null, { ano: 2026, objeto: 'inexistente' });
+  assert.equal(emptyRes.items.length, 0);
+  assert.equal(emptyRes.meta.httpStatus, 404);
+
+  // HTTP 404 HTML -> rota quebrada (deve lançar erro)
+  await assert.rejects(() => adapter.discover(null, { ano: 2026, objeto: 'quebrado' }), /HTTP 404/);
+
+  // fetchDetails sanitiza javascript: em documentos
+  const detail = await adapter.fetchDetails('26-00136-9', { ano: 2026 });
+  assert.equal(detail.id, 'PB-26-00136-9');
+  assert.equal(detail.attachments.length, 1);
+
+  // Filtro comercial reconhece rótulos PB
+  assert.equal(matchesSourceFilter('Compras PB', 'source-portal-estadual-pb'), true);
+  assert.equal(matchesSourceFilter('API Oficial Dados Abertos PB (CODATA)', 'source-portal-estadual-pb'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-portal-estadual-pb'), false);
 });

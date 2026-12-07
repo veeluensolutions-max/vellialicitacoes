@@ -147,6 +147,12 @@ export function matchesSourceFilter(rawSource, filterSource) {
   if (a === b) return true;
   if (b === 'source-pncp' && a.includes('pncp')) return true;
   if (b === 'source-comprasgov' && (a.includes('compras.gov') || a.includes('comprasgov'))) return true;
+  if (
+    b === 'source-portal-estadual-pb' &&
+    (a.includes('compras pb') || a.includes('dados abertos pb') || a.includes('dados.pb.gov') || a.includes('codata'))
+  ) {
+    return true;
+  }
   return a.includes(b.replace(/^source-/, ''));
 }
 
