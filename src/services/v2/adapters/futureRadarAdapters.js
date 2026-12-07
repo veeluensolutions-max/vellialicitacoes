@@ -12,6 +12,7 @@
  *                               GET https://api.dados.pb.gov.br/api/v1/compras/ata_registro_preco                   [200 OK, server-only, 2.387 ARPs em 2026]
  *                               GET https://api.dados.pb.gov.br/api/v1/compras/plano_anual_contratacao              [200 OK, server-only, 4.214 itens SERVICO em 2026]
  *  - TCE-PE (RemessaTCEPE):     GET https://sistemas.tcepe.tc.br/DadosAbertos/Remessa_InstrumentoJuridico!json      [200 OK, ISO-8859-1, server-only, 381 instrumentos 2026 + 223 de 2025 na COMPESA]
+ *  - TCE-CE (SIM 1.0):          GET https://api.tce.ce.gov.br/index.php/sim/1_0/contratos.json                      [200 OK, robots.txt aberto, server-only, 184 municípios CE; descarta cpf_gestor]
  *
  * Módulo legado (/modulo-legado/1_consultarLicitacao e 3_consultarPregoes) validado em 2026-12-07:
  * retorna HTTP 200 com totalRegistros=0 em 2026 (migração concluída para Lei 14.133) -> não ativado.
@@ -1786,6 +1787,223 @@ export function createTcePeInstrumentsAdapter(options = {}) {
       return {
         externalId,
         sourceId: TCE_PE_OFFICIAL_CONFIG.sourceId,
+        entityType: FUTURE_ENTITY_TYPE.CONTRATO
+      };
+    }
+  };
+}
+
+/**
+ * Configuração oficial TCE-CE (SIM 1.0) — validada ao vivo em 2026-12-07.
+ */
+export const TCE_CE_OFFICIAL_CONFIG = Object.freeze({
+  sourceId: 'source-tce-ce',
+  baseUrl: 'https://api.tce.ce.gov.br/index.php/sim/1_0',
+  portalUrl: 'https://municipios-licitacoes.tce.ce.gov.br',
+  contractsPath: '/contratos.json',
+  municipiosPath: '/municipios.json',
+  executionMode: 'server_only',
+  corsAllowed: false
+});
+
+/**
+ * Municípios estratégicos do Ceará validados ao vivo em municipios.json (2026-12-07).
+ * Atenção: código SIM de 3 dígitos é diferente do código IBGE (ex.: Fortaleza = "057", IBGE 2304400).
+ */
+export const TCE_CE_STRATEGIC_MUNICIPALITIES = Object.freeze([
+  { simCode: '057', ibge: '2304400', name: 'Fortaleza', priority: 'P1' },
+  { simCode: '157', ibge: '2312403', name: 'São Gonçalo do Amarante', priority: 'P1' },
+  { simCode: '099', ibge: '2307650', name: 'Maracanaú', priority: 'P1' },
+  { simCode: '043', ibge: '2303709', name: 'Caucaia', priority: 'P1' },
+  { simCode: '162', ibge: '2312908', name: 'Sobral', priority: 'P1' },
+  { simCode: '094', ibge: '2307304', name: 'Juazeiro do Norte', priority: 'P2' },
+  { simCode: '068', ibge: '2305233', name: 'Horizonte', priority: 'P2' },
+  { simCode: '054', ibge: '2304285', name: 'Eusébio', priority: 'P2' }
+]);
+
+const TCE_CE_MUN_BY_CODE = new Map(TCE_CE_STRATEGIC_MUNICIPALITIES.map((m) => [m.simCode, m]));
+
+/**
+ * 11. ADAPTADOR OFICIAL TCE-CE — CONTRATOS MUNICIPAIS (SIM 1.0, server-only)
+ * Validado 200 OK em 2026-12-07: GET /index.php/sim/1_0/contratos.json?codigo_municipio=<3d>&data_contrato=<min>_<max>
+ * - Higiene LGPD: remove cpf_gestor antes de montar o objeto normalizado e o rawPayload.
+ * - Ideal para Radar Futuro (renovações de contratos municipais de saneamento/meio ambiente no Ceará).
+ */
+export function createTceCeContractsAdapter(options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const baseUrl = (options.baseUrl || TCE_CE_OFFICIAL_CONFIG.baseUrl).replace(/\/+$/, '');
+
+  function normalize(raw, meta = {}) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    const codMun = String(raw.codigo_municipio || meta.simCode || '').trim().padStart(3, '0');
+    const numContrato = String(raw.numero_contrato || raw.numero_contrato_original || '').trim();
+    const objectText = String(raw.descricao_objeto_contrato || '').trim();
+    if (!codMun || !numContrato || !objectText) return null;
+
+    const munMeta = TCE_CE_MUN_BY_CODE.get(codMun);
+    const cityName = String(meta.cityName || munMeta?.name || `Município CE (${codMun})`).trim();
+
+    const signedCheck = sanitizeValidIsoDate(raw.data_contrato);
+    const startCheck = sanitizeValidIsoDate(raw.data_inicio_vigencia_contrato || raw.data_contrato);
+    const endCheck = sanitizeValidIsoDate(raw.data_fim_vigencia_contrato);
+    const origCheck = sanitizeValidIsoDate(raw.data_contrato_original);
+    const currentVal = parsePositiveNumberOrNull(raw.valor_total_contrato);
+
+    const modCode = String(raw.modalidade_contrato || '').trim().toUpperCase();
+    const hasAmendment =
+      modCode === 'PA' ||
+      modCode === 'AD' ||
+      (Boolean(origCheck.isoDate) && Boolean(signedCheck.isoDate) && origCheck.isoDate !== signedCheck.isoDate);
+
+    const dateSuffix = signedCheck.isoDate || 'nd';
+    const externalId = `TCECE-${codMun}-${numContrato}-${dateSuffix}`;
+    const safeToken = externalId.replace(/[^a-zA-Z0-9_-]+/g, '-');
+
+    // Higiene LGPD: nunca persistir cpf_gestor em texto puro
+    const { cpf_gestor: _cpfGestor, ...safeRaw } = raw;
+
+    return {
+      id: `CTR-${safeToken}`,
+      entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+      sourceId: TCE_CE_OFFICIAL_CONFIG.sourceId,
+      externalId,
+      pncpPurchaseId: null,
+      pncpAtaId: null,
+      codigoOrgao: codMun,
+      buyerName: `Prefeitura Municipal de ${cityName} (CE)`,
+      buyerCnpj: null,
+      uf: 'CE',
+      city: cityName,
+      contractNumber: numContrato,
+      categoryName: raw.tipo_contrato ? `SIM ${raw.tipo_contrato}/${modCode || '-'}` : null,
+      object: objectText,
+      winnerSupplierName: null,
+      winnerSupplierNi: null,
+      startDate: startCheck.isoDate,
+      endDate: endCheck.isoDate,
+      originalEndDate: endCheck.isoDate,
+      initialValue: currentVal,
+      currentValue: currentVal,
+      accumulatedValue: currentVal,
+      knownValue: currentVal,
+      valueStatus: currentVal !== null ? VALUE_STATUS.CONTRATADO : VALUE_STATUS.NAO_INFORMADO,
+      amendmentsCount: hasAmendment ? 1 : 0,
+      amendmentsHistory: [],
+      lifecycleStatus: FUTURE_LIFECYCLE.PREVISTO,
+      officialUrl: TCE_CE_OFFICIAL_CONFIG.portalUrl,
+      warnings: [startCheck.warning, endCheck.warning].filter(Boolean),
+      rawPayload: safeRaw
+    };
+  }
+
+  return {
+    id: 'adapter-tce-ce-contracts-v1',
+    sourceId: TCE_CE_OFFICIAL_CONFIG.sourceId,
+    entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+    executionMode: 'server_only',
+    normalize,
+
+    async healthCheck(ctx = {}) {
+      const startedAt = Date.now();
+      const res = await fetchImpl(`${baseUrl}${TCE_CE_OFFICIAL_CONFIG.municipiosPath}`, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) {
+        throw buildHttpError(res.status, `TCE-CE SIM indisponível (${res.status})`, res);
+      }
+      const json = await res.json();
+      const rows = Array.isArray(json?.rsp?._content) ? json.rsp._content : [];
+      return {
+        ok: rows.length > 0,
+        status: res.status,
+        latencyMs: Date.now() - startedAt,
+        municipiosCount: rows.length
+      };
+    },
+
+    async discover(cursorIn = null, ctx = {}) {
+      const parsed = cursorIn ? JSON.parse(String(cursorIn)) : {};
+      const simCode = String(ctx.codigoMunicipio ?? ctx.simCode ?? parsed.simCode ?? '').trim().padStart(3, '0');
+      if (!/^\d{3}$/.test(simCode)) {
+        throw new Error('TCE-CE SIM exige codigoMunicipio (3 dígitos, ex.: "057" para Fortaleza).');
+      }
+
+      const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const lookbackDays = Math.max(1, Number(ctx.lookbackDays ?? 210));
+      const maxDate = formatIsoDateYmd(ctx.dataFinal || parsed.dataFinal || now);
+      const minDefault = new Date(now.getTime() - lookbackDays * 86400000);
+      const minDate = formatIsoDateYmd(ctx.dataInicial || parsed.dataInicial || minDefault);
+      const onlyFutureVigencia = ctx.onlyFutureVigencia !== false;
+      const horizonDays = Number(ctx.horizonDays ?? 365);
+      const todayIso = formatIsoDateYmd(now);
+      const horizonIso =
+        Number.isFinite(horizonDays) && horizonDays > 0
+          ? formatIsoDateYmd(new Date(now.getTime() + horizonDays * 86400000))
+          : null;
+
+      const params = new URLSearchParams({
+        codigo_municipio: simCode,
+        data_contrato: `${minDate}_${maxDate}`
+      });
+      const url = `${baseUrl}${TCE_CE_OFFICIAL_CONFIG.contractsPath}?${params.toString()}`;
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+
+      if (res.status === 204) {
+        return {
+          items: [],
+          nextCursor: JSON.stringify({ simCode, dataInicial: minDate, dataFinal: maxDate, hasMore: false }),
+          warnings: ['HTTP 204 No Content: sem contratos TCE-CE para o período.'],
+          stats: { totalRead: 0, rejectedCount: 0 }
+        };
+      }
+      if (!res.ok) {
+        throw buildHttpError(res.status, `TCE-CE SIM Contratos retornou HTTP ${res.status}`, res);
+      }
+
+      const json = await res.json();
+      const rawRows = Array.isArray(json?.rsp?._content) ? json.rsp._content : [];
+      const items = [];
+      let rejectedCount = 0;
+      const cityName = ctx.cityName || TCE_CE_MUN_BY_CODE.get(simCode)?.name;
+
+      for (const r of rawRows) {
+        const norm = normalize(r, { simCode, cityName });
+        if (!norm) {
+          rejectedCount += 1;
+          continue;
+        }
+        if (onlyFutureVigencia) {
+          if (!norm.endDate || norm.endDate < todayIso) continue;
+          if (horizonIso && norm.endDate > horizonIso) continue;
+        }
+        items.push(norm);
+      }
+
+      return {
+        items,
+        nextCursor: JSON.stringify({
+          simCode,
+          dataInicial: minDate,
+          dataFinal: maxDate,
+          hasMore: false
+        }),
+        warnings: items.flatMap((i) => i.warnings || []),
+        stats: { totalRead: rawRows.length, rejectedCount },
+        meta: { url, httpStatus: res.status, totalRegistros: rawRows.length }
+      };
+    },
+
+    async fetchDetails(externalId) {
+      return {
+        externalId,
+        sourceId: TCE_CE_OFFICIAL_CONFIG.sourceId,
         entityType: FUTURE_ENTITY_TYPE.CONTRATO
       };
     }

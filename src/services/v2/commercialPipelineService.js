@@ -159,6 +159,12 @@ export function matchesSourceFilter(rawSource, filterSource) {
   ) {
     return true;
   }
+  if (
+    b === 'source-tce-ce' &&
+    (a.includes('tce-ce') || a.includes('tcece') || a.includes('tce.ce.gov'))
+  ) {
+    return true;
+  }
   return a.includes(b.replace(/^source-/, ''));
 }
 

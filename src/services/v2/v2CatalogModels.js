@@ -692,7 +692,30 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     scheduleIntervalMinutes: null,
     isActive: false,
     termsCheckedAt: '2026-12-01T14:11:00Z',
-    termsNotes: 'Auditado em 01/12/2026: https://www.ce.gov.br/portalcompras/ retornou UNABLE_TO_VERIFY_LEAF_SIGNATURE (cadeia TLS incompleta — proibido desabilitar verificação TLS). Monitorar via PNCP (UF=CE) + acesso manual.'
+    termsNotes: 'Auditado em 01/12/2026: https://www.ce.gov.br/portalcompras/ retornou UNABLE_TO_VERIFY_LEAF_SIGNATURE (cadeia TLS incompleta — proibido desabilitar verificação TLS). Monitorar via PNCP (UF=CE), TCE-CE SIM (contratos municipais) e acesso manual.'
+  },
+  {
+    id: 'source-tce-ce',
+    slug: 'tce-ce',
+    name: 'TCE-CE — Dados Abertos SIM 1.0 (Radar de Contratos CE)',
+    shortName: 'TCE-CE',
+    sourceType: 'public_api',
+    category: 'PORTAL_ESTADUAL',
+    baseUrl: 'https://api.tce.ce.gov.br/index.php/sim/1_0',
+    docsUrl: 'https://municipios-licitacoes.tce.ce.gov.br',
+    openApiUrl: null,
+    method: 'API pública oficial REST .json (SIM 1.0, robots.txt aberto, sem API Key, execução server-side por ausência de CORS) — Radar Futuro de contratos municipais',
+    executionMode: 'server_only',
+    corsAllowed: false,
+    status: SOURCE_STATUS.ATIVA,
+    priority: 'P2',
+    uf: 'CE',
+    esfera: 'M',
+    scheduleCron: '0 10,15,20 * * *',
+    scheduleIntervalMinutes: 300,
+    isActive: true,
+    termsCheckedAt: '2026-12-07T19:01:00Z',
+    termsNotes: 'Validado ao vivo em 07/12/2026 (https://api.tce.ce.gov.br/index.php/sim/1_0, robots.txt aberto): municipios.json (184 municípios) e contratos.json (Fortaleza 057: 2.988 contratos, Sobral 162: 2.279, Juazeiro 094: 1.444, Maracanaú 099: 1.312, Caucaia 043: 1.007, São Gonçalo do Amarante/Pecém 157: 784). Defasagem contábil mensal (~38d): utilizado exclusivamente no Radar Futuro (public_contracts) com descarte obrigatório de cpf_gestor (LGPD). CORS ausente: executa apenas no robô server-side.'
   },
   {
     id: 'source-portal-estadual-ba',
@@ -854,7 +877,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-aena-brasil', slug: 'aena-brasil', legalName: 'Aena Desenvolvimento Internacional S.A. (Aena Brasil)', tradeName: 'Aena Brasil', groupName: 'Grupo Aena', segment: 'PORTOS_INFRA', city: 'Recife / Nordeste / Nacional', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — concessionária dos aeroportos do Nordeste (Recife, Maceió, João Pessoa, Aracaju, Juazeiro, Campina Grande).' },
   { id: 'buyer-porto-maceio', slug: 'porto-de-maceio', legalName: 'Administração do Porto de Maceió (APMC)', tradeName: 'Porto de Maceió', groupName: 'Autoridade Portuária', segment: 'PORTOS_INFRA', city: 'Maceió', uf: 'AL', esfera: 'F', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp'], notes: 'Seção 4 — monitoramento ambiental portuário, ruído e efluentes (AL).' },
   { id: 'buyer-porto-cabedelo', slug: 'porto-de-cabedelo', legalName: 'Companhia Docas da Paraíba — Porto de Cabedelo', tradeName: 'Porto de Cabedelo', groupName: 'Estado da Paraíba', segment: 'PORTOS_INFRA', city: 'Cabedelo', uf: 'PB', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-pb'], notes: 'Seção 4 — porto estadual da Paraíba; validar publicações no PNCP.' },
-  { id: 'buyer-porto-pecem', slug: 'porto-de-pecem', legalName: 'Complexo Industrial e Portuário do Pecém (CIPP S.A.)', tradeName: 'Porto de Pecém', groupName: 'Estado do Ceará / Porto de Roterdã', segment: 'PORTOS_INFRA', city: 'São Gonçalo do Amarante', uf: 'CE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-ce'], notes: 'Seção 4 — complexo industrial/portuário P1 no Ceará.' },
+  { id: 'buyer-porto-pecem', slug: 'porto-de-pecem', legalName: 'Complexo Industrial e Portuário do Pecém (CIPP S.A.)', tradeName: 'Porto de Pecém', groupName: 'Estado do Ceará / Porto de Roterdã', segment: 'PORTOS_INFRA', city: 'São Gonçalo do Amarante', uf: 'CE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-ce', 'source-tce-ce'], notes: 'Seção 4 — complexo industrial/portuário P1 no Ceará (município São Gonçalo do Amarante coberto no Radar Futuro TCE-CE SIM 157).' },
   { id: 'buyer-portos-bahia', slug: 'portos-da-bahia', legalName: 'Companhia das Docas do Estado da Bahia (CODEBA)', tradeName: 'Portos da Bahia', groupName: 'CODEBA', segment: 'PORTOS_INFRA', city: 'Salvador / Aratu / Ilhéus', uf: 'BA', esfera: 'F', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-licitacoes-e-bb'], notes: 'Seção 4 — Portos de Salvador, Aratu-Candeias e Ilhéus (BA).' },
 
   // --- SUCROENERGIA (SEÇÃO 4) ---
@@ -872,7 +895,8 @@ export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
   'source-pncp',
   'source-comprasgov',
   'source-portal-estadual-pb',
-  'source-tce-pe'
+  'source-tce-pe',
+  'source-tce-ce'
 ]);
 
 /**

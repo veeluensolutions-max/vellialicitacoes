@@ -32,6 +32,10 @@ on:
         description: 'Consultar API oficial TCE-PE RemessaTCEPE — COMPESA/SUAPE/PE (true/false)'
         required: false
         default: 'true'
+      include_tce_ce:
+        description: 'Consultar API oficial TCE-CE SIM 1.0 no Radar Futuro de contratos CE (true/false)'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -42,7 +46,7 @@ concurrency:
 
 jobs:
   sync-portals-supabase:
-    name: Varredura Oficial V2 (PNCP + Compras.gov.br + Dados Abertos PB + TCE-PE) -> Supabase
+    name: Varredura Oficial V2 (PNCP + Compras.gov.br + PB + TCE-PE + TCE-CE) -> Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -65,6 +69,7 @@ jobs:
           SWEEP_CGOV_MODALIDADES: ${{ inputs.cgov_modalidades || '5,3,6' }}
           SWEEP_ENABLE_DADOS_PB: ${{ inputs.include_dados_pb || 'true' }}
           SWEEP_ENABLE_TCE_PE: ${{ inputs.include_tce_pe || 'true' }}
+          SWEEP_ENABLE_TCE_CE: ${{ inputs.include_tce_ce || 'true' }}
           SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud

@@ -54,10 +54,12 @@ import {
   createDadosPbAtasAdapter,
   createDadosPbPcaAdapter,
   createTcePeInstrumentsAdapter,
+  createTceCeContractsAdapter,
   FUTURE_ENTITY_TYPE,
   COMPRASGOV_STRATEGIC_CONTRACT_ORGS,
   COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS,
-  DADOS_PB_STRATEGIC_CONTRACT_ORGS
+  DADOS_PB_STRATEGIC_CONTRACT_ORGS,
+  TCE_CE_STRATEGIC_MUNICIPALITIES
 } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import {
   persistSourceCursor,
@@ -170,10 +172,11 @@ export async function runCloudSweep() {
     String(process.env.SWEEP_FUTURE_PCA ?? (includeFutureArp ? 'true' : 'false')).toLowerCase() !== 'false';
   const includeDadosPb = String(process.env.SWEEP_ENABLE_DADOS_PB || 'true').toLowerCase() !== 'false';
   const includeTcePe = String(process.env.SWEEP_ENABLE_TCE_PE || 'true').toLowerCase() !== 'false';
+  const includeTceCe = String(process.env.SWEEP_ENABLE_TCE_CE || 'true').toLowerCase() !== 'false';
   configureSupabaseFromEnv();
 
   console.log(
-    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
+    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
   );
   const conn = await supabaseClient.testConnection();
   let supabaseOfflineDryRun = false;
@@ -303,7 +306,7 @@ export async function runCloudSweep() {
     },
     pncpPetrobrasFilter: { scanned: 0, status: 'OK' },
     futureArp: { scanned: 0, relevant: 0, pbScanned: 0, peScanned: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' },
-    futureContracts: { scanned: 0, relevant: 0, orgsChecked: 0, pbScanned: 0, peScanned: 0, status: includeFutureContracts ? 'OK' : 'SKIPPED' },
+    futureContracts: { scanned: 0, relevant: 0, orgsChecked: 0, pbScanned: 0, peScanned: 0, ceScanned: 0, status: includeFutureContracts ? 'OK' : 'SKIPPED' },
     futurePca: { scanned: 0, relevant: 0, groupsChecked: 0, pbScanned: 0, status: includeFuturePca ? 'OK' : 'SKIPPED' }
   };
   const skipLegacySearch = String(process.env.SWEEP_SKIP_LEGACY_SEARCH || '').toLowerCase() === 'true';
@@ -627,9 +630,23 @@ export async function runCloudSweep() {
   // 3B-3. Varredura TCE-PE RemessaTCEPE (ISO-8859-1, server-only — estatais Lei 13.303 + Estado/185 municípios PE)
   const tcePeOfficialRuns = [];
   const tcePeProvenanceCandidates = [];
+  let tcePeHostHealthy = true;
   if (includeTcePe && isFeatureEnabled('v2DirectPublicAdapters')) {
     try {
       const tcePeAdapter = createTcePeOfficialAdapter();
+      try {
+        const hc = await tcePeAdapter.healthCheck({ signal: AbortSignal.timeout(8000) });
+        if (!hc?.ok) {
+          tcePeHostHealthy = false;
+          sourceStats.tcePe.status = `AVISO_OFICIAL: healthCheck HTTP ${hc?.status ?? 'indisponivel'}`;
+        }
+      } catch (hcErr) {
+        tcePeHostHealthy = false;
+        sourceStats.tcePe.status = `AVISO_OFICIAL: host_indisponivel (${hcErr.message})`;
+        console.warn('[Vellia Cloud Sweep V2] TCE-PE indisponível no pre-flight healthCheck; circuit breaker acionado:', hcErr.message);
+      }
+
+      if (tcePeHostHealthy) {
       const peYear = Number(process.env.SWEEP_TCEPE_YEAR || new Date().getUTCFullYear());
       const peLookbackDays = Math.max(1, Math.min(5, sweepLookbackDays));
       const peSeenIds = new Set();
@@ -703,6 +720,7 @@ export async function runCloudSweep() {
           // Falha em um dia isolado não interrompe a varredura estadual PE
         }
       }
+      }
     } catch (err) {
       sourceStats.tcePe.status = `AVISO_OFICIAL: ${err.message}`;
       console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial TCE-PE:', err.message);
@@ -752,7 +770,8 @@ export async function runCloudSweep() {
       const arpResult = await arpAdapter.discover(null, {
         horizonDays: Number(process.env.FUTURE_ARP_HORIZON_DAYS || 120),
         pagina: 1,
-        tamanhoPagina: 50
+        tamanhoPagina: 50,
+        signal: AbortSignal.timeout(12000)
       });
       const arpItems = Array.isArray(arpResult?.items) ? arpResult.items : [];
       sourceStats.futureArp.scanned = arpItems.length;
@@ -1022,7 +1041,7 @@ export async function runCloudSweep() {
       }
     }
 
-    if (includeTcePe) {
+    if (includeTcePe && tcePeHostHealthy) {
       try {
         const peInstAdapter = createTcePeInstrumentsAdapter();
         const peYear = Number(process.env.SWEEP_TCEPE_YEAR || new Date().getUTCFullYear());
@@ -1132,6 +1151,100 @@ export async function runCloudSweep() {
         sourceStats.futureContracts.relevant = relevantContracts.length;
       } catch (err) {
         console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro Instrumentos (TCE-PE):', err.message);
+      }
+    }
+
+    if (includeTceCe) {
+      try {
+        const ceContractsAdapter = createTceCeContractsAdapter();
+        const ceTargets = TCE_CE_STRATEGIC_MUNICIPALITIES.filter((m) => m.priority === 'P1');
+        const seenCeContracts = new Set();
+
+        for (let idx = 0; idx < ceTargets.length; idx += 1) {
+          const mun = ceTargets[idx];
+          if (idx > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+          }
+          try {
+            const discoverCe = () =>
+              ceContractsAdapter.discover(null, {
+                codigoMunicipio: mun.simCode,
+                cityName: mun.name,
+                lookbackDays: Number(process.env.FUTURE_TCECE_LOOKBACK_DAYS || 240),
+                onlyFutureVigencia: true,
+                horizonDays: Number(process.env.FUTURE_TCECE_HORIZON_DAYS || 365),
+                signal: AbortSignal.timeout(15000)
+              });
+            let res;
+            try {
+              res = await discoverCe();
+            } catch (firstErr) {
+              if (Number(firstErr?.status) >= 500 || firstErr?.retryable) {
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+                res = await discoverCe();
+              } else {
+                throw firstErr;
+              }
+            }
+            sourceStats.futureContracts.orgsChecked += 1;
+            const rows = Array.isArray(res?.items) ? res.items : [];
+            sourceStats.futureContracts.ceScanned += rows.length;
+            sourceStats.futureContracts.scanned += rows.length;
+
+            for (const ctr of rows) {
+              if (!ctr?.externalId || seenCeContracts.has(ctr.externalId)) continue;
+              seenCeContracts.add(ctr.externalId);
+              const qual = qualifyOpportunitySync({
+                id: ctr.id,
+                object: ctr.object || '',
+                client: ctr.buyerName || '',
+                state: 'CE',
+                daysLeft: 90
+              });
+              const topScore = qual?.primary?.score || 0;
+              const ctrServiceIds = Array.from(
+                new Set([
+                  ...(qual?.byCompany?.['excelencia-ambiental']?.service_ids || []),
+                  ...(qual?.byCompany?.['veeluen-solutions']?.service_ids || [])
+                ])
+              );
+              if (topScore >= 45 && qual.matchedCompanies.length > 0) {
+                relevantContracts.push({
+                  id: ctr.id,
+                  source_id: 'source-tce-ce',
+                  external_id: ctr.externalId,
+                  pncp_purchase_id: null,
+                  buyer_name: ctr.buyerName || `Prefeitura Municipal de ${mun.name} (CE)`,
+                  buyer_cnpj: null,
+                  uf: 'CE',
+                  city: ctr.city || mun.name,
+                  contract_number: ctr.contractNumber || null,
+                  object: ctr.object || '',
+                  winner_supplier_name: null,
+                  winner_supplier_ni: null,
+                  start_date: ctr.startDate || null,
+                  end_date: ctr.endDate || null,
+                  original_end_date: ctr.originalEndDate || ctr.endDate || null,
+                  initial_value: ctr.initialValue ?? null,
+                  current_value: ctr.currentValue ?? null,
+                  accumulated_value: ctr.accumulatedValue ?? null,
+                  amendments_count: Number(ctr.amendmentsCount) || 0,
+                  value_status: ctr.valueStatus || 'nao_informado',
+                  lifecycle_status: 'previsto',
+                  company_ids: qual.matchedCompanies,
+                  service_ids: ctrServiceIds,
+                  confidence: topScore >= 70 ? 'alta' : 'media',
+                  official_url: ctr.officialUrl || null
+                });
+              }
+            }
+          } catch (munErr) {
+            console.warn(`[Vellia Cloud Sweep V2] Aviso em Contratos TCE-CE (${mun.name}/${mun.simCode}):`, munErr.message);
+          }
+        }
+        sourceStats.futureContracts.relevant = relevantContracts.length;
+      } catch (err) {
+        console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro Contratos (TCE-CE):', err.message);
       }
     }
   }
@@ -1639,6 +1752,34 @@ export async function runCloudSweep() {
       }
     }
 
+    if (includeTceCe && includeFutureContracts && sourceStats.futureContracts.ceScanned > 0) {
+      const ceMatchedCount = relevantContracts.filter((c) => c.source_id === 'source-tce-ce').length;
+      const ceRunRow = {
+        run_key: `tce-ce-contracts:${startedAt}`,
+        source_id: 'source-tce-ce',
+        trigger_type: 'scheduled',
+        started_at: new Date(startedAt).toISOString(),
+        finished_at: new Date().toISOString(),
+        duration_ms: Date.now() - startedAt,
+        status: 'success',
+        total_read: sourceStats.futureContracts.ceScanned,
+        new_count: ceMatchedCount,
+        updated_count: 0,
+        duplicate_count: 0,
+        rejected_count: 0,
+        error_code: null,
+        error_message: null,
+        warnings: [],
+        metadata: { scopeKey: 'cloud_sweep_tcece_contracts' }
+      };
+      await postOptionalV2Table('source_runs', [ceRunRow], { onConflict: 'run_key' }).catch(() => { });
+      await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-tce-ce`, {
+        method: 'PATCH',
+        headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({ last_success_at: nowIso, last_error_message: null })
+      }).catch(() => { });
+    }
+
     const runPayload = {
       run_key: `cloud-sweep:${startedAt}`,
       source_id: 'source-pncp',
@@ -1699,7 +1840,7 @@ export async function runCloudSweep() {
       userName: 'Vellia Agent V2',
       module: 'Ingestão Multifonte',
       action: 'Varredura Cloud V2 Concluída',
-      object: `PNCP (${sourceStats.pncp.scanned}) • Compras.gov API (${sourceStats.comprasGov.officialApiRead}) • Compras PB (${sourceStats.dadosPb.scanned}) • TCE-PE (${sourceStats.tcePe.scanned}) • ARP (${sourceStats.futureArp.relevant})`,
+      object: `PNCP (${sourceStats.pncp.scanned}) • Compras.gov API (${sourceStats.comprasGov.officialApiRead}) • Compras PB (${sourceStats.dadosPb.scanned}) • TCE-PE (${sourceStats.tcePe.scanned}) • TCE-CE (${sourceStats.futureContracts.ceScanned}) • ARP (${sourceStats.futureArp.relevant})`,
       diffAfter: redactSecretsFromObject(summary),
       result: 'SUCESSO'
     })

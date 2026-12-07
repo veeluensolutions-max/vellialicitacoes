@@ -29,8 +29,12 @@ import {
   createDadosPbAtasAdapter,
   createDadosPbPcaAdapter,
   createTcePeInstrumentsAdapter,
+  createTceCeContractsAdapter,
+  TCE_CE_STRATEGIC_MUNICIPALITIES,
   createPncpPcaAdapter
 } from '../src/services/v2/adapters/futureRadarAdapters.js';
+import { validateAdapterContract } from '../src/services/v2/ingestionRunnerContract.js';
+import { matchesSourceFilter } from '../src/services/v2/commercialPipelineService.js';
 import {
   createComprasGovOfficialAdapter,
   COMPRASGOV_SIASG_MODALIDADES,
@@ -579,4 +583,98 @@ test('TCE-PE Radar Futuro (Remessa_InstrumentoJuridico): separa Contratos e ARPs
   assert.equal(res.items[1].ataNumber, '001/2025');
   assert.equal(res.items[1].endDate, '2027-01-06');
   assert.equal(res.items[1].totalValue, 527228);
+});
+
+test('TCE-CE SIM 1.0 Radar Futuro: descarta cpf_gestor (LGPD), detecta aditivo PA, filtra vigência futura e trata resposta vazia', async () => {
+  assert.ok(TCE_CE_STRATEGIC_MUNICIPALITIES.some((m) => m.simCode === '057' && m.name === 'Fortaleza'));
+  assert.ok(TCE_CE_STRATEGIC_MUNICIPALITIES.some((m) => m.simCode === '157' && m.name === 'São Gonçalo do Amarante'));
+
+  let requestedUrl = '';
+  const adapter = createTceCeContractsAdapter({
+    fetchImpl: async (url) => {
+      requestedUrl = url;
+      if (url.includes('municipios.json')) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => ({ rsp: { _content: [{ codigo_municipio: '057', nome_municipio: 'FORTALEZA' }] } })
+        };
+      }
+      if (url.includes('codigo_municipio=099')) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => ({ rsp: { _content: [], stat: '[ ok ]' } })
+        };
+      }
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          rsp: {
+            _content: [
+              {
+                codigo_municipio: '057',
+                cpf_gestor: '00267365357',
+                data_contrato: '2026-08-14 00:00:00',
+                numero_contrato: '2026.08.14-04',
+                tipo_contrato: 'O',
+                modalidade_contrato: 'PA',
+                numero_contrato_original: '2025.08.14-04',
+                data_contrato_original: '2025-08-14 00:00:00',
+                data_inicio_vigencia_contrato: '2026-08-14 00:00:00',
+                data_fim_vigencia_contrato: '2027-08-14 00:00:00',
+                descricao_objeto_contrato: 'SERVIÇOS DE LIMPEZA DE FOSSAS SÉPTICAS E REDE DE ESGOTO',
+                valor_total_contrato: '258000.0000'
+              },
+              {
+                codigo_municipio: '057',
+                cpf_gestor: '99999999999',
+                data_contrato: '2026-01-10 00:00:00',
+                numero_contrato: '2026.01.10-01',
+                tipo_contrato: 'O',
+                modalidade_contrato: 'AA',
+                data_inicio_vigencia_contrato: '2026-01-10 00:00:00',
+                data_fim_vigencia_contrato: '2026-06-30 00:00:00',
+                descricao_objeto_contrato: 'CONTRATO JÁ VENCIDO DE MONITORAMENTO AMBIENTAL',
+                valor_total_contrato: '0.0000'
+              }
+            ]
+          }
+        })
+      };
+    }
+  });
+
+  assert.equal(validateAdapterContract(adapter).valid, true);
+  assert.equal(adapter.executionMode, 'server_only');
+
+  const health = await adapter.healthCheck();
+  assert.equal(health.ok, true);
+  assert.equal(health.municipiosCount, 1);
+
+  const now = new Date('2026-12-07T12:00:00Z');
+  const res = await adapter.discover(null, { codigoMunicipio: '057', now, onlyFutureVigencia: true, horizonDays: 365 });
+  assert.ok(requestedUrl.includes('codigo_municipio=057'));
+  assert.equal(res.items.length, 1); // filtrou o contrato vencido em 2026-06-30
+  assert.equal(res.items[0].sourceId, 'source-tce-ce');
+  assert.equal(res.items[0].uf, 'CE');
+  assert.equal(res.items[0].city, 'Fortaleza');
+  assert.equal(res.items[0].amendmentsCount, 1); // detectou modalidade_contrato === 'PA'
+  assert.equal(res.items[0].currentValue, 258000);
+  assert.equal(res.items[0].rawPayload.cpf_gestor, undefined); // higiene LGPD garantida
+
+  // Valor 0.0000 -> NAO_INFORMADO (quando onlyFutureVigencia=false)
+  const allRes = await adapter.discover(null, { codigoMunicipio: '057', now, onlyFutureVigencia: false });
+  assert.equal(allRes.items.length, 2);
+  assert.equal(allRes.items[1].currentValue, null);
+  assert.equal(allRes.items[1].valueStatus, 'nao_informado');
+  assert.equal(allRes.items[1].rawPayload.cpf_gestor, undefined);
+
+  // Resposta vazia HTTP 200 _content: []
+  const emptyRes = await adapter.discover(null, { codigoMunicipio: '099', now });
+  assert.equal(emptyRes.items.length, 0);
+
+  assert.equal(matchesSourceFilter('TCE-CE', 'source-tce-ce'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-tce-ce'), false);
 });

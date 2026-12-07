@@ -83,7 +83,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   const seedB = buildIdempotentCatalogSeed({ allToValidate: true });
 
   assert.deepEqual(seedA, seedB, 'Seed deve ser 100% determinístico e idempotente');
-  assert.equal(seedA.sources.length, 33);
+  assert.equal(seedA.sources.length, 34);
   assert.equal(seedA.buyers.length, 74);
   assert.equal(
     seedA.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA || s.isActive).length,
@@ -92,10 +92,10 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB e TCE-PE ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE e TCE-CE ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
-  assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-pe']);
+  assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-ce', 'source-tce-pe']);
 
   const auditedManualIds = [
     'source-pe-integrado',

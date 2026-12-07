@@ -52,15 +52,23 @@
   - **`GET /Remessa_InstrumentoJuridico!json`** (`559–1.022 ms`, `estagioInstrumentoJuridicoId=2` *Em execução*): **Contratos e ARPs com `Objeto` completo (100% preenchido), `DataFimVigencia` e `ValorGlobalAtualizado` já ajustados com aditivos** — ex.: **COMPESA** `381` instrumentos em 2026 + `223` em 2025; **SUAPE** `68` em 2026.
 - *(Endpoints legados `Contratos!json` [Objeto macro `"5.000 OUTROS"`] e `LicitacoesDetalhes!json` [sem filtro de ano no servidor] não foram usados na rotina periódica em favor do `RemessaTCEPE`.)*
 
-### 2.3 🥉 TCE-CE — SIM 1.0 (`https://api.tce.ce.gov.br/index.php/sim/1_0`)
+### 2.3 🥉 TCE-CE — SIM 1.0 (`https://api.tce.ce.gov.br/index.php/sim/1_0`) — **Integrado no Radar Futuro (`public_contracts`)**
 - **`robots.txt`:** `HTTP 200` (`#User-agent: * / #Disallow:` — totalmente liberado). Execução: `server_only` (sem `CORS`).
-- **Observação:** o host `api-dados-abertos.tce.ce.gov.br` retornou `HTTP 404` em todas as rotas testadas (`/swagger.json`, `/openapi.json`, `/docs`, `/municipios`, `/licitacoes`). A API ativa é **`api.tce.ce.gov.br/index.php/sim/1_0/*.json`**.
-- **Endpoints validados:**
-  - `municipios.json` (`HTTP 200`, `243 ms`, `184` municípios com `codigo_municipio` e `geoibgeId`).
-  - `contratos.json?codigo_municipio=058&data_contrato=2026-01-01_2026-12-07` (**Fortaleza**): `HTTP 200` (`1.337 ms`), **`584` contratos** (`4` ambientais), mais recente em **`2026-10-30`** (~38 dias de defasagem contábil mensal), com `data_inicio_vigencia_contrato`, `data_fim_vigencia_contrato`, `descricao_objeto_contrato` e `valor_total_contrato`.
-  - `itens_licitacoes.json` (`HTTP 200`, `329 ms`) e `licitantes.json` (`HTTP 200`, `202 ms`).
-  - `licitacoes.json` → `HTTP 404` (`Not Found`).
-- **Melhor uso:** **Radar Futuro (`public_contracts`)** de contratos municipais vincendos no Ceará (não para editais urgentes abertos, por conta do *lag* mensal de ~38 dias).
+- **Observação:** o host `api-dados-abertos.tce.ce.gov.br` retornou `HTTP 404` em todas as rotas testadas. A API ativa é **`api.tce.ce.gov.br/index.php/sim/1_0/*.json`** (código SIM de 3 dígitos ≠ IBGE).
+- **Endpoints validados em `2026-12-07`:**
+  - `municipios.json` (`HTTP 200`, `243 ms`, **`184` municípios** com `codigo_municipio` e `geoibgeId`).
+  - `contratos.json?codigo_municipio=<3d>&data_contrato=2026-01-01_2026-12-07` nos **8 polos estratégicos CE**:
+    - **Fortaleza (`057`):** **`2.988` contratos** (`2.524` vigentes, `26` ambientais, `maxData=2026-10-29`, `1.162 ms`).
+    - **Sobral (`162`):** **`2.279` contratos** (`1.449` vigentes, `50` ambientais, `854 ms`).
+    - **Juazeiro do Norte (`094`):** **`1.444` contratos** (`1.184` vigentes, `11` ambientais, `994 ms`).
+    - **Maracanaú (`099`):** **`1.312` contratos** (`1.115` vigentes, `maxData=2026-11-16`, `1.362 ms`).
+    - **Horizonte (`068`):** **`1.123` contratos** (`1.035` vigentes, `663 ms`).
+    - **Caucaia (`043`):** **`1.007` contratos** (`858` vigentes, `15` ambientais, `4.516 ms`).
+    - **São Gonçalo do Amarante / Pecém (`157`):** **`784` contratos** (`722` vigentes, `989 ms`).
+    - **Eusébio (`054`):** **`446` contratos** (`410` vigentes, `2.967 ms`).
+  - `itens_licitacoes.json` (`200`, `329 ms`) e `licitantes.json` (`200`, `202 ms`); `licitacoes.json` → `HTTP 404`.
+- **Higiene LGPD aplicada:** o campo `cpf_gestor` (CPF em texto puro retornado pelo SIM) é descartado em `createTceCeContractsAdapter()` e nunca persistido em `rawPayload`.
+- **Uso no Vellia:** integrado ao **Radar Futuro (`public_contracts`)** para antecipar renovações de contratos municipais de saneamento/meio ambiente nos 5 polos P1 do Ceará (`source-tce-ce`).
 
 ### 2.4 Fontes NÃO recomendadas para ativação automática
 - **TCE-RN (`apidadosabertos.tce.rn.gov.br`):** Swagger v1 responde (`416 ms`, `CORS: *`) e `JurisdicionadosTCE/json` lista `923` unidades (`CAERN=8`, `PM Mossoró=418`), mas `LicitacaoPublica`/`DispensaDeLicitacao`/`Contratos` retornaram **`0` em 2026** (com *timeouts* de `10 s`) e **`HTTP 200` com corpo `"Ocorreu um error"`** em 2024 e 2025.

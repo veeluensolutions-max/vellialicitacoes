@@ -268,6 +268,14 @@ export default function ConnectedPortalsView({
           (o.url || '').toLowerCase().includes('tcepe.tc.br')
       ).length;
     }
+    if (id === 'source-tce-ce') {
+      return opportunities.filter(
+        (o) =>
+          o.sourceId === 'source-tce-ce' ||
+          (o.portal || '').toLowerCase().includes('tce-ce') ||
+          (o.url || '').toLowerCase().includes('tce.ce.gov.br')
+      ).length;
+    }
     return 0;
   };
 
