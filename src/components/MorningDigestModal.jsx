@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { MorningDigestService } from '../services/notifications/morningDigestService';
 import { documentVaultCloudService } from '../services/documentVaultCloudService';
+import { isFeatureEnabled } from '../config/featureFlags';
 import { EventBus } from '../services/eventBus';
 import './MorningDigestModal.css';
 
@@ -57,7 +58,7 @@ export default function MorningDigestModal({
     return MorningDigestService.buildDigestData(opportunities, {
       companyScope: effectiveScope,
       includeOnlyGoInUrgent: config.includeOnlyGoInUrgent,
-      vaultDocuments: vaultDocs
+      vaultDocuments: isFeatureEnabled('v2DocumentVault') ? vaultDocs : []
     });
   }, [opportunities, effectiveScope, config.includeOnlyGoInUrgent, vaultDocs]);
 

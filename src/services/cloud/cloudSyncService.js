@@ -10,6 +10,7 @@ import { opportunityRepository, OpportunityRepository } from '../opportunityRepo
 import { sourceRepository } from '../sourceRepository.js';
 import { authAccessService } from '../authAccessService.js';
 import { documentVaultCloudService } from '../documentVaultCloudService.js';
+import { isFeatureEnabled } from '../../config/featureFlags.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { GeneralAuditService } from '../admin/generalAuditService.js';
 import { logService, LogType } from '../logService.js';
@@ -193,7 +194,9 @@ class CloudSyncService {
         if (this.isInBackoff()) return;
         sourceRepository.syncWithCloud().catch(() => {});
         authAccessService.syncWithCloud().catch(() => {});
-        documentVaultCloudService.syncWithCloud().catch(() => {});
+        if (isFeatureEnabled('v2DocumentVault')) {
+          documentVaultCloudService.syncWithCloud().catch(() => {});
+        }
       })
       .catch((err) => {
         console.warn('[CloudSync] Falha suave na sincronização inicial:', err.message);

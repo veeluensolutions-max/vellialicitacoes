@@ -32,7 +32,10 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
 
   // Fase 6 — Funil comercial, propostas, indicadores com denominadores explícitos e alertas deduplicados
   // Desativado por padrão em 2026-12-07 a pedido do gestor (reversível via VITE_FF_V2_COMMERCIAL_PIPELINE=true)
-  v2CommercialPipeline: false
+  v2CommercialPipeline: false,
+
+  // Cofre de Certidões & Atestados (desativado por padrão em 2026-12-07; reversível via VITE_FF_V2_DOCUMENT_VAULT=true)
+  v2DocumentVault: false
 });
 
 const ENV_KEY_MAP = {
@@ -42,7 +45,8 @@ const ENV_KEY_MAP = {
   v2QualificationEngine: 'VITE_FF_V2_QUALIFICATION_ENGINE',
   v2FutureRadar: 'VITE_FF_V2_FUTURE_RADAR',
   v2PrivateProcurement: 'VITE_FF_V2_PRIVATE_PROCUREMENT',
-  v2CommercialPipeline: 'VITE_FF_V2_COMMERCIAL_PIPELINE'
+  v2CommercialPipeline: 'VITE_FF_V2_COMMERCIAL_PIPELINE',
+  v2DocumentVault: 'VITE_FF_V2_DOCUMENT_VAULT'
 };
 
 function parseBoolEnv(raw) {

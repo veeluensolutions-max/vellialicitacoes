@@ -24,6 +24,7 @@ import {
   parseIsoOrBrDate
 } from '../services/documentVaultCloudService';
 import { matchesCompanyScope } from '../services/authAccessService';
+import { isFeatureEnabled } from '../config/featureFlags';
 import { EventBus, VELLIA_EVENTS } from '../services/eventBus';
 import {
   BRAZIL_STATES,
@@ -141,8 +142,9 @@ export default function IntegratedCalendarView({
   const [now] = useState(() => new Date());
   const todayKey = toDateKey(now);
 
+  const vaultEnabled = isFeatureEnabled('v2DocumentVault');
   const [opportunities, setOpportunities] = useState(() => OpportunityService.listAll());
-  const [vaultDocs, setVaultDocs] = useState(() => documentVaultCloudService.getAll());
+  const [vaultDocs, setVaultDocs] = useState(() => (vaultEnabled ? documentVaultCloudService.getAll() : []));
   const [viewMode, setViewMode] = useState('month'); // 'month' | 'timeline'
   const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'GO' | 'EDITAIS' | 'INTERNAL' | 'VAULT'
   const [stateFilter, setStateFilter] = useState('ALL');
@@ -244,7 +246,8 @@ export default function IntegratedCalendarView({
       }
     }
 
-    // 2. Vencimentos de Certidões do Cofre
+    // 2. Vencimentos de Certidões do Cofre (somente se v2DocumentVault estiver ativo)
+    if (vaultEnabled) {
     for (const doc of vaultDocs) {
       if (!doc || isPermanentDocument(doc)) continue;
       if (effectiveScope !== 'ALL' && doc.companyId !== effectiveScope) continue;
@@ -278,9 +281,10 @@ export default function IntegratedCalendarView({
         icsDescription: `Renovar documento ${doc.name} (${doc.category}) da ${doc.companyName}.\nÓrgão: ${doc.issuer || '—'}\nProtocolo: ${doc.documentNumber || '—'}`
       });
     }
+    }
 
     return list.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
-  }, [opportunities, vaultDocs, effectiveScope, stateFilter]);
+  }, [opportunities, vaultDocs, vaultEnabled, effectiveScope, stateFilter]);
 
   const calendarStateCounts = useMemo(() => {
     const openScoped = opportunities.filter(
@@ -393,7 +397,7 @@ export default function IntegratedCalendarView({
   const handleOpenEvent = (ev) => {
     if (ev.opportunityId) {
       setSelectedDetailId(ev.opportunityId);
-    } else if (ev.vaultDocId) {
+    } else if (ev.vaultDocId && vaultEnabled) {
       window.dispatchEvent(new CustomEvent('vellia-navigate-tab', { detail: { tab: 'cofre' } }));
     }
   };
@@ -420,7 +424,9 @@ export default function IntegratedCalendarView({
         <div>
           <h1 className="v-page-title">Agenda de Pregões & Prazos</h1>
           <p className="v-page-subtitle">
-            Visão unificada dos encerramentos de licitações abertas, prazos internos da equipe e vencimentos de certidões do Cofre.
+            {vaultEnabled
+              ? 'Visão unificada dos encerramentos de licitações abertas, prazos internos da equipe e vencimentos de certidões do Cofre.'
+              : 'Visão unificada dos encerramentos de licitações abertas e prazos internos da equipe.'}
           </p>
         </div>
 
@@ -509,23 +515,25 @@ export default function IntegratedCalendarView({
           <span className="v-kpi-sub">Metas de habilitação/proposta</span>
         </button>
 
-        <button
-          type="button"
-          className={`v-kpi-card clickable cal-kpi-btn ${typeFilter === 'VAULT' ? 'active' : ''}`}
-          onClick={() => setTypeFilter(typeFilter === 'VAULT' ? 'ALL' : 'VAULT')}
-        >
-          <span className="v-kpi-label">
-            <FolderLock size={13} strokeWidth={1.9} color="var(--status-warning)" />
-            <span>Certidões ≤ 30d</span>
-          </span>
-          <span
-            className="v-kpi-value"
-            style={kpis.vaultExpiring > 0 ? { color: 'var(--status-warning)' } : undefined}
+        {vaultEnabled && (
+          <button
+            type="button"
+            className={`v-kpi-card clickable cal-kpi-btn ${typeFilter === 'VAULT' ? 'active' : ''}`}
+            onClick={() => setTypeFilter(typeFilter === 'VAULT' ? 'ALL' : 'VAULT')}
           >
-            {kpis.vaultExpiring}
-          </span>
-          <span className="v-kpi-sub">Renovações e vencidas no Cofre</span>
-        </button>
+            <span className="v-kpi-label">
+              <FolderLock size={13} strokeWidth={1.9} color="var(--status-warning)" />
+              <span>Certidões ≤ 30d</span>
+            </span>
+            <span
+              className="v-kpi-value"
+              style={kpis.vaultExpiring > 0 ? { color: 'var(--status-warning)' } : undefined}
+            >
+              {kpis.vaultExpiring}
+            </span>
+            <span className="v-kpi-sub">Renovações e vencidas no Cofre</span>
+          </button>
+        )}
       </div>
 
       {/* Barra de Filtros & Navegação de Mês */}
@@ -559,13 +567,15 @@ export default function IntegratedCalendarView({
           >
             Prazos Internos
           </button>
-          <button
-            type="button"
-            className={`v-segmented-btn ${typeFilter === 'VAULT' ? 'active' : ''}`}
-            onClick={() => setTypeFilter('VAULT')}
-          >
-            Certidões
-          </button>
+          {vaultEnabled && (
+            <button
+              type="button"
+              className={`v-segmented-btn ${typeFilter === 'VAULT' ? 'active' : ''}`}
+              onClick={() => setTypeFilter('VAULT')}
+            >
+              Certidões
+            </button>
+          )}
         </div>
 
         <div className="cal-toolbar-right">

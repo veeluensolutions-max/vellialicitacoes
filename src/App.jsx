@@ -66,7 +66,8 @@ export default function App() {
   const resolvedActiveTab =
     (activeTab === 'acessos' && !permissions.canManageAccess) ||
     (activeTab === 'auditoria' && !permissions.canViewAuditLogs) ||
-    (activeTab === 'funil' && !isFeatureEnabled('v2CommercialPipeline'))
+    (activeTab === 'funil' && !isFeatureEnabled('v2CommercialPipeline')) ||
+    (activeTab === 'cofre' && !isFeatureEnabled('v2DocumentVault'))
       ? 'radar'
       : activeTab;
 
@@ -105,6 +106,10 @@ export default function App() {
       return;
     }
     if (tab === 'funil' && !isFeatureEnabled('v2CommercialPipeline')) {
+      setActiveTab('radar');
+      return;
+    }
+    if (tab === 'cofre' && !isFeatureEnabled('v2DocumentVault')) {
       setActiveTab('radar');
       return;
     }
@@ -376,7 +381,7 @@ export default function App() {
               onSelectCompanyScope={handleSelectCompanyScope}
               permissions={permissions}
             />
-          ) : resolvedActiveTab === 'cofre' ? (
+          ) : resolvedActiveTab === 'cofre' && isFeatureEnabled('v2DocumentVault') ? (
             <DocumentVaultView
               selectedCompanyScope={effectiveCompanyScope}
               onSelectCompanyScope={handleSelectCompanyScope}

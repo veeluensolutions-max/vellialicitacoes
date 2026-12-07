@@ -142,7 +142,10 @@ export default function Sidebar({
   const chatUnreadCount = currentUser?.id
     ? internalChatService.getTotalUnreadCount(currentUser.id, lockedScope)
     : 0;
-  const vaultStats = documentVaultCloudService.getAlertStats(lockedScope || 'ALL');
+  const vaultEnabled = isFeatureEnabled('v2DocumentVault');
+  const vaultStats = vaultEnabled
+    ? documentVaultCloudService.getAlertStats(lockedScope || 'ALL')
+    : { total: 0, expired: 0, critical: 0 };
   const urgentAgenda7dCount =
     visibleOpportunities.filter((o) => typeof o.daysLeft === 'number' && o.daysLeft >= 0 && o.daysLeft <= 7).length +
     vaultStats.critical;
@@ -173,13 +176,15 @@ export default function Sidebar({
       badgeTone: urgentAgenda7dCount > 0 ? 'warning' : undefined
     },
     { id: 'vencidas', label: 'Licitações Vencidas', icon: Archive, badge: String(expiredCount) },
-    {
-      id: 'cofre',
-      label: 'Cofre de Certidões',
-      icon: FolderLock,
-      badge: vaultStats.expired > 0 ? `${vaultStats.expired}!` : String(vaultStats.total),
-      badgeTone: vaultStats.expired > 0 ? 'danger' : vaultStats.critical > 0 ? 'warning' : undefined
-    },
+    ...(vaultEnabled
+      ? [{
+          id: 'cofre',
+          label: 'Cofre de Certidões',
+          icon: FolderLock,
+          badge: vaultStats.expired > 0 ? `${vaultStats.expired}!` : String(vaultStats.total),
+          badgeTone: vaultStats.expired > 0 ? 'danger' : vaultStats.critical > 0 ? 'warning' : undefined
+        }]
+      : []),
     {
       id: 'chat',
       label: 'Chat da Equipe',
