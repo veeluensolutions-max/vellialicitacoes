@@ -120,12 +120,29 @@ test('Inicialização limpa: 45 alvos estratégicos (Seções 3 e 4) marcados co
     assert.equal(acc.channelConfirmed, false);
   }
 
-  // Verifica que alvos sem URL oficial na V2 mantêm officialSupplierUrl = null (zero URLs inventadas)
-  const stellantis = accounts.find((a) => a.id === 'tgt-stellantis');
-  const pepsico = accounts.find((a) => a.id === 'tgt-pepsico');
-  assert.ok(stellantis && pepsico);
-  assert.equal(stellantis.officialSupplierUrl, null);
-  assert.equal(pepsico.officialSupplierUrl, null);
+  // Verifica portais de fornecedores auditados ao vivo em 07/12/2026 e que alvos sem portal aberto/WAF mantêm officialSupplierUrl = null
+  const verifiedSupplierTargets = [
+    ['tgt-aguas-sertao', 'https://www.aguasdosertao.com/seja-nosso-fornecedor'],
+    ['tgt-copergas', 'https://copergas.com.br/atendimento/fornecedores/'],
+    ['tgt-stellantis', 'https://esupplierconnect.com/'],
+    ['tgt-ambev', 'https://connect.ambev.com.br/'],
+    ['tgt-tecon-suape', 'https://www.teconsuape.com/portalservicos/'],
+    ['tgt-aena', 'https://centralhub.aenabrasil.com.br/'],
+    ['tgt-petribu', 'https://www.petribu.com.br/sejaumfornecedor'],
+    ['tgt-usina-sao-jose', 'https://www.saojoseagroindustrial.com.br/portal-do-fornecedor']
+  ];
+  for (const [id, expectedUrl] of verifiedSupplierTargets) {
+    const acc = accounts.find((a) => a.id === id);
+    assert.ok(acc, `Alvo auditado ausente: ${id}`);
+    assert.equal(acc.officialSupplierUrl, expectedUrl);
+  }
+
+  // Alvos sem portal aberto de autocadastro ou protegidos por WAF mantêm officialSupplierUrl = null (zero URLs inventadas)
+  for (const nullId of ['tgt-pepsico', 'tgt-verde-alagoas', 'tgt-heineken', 'tgt-coruripe']) {
+    const acc = accounts.find((a) => a.id === nullId);
+    assert.ok(acc);
+    assert.equal(acc.officialSupplierUrl, null, `${nullId} deve manter officialSupplierUrl=null sem portal público confirmado`);
+  }
 });
 
 test('Homologação independente por empresa (Excelência × Veeluen), ficha completa, unidades e histórico de contatos', () => {
