@@ -129,7 +129,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     opportunityRepository.purgeDemoData();
-    cloudSyncService.start(20);
+    cloudSyncService.start(300);
 
     if (isFeatureEnabled('v2SourceCatalog')) {
       sourceCatalogService.syncWithCloud().catch(() => {});

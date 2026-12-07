@@ -229,6 +229,7 @@ export function formatFileSize(bytes) {
 export function hasDownloadableAttachment(doc) {
   if (!doc) return false;
   if (doc.fileDataUrl && String(doc.fileDataUrl).startsWith('data:')) return true;
+  if (doc.hasEmbeddedFile === true) return true;
   if (doc.fileUrl && /^https?:\/\//i.test(String(doc.fileUrl).trim())) return true;
   return false;
 }
@@ -302,6 +303,7 @@ export function exportVaultToCsv(docs = []) {
 class DocumentVaultCloudService {
   constructor() {
     this.documents = this.loadLocal();
+    this._fileDataCache = new Map(); // id -> { updatedAt, fileDataUrl }
     this.isSyncing = false;
     this.lastSyncedAt = null;
 
@@ -325,18 +327,25 @@ class DocumentVaultCloudService {
   }
 
   saveLocal(list) {
-    this.documents = Array.isArray(list) ? list : [];
+    this.documents = (Array.isArray(list) ? list : []).map((d) => {
+      if (d?.id && d.fileDataUrl && String(d.fileDataUrl).startsWith('data:')) {
+        this._fileDataCache.set(d.id, { updatedAt: d.updatedAt || '', fileDataUrl: d.fileDataUrl });
+        return { ...d, hasEmbeddedFile: true };
+      }
+      return d;
+    });
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.documents));
+        // Mantém localStorage compacto sem duplicar PDFs Base64 pesados
+        const light = this.documents.map((d) => ({
+          ...d,
+          hasEmbeddedFile: Boolean(d.hasEmbeddedFile || (d.fileDataUrl && String(d.fileDataUrl).startsWith('data:'))),
+          fileDataUrl: ''
+        }));
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(light));
       }
     } catch (e) {
-      // Se um anexo Base64 estourar a cota do localStorage, salva apenas os metadados localmente
-      try {
-        const light = this.documents.map((d) => ({ ...d, fileDataUrl: '' }));
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(light));
-      } catch {}
-      console.warn('[DocumentVaultCloud] Cache local compactado:', e?.message);
+      console.warn('[DocumentVaultCloud] Cache local não gravado:', e?.message);
     }
     EventBus.emit('vellia-vault-updated', { documents: this.documents });
   }
@@ -376,17 +385,49 @@ class DocumentVaultCloudService {
     };
   }
 
+  async loadDocumentFileData(docOrId) {
+    const id = typeof docOrId === 'string' ? docOrId : docOrId?.id;
+    if (!id) return '';
+    const existing = this.documents.find((d) => d.id === id) || (typeof docOrId === 'object' ? docOrId : null);
+    if (existing?.fileDataUrl && String(existing.fileDataUrl).startsWith('data:')) {
+      return existing.fileDataUrl;
+    }
+    const cached = this._fileDataCache.get(id);
+    if (cached?.fileDataUrl && (!existing?.updatedAt || cached.updatedAt === existing.updatedAt)) {
+      return cached.fileDataUrl;
+    }
+    if (!supabaseClient.isConfigured()) return '';
+    const dataUrl = await supabaseClient.fetchDocumentFileData(id);
+    if (dataUrl && dataUrl.startsWith('data:')) {
+      this._fileDataCache.set(id, { updatedAt: existing?.updatedAt || '', fileDataUrl: dataUrl });
+      const idx = this.documents.findIndex((d) => d.id === id);
+      if (idx >= 0) {
+        this.documents[idx] = { ...this.documents[idx], fileDataUrl: dataUrl, hasEmbeddedFile: true };
+      }
+      return dataUrl;
+    }
+    return '';
+  }
+
   async syncWithCloud() {
     if (!supabaseClient.isConfigured() || this.isSyncing) {
       return { synced: false, count: this.documents.length };
     }
     this.isSyncing = true;
     try {
-      const remoteDocs = await supabaseClient.fetchDocumentVault();
+      // Projeção leve: nunca baixa PDFs Base64 na listagem (carregamento sob demanda no clique)
+      const remoteDocs = await supabaseClient.fetchDocumentVault(null, { includeFileData: false });
       if (Array.isArray(remoteDocs)) {
-        this.saveLocal(remoteDocs);
+        const hydrated = remoteDocs.map((d) => {
+          const cached = this._fileDataCache.get(d.id);
+          if (cached?.fileDataUrl && cached.updatedAt === (d.updatedAt || '')) {
+            return { ...d, fileDataUrl: cached.fileDataUrl, hasEmbeddedFile: true };
+          }
+          return d;
+        });
+        this.saveLocal(hydrated);
         this.lastSyncedAt = new Date().toISOString();
-        return { synced: true, count: remoteDocs.length };
+        return { synced: true, count: hydrated.length };
       }
       return { synced: false, count: this.documents.length };
     } catch (err) {
@@ -482,9 +523,25 @@ class DocumentVaultCloudService {
       throw new Error('Informe o nome ou título do documento.');
     }
 
+    let preservedFileDataUrl = input.fileDataUrl;
+    if (
+      existing?.id &&
+      existing.hasEmbeddedFile &&
+      !isRenewal &&
+      input._removeEmbeddedFile !== true &&
+      !preservedFileDataUrl
+    ) {
+      // Protege anexo PDF existente na nuvem ao editar apenas metadados sem ter baixado o Base64 antes
+      preservedFileDataUrl = await this.loadDocumentFileData(existing);
+    }
+    if (input._removeEmbeddedFile === true && existing?.id) {
+      this._fileDataCache.delete(existing.id);
+    }
+
     const prepared = this._normalizePayload(
       {
         ...input,
+        fileDataUrl: preservedFileDataUrl,
         version: isRenewal
           ? incrementVersion(existing?.version || 'v1.0')
           : (input.version || existing?.version || 'v1.0'),

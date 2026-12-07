@@ -44,7 +44,12 @@ import {
   qualifyOpportunityWithEvidence,
   clearQualificationCache
 } from '../src/services/v2/qualificationEngineV2.js';
-import { SupabaseClient } from '../src/services/cloud/supabaseClient.js';
+import {
+  SupabaseClient,
+  OPPORTUNITY_LIGHT_SELECT,
+  DOCUMENT_VAULT_LIGHT_SELECT
+} from '../src/services/cloud/supabaseClient.js';
+import { hasDownloadableAttachment } from '../src/services/documentVaultCloudService.js';
 import { authAccessService, matchesCompanyScope } from '../src/services/authAccessService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -703,4 +708,75 @@ test('Code Review Hardening — Cache bounded + inputHash completo no motor V2 e
     false,
     'App.jsx não deve importar estaticamente workers pesados desabilitados por padrão'
   );
+});
+
+test('Otimização de Egress Supabase: projeções leves sem raw_payload/fileDataUrl, pull incremental, return=minimal e backoff 402', async () => {
+  assert.equal(OPPORTUNITY_LIGHT_SELECT.includes('raw_payload'), false);
+  assert.equal(DOCUMENT_VAULT_LIGHT_SELECT.includes('fileDataUrl'), false);
+
+  const client = new SupabaseClient();
+  client.saveConfig('https://example.supabase.co', 'sb_publishable_test', { persistToBrowser: false });
+
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes('/rest/v1/document_vault') && init?.method === 'GET') {
+        if (String(url).includes('fileDataUrl')) {
+          return { ok: true, status: 200, async json() { return [{ id: 'doc-1', fileDataUrl: 'data:application/pdf;base64,JVBERi0=' }]; } };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return [{
+              id: 'doc-1',
+              name: 'CND Federal',
+              category: 'Fiscal',
+              company_name: 'Excelência Ambiental',
+              fileName: 'cnd.pdf',
+              fileSize: '420 KB',
+              fileMimeType: 'application/pdf',
+              hasEmbeddedFile: true
+            }];
+          }
+        };
+      }
+      return { ok: true, status: 201, async json() { return []; }, async text() { return ''; } };
+    };
+
+    // 1. fetchOpportunities com projeção leve + pull incremental
+    await client.fetchOpportunities(100, { updatedAfter: '2026-12-07T10:00:00Z' });
+    assert.ok(calls[0].url.includes('select='));
+    assert.equal(decodeURIComponent(calls[0].url).includes('raw_payload'), false);
+    assert.ok(decodeURIComponent(calls[0].url).includes('last_updated=gt.2026-12-07T10:00:00Z'));
+
+    // 2. fetchDocumentVault omite fileDataUrl mas marca hasEmbeddedFile=true para download sob demanda
+    const docs = await client.fetchDocumentVault();
+    assert.equal(decodeURIComponent(calls[1].url).includes('fileDataUrl'), false);
+    assert.equal(docs[0].fileDataUrl, '');
+    assert.equal(docs[0].hasEmbeddedFile, true);
+    assert.equal(hasDownloadableAttachment(docs[0]), true);
+
+    // 3. fetchDocumentFileData baixa apenas 1 anexo sob demanda
+    const dataUrl = await client.fetchDocumentFileData('doc-1');
+    assert.equal(dataUrl, 'data:application/pdf;base64,JVBERi0=');
+    assert.ok(decodeURIComponent(calls[2].url).includes('id=eq.doc-1'));
+
+    // 4. upsertDocumentVault usa return=minimal (não devolve PDF Base64 na resposta HTTP)
+    await client.upsertDocumentVault({ id: 'doc-1', name: 'CND Federal', fileDataUrl: dataUrl });
+    assert.ok(String(calls[3].init?.headers?.Prefer || '').includes('return=minimal'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 5. App.jsx não deve fazer polling agressivo de 20s
+  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');
+  assert.equal(appSrc.includes('cloudSyncService.start(20)'), false);
+  assert.ok(appSrc.includes('cloudSyncService.start(300)'));
+
+  // 6. cloudSyncService ativa circuit breaker em HTTP 402 (exceed_egress_quota)
+  const syncSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/cloud/cloudSyncService.js'), 'utf8');
+  assert.ok(syncSrc.includes('exceed_egress_quota') && syncSrc.includes('document.hidden'));
 });

@@ -812,7 +812,12 @@ export async function runCloudSweep() {
     console.warn('[Vellia Cloud Sweep V2] Aviso ao atualizar timestamp dos portais:', err.message);
   }
 
-  const finalList = await supabaseClient.fetchOpportunities(500);
+  // Calcula totais em memória sem re-baixar toda a tabela `opportunities` (corta 50% do egress do worker)
+  const mergedFinalMap = new Map(existingById);
+  for (const item of toUpsert) {
+    if (item?.id) mergedFinalMap.set(item.id, item);
+  }
+  const finalList = Array.from(mergedFinalMap.values());
   const openFinal = finalList.filter((o) => !o.isExpired && !OpportunityRepository.isDiscardedItem(o)).length;
   const discardedFinal = finalList.filter((o) => OpportunityRepository.isDiscardedItem(o)).length;
   const expiredFinal = finalList.filter((o) => o.isExpired).length;

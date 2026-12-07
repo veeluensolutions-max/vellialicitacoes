@@ -23,13 +23,28 @@ export const CLOUD_SYNC_STATUS = {
 };
 
 const STORAGE_KEY_STATE = 'vellia_cloud_sync_state_v1';
+const DEFAULT_POLL_INTERVAL_SECONDS = 300; // 5 min quando Realtime não está ativo
+const REALTIME_FALLBACK_INTERVAL_SECONDS = 900; // 15 min de segurança quando Realtime está SUBSCRIBED
+const QUOTA_BACKOFF_MS = 30 * 60 * 1000; // 30 min em HTTP 402 (exceed_egress_quota)
+const RATE_LIMIT_BACKOFF_MS = 5 * 60 * 1000; // 5 min em HTTP 429
+
+function extractHttpStatus(err) {
+  if (Number.isInteger(err?.status)) return err.status;
+  const m = String(err?.message || '').match(/\((\d{3})\)/);
+  return m ? Number(m[1]) : null;
+}
 
 class CloudSyncService {
   constructor() {
     this.status = CLOUD_SYNC_STATUS.UNCONFIGURED;
     this.timerId = null;
-    this.pollIntervalSeconds = 30; // Polling a cada 30 segundos
+    this.visibilityHandler = null;
+    this.pollIntervalSeconds = DEFAULT_POLL_INTERVAL_SECONDS;
     this.lastSyncedAt = null;
+    this.lastPullTimestampMs = 0;
+    this.lastAuxPullTimestampMs = 0;
+    this.lastOpportunityWatermark = null;
+    this.backoffUntilMs = 0;
     this.lastLatencyMs = 0;
     this.totalSyncedCount = 0;
     this.lastError = null;
@@ -79,6 +94,7 @@ class CloudSyncService {
       totalSyncedCount: this.totalSyncedCount,
       lastError: this.lastError,
       pollIntervalSeconds: this.pollIntervalSeconds,
+      backoffUntil: this.backoffUntilMs > Date.now() ? new Date(this.backoffUntilMs).toISOString() : null,
       realtime: supabaseRealtimeService.getState(),
       config: {
         url: supabaseClient.config.url,
@@ -92,13 +108,70 @@ class CloudSyncService {
   }
 
   /**
-   * Inicia o monitor de sincronização periódica com a nuvem
+   * Verifica se o circuit breaker está ativo (ex.: HTTP 402 quota excedida ou HTTP 429)
    */
-  start(intervalSeconds = 30) {
-    this.pollIntervalSeconds = intervalSeconds;
+  isInBackoff(nowMs = Date.now()) {
+    return this.backoffUntilMs > nowMs;
+  }
+
+  _registerErrorBackoff(err) {
+    const code = extractHttpStatus(err);
+    const msg = String(err?.message || '');
+    if (code === 402 || /exceed_egress_quota/i.test(msg)) {
+      this.backoffUntilMs = Date.now() + QUOTA_BACKOFF_MS;
+      return 402;
+    }
+    if (code === 429) {
+      this.backoffUntilMs = Date.now() + RATE_LIMIT_BACKOFF_MS;
+      return 429;
+    }
+    return code;
+  }
+
+  _isTabHidden() {
+    try {
+      return typeof document !== 'undefined' && document.hidden === true;
+    } catch {
+      return false;
+    }
+  }
+
+  _runScheduledFallbackTick() {
+    if (this._isTabHidden() || this.isInBackoff()) return;
+
+    const nowMs = Date.now();
+    const realtimeSubscribed = Boolean(supabaseRealtimeService.getState()?.isSubscribed);
+    const effectiveIntervalMs = realtimeSubscribed
+      ? Math.max(this.pollIntervalSeconds, REALTIME_FALLBACK_INTERVAL_SECONDS) * 1000
+      : Math.max(this.pollIntervalSeconds, 60) * 1000;
+
+    if (nowMs - this.lastPullTimestampMs < effectiveIntervalMs) return;
+
+    // Pull incremental de editais (traz apenas last_updated > watermark)
+    this.pullRemoteChanges({ forceFull: false }).catch((e) =>
+      console.warn('[CloudSync] Erro no polling incremental:', e.message)
+    );
+
+    // Tabelas auxiliares já recebem updates via WebSocket Realtime; só re-sincronizam no fallback se Realtime estiver fora
+    if (!realtimeSubscribed && nowMs - this.lastAuxPullTimestampMs >= effectiveIntervalMs) {
+      this.lastAuxPullTimestampMs = nowMs;
+      sourceRepository.syncWithCloud().catch(() => {});
+      authAccessService.syncWithCloud().catch(() => {});
+    }
+  }
+
+  /**
+   * Inicia o monitor de sincronização periódica com a nuvem (baixo egress: Realtime + fallback incremental)
+   */
+  start(intervalSeconds = DEFAULT_POLL_INTERVAL_SECONDS) {
+    this.pollIntervalSeconds = Math.max(60, Number(intervalSeconds) || DEFAULT_POLL_INTERVAL_SECONDS);
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
     }
 
     if (!supabaseClient.isConfigured()) {
@@ -113,22 +186,32 @@ class CloudSyncService {
     // Inicia o canal WebSocket Realtime para escuta instantânea de eventos
     supabaseRealtimeService.connect();
 
-    // Executa sincronização inicial suave (editais, portais conectados, acessos e cofre documental)
-    this.pullRemoteChanges().catch(err => {
-      console.warn('[CloudSync] Falha suave na sincronização inicial:', err.message);
-    });
-    sourceRepository.syncWithCloud().catch(() => { });
-    authAccessService.syncWithCloud().catch(() => { });
-    documentVaultCloudService.syncWithCloud().catch(() => { });
+    // Carga inicial única (com projeção leve sem raw_payload e sem PDFs Base64)
+    this.lastAuxPullTimestampMs = Date.now();
+    this.pullRemoteChanges({ forceFull: true })
+      .then(() => {
+        if (this.isInBackoff()) return;
+        sourceRepository.syncWithCloud().catch(() => {});
+        authAccessService.syncWithCloud().catch(() => {});
+        documentVaultCloudService.syncWithCloud().catch(() => {});
+      })
+      .catch((err) => {
+        console.warn('[CloudSync] Falha suave na sincronização inicial:', err.message);
+      });
 
-    // Inicia o timer periódico de fallback
-    const intervalMs = Math.max(this.pollIntervalSeconds * 1000, 10000);
+    // Checagem leve a cada 60s; respeita aba oculta, Realtime ativo (15 min) e circuit breaker (402/429)
     this.timerId = setInterval(() => {
-      this.pullRemoteChanges().catch(e => console.warn('[CloudSync] Erro no polling de nuvem:', e.message));
-      sourceRepository.syncWithCloud().catch(() => { });
-      authAccessService.syncWithCloud().catch(() => { });
-      documentVaultCloudService.syncWithCloud().catch(() => { });
-    }, intervalMs);
+      this._runScheduledFallbackTick();
+    }, 60_000);
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this.visibilityHandler = () => {
+        if (!document.hidden) {
+          this._runScheduledFallbackTick();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
   }
 
   stop() {
@@ -136,6 +219,10 @@ class CloudSyncService {
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
     }
   }
 
@@ -184,29 +271,39 @@ class CloudSyncService {
   }
 
   /**
-   * Busca alterações da nuvem feitas por outros usuários (Pull)
+   * Busca alterações da nuvem feitas por outros usuários (Pull incremental por padrão após carga inicial)
    */
-  async pullRemoteChanges() {
+  async pullRemoteChanges({ forceFull = false } = {}) {
     if (!supabaseClient.isConfigured() || this.isSyncing) return { updated: 0, newAdded: 0 };
+    if (!forceFull && this.isInBackoff()) return { updated: 0, newAdded: 0, skippedBackoff: true };
 
     this.isSyncing = true;
-    const previousStatus = this.status;
     this.status = CLOUD_SYNC_STATUS.SYNCING;
     this.emitStatus();
 
     try {
       const startTime = Date.now();
-      const remoteOpps = await supabaseClient.fetchOpportunities(500);
+      const updatedAfter = !forceFull ? this.lastOpportunityWatermark : null;
+      const remoteOpps = await supabaseClient.fetchOpportunities(500, { updatedAfter });
       const latencyMs = Date.now() - startTime;
       this.lastLatencyMs = latencyMs;
+      this.lastPullTimestampMs = Date.now();
+      this.backoffUntilMs = 0;
 
       let updatedCount = 0;
       let newCount = 0;
+      let maxRemoteIso = this.lastOpportunityWatermark;
+      let maxRemoteMs = maxRemoteIso ? new Date(maxRemoteIso).getTime() : 0;
 
       if (Array.isArray(remoteOpps) && remoteOpps.length > 0) {
         const currentLocals = opportunityRepository.getAll();
 
         for (const remote of remoteOpps) {
+          const rMs = remote?.lastUpdated ? new Date(remote.lastUpdated).getTime() : 0;
+          if (Number.isFinite(rMs) && rMs > maxRemoteMs) {
+            maxRemoteMs = rMs;
+            maxRemoteIso = remote.lastUpdated;
+          }
           if (OpportunityRepository.isDemoItem(remote, { includeExpired: false })) continue;
           if (OpportunityRepository.isExpiredItem(remote)) {
             OpportunityRepository.archiveExpiredItems([remote]);
@@ -232,6 +329,12 @@ class CloudSyncService {
         }
       }
 
+      if (maxRemoteIso) {
+        this.lastOpportunityWatermark = maxRemoteIso;
+      } else if (forceFull) {
+        this.lastOpportunityWatermark = new Date().toISOString();
+      }
+
       this.status = CLOUD_SYNC_STATUS.CONNECTED;
       this.lastSyncedAt = new Date().toISOString();
       this.lastError = null;
@@ -242,8 +345,10 @@ class CloudSyncService {
         logService.addLog(LogType.SYNC, `Sincronização em Nuvem: +${newCount} novos, ${updatedCount} atualizados via Supabase.`);
       }
 
-      return { updated: updatedCount, newAdded: newCount, latencyMs };
+      return { updated: updatedCount, newAdded: newCount, latencyMs, incremental: Boolean(updatedAfter) };
     } catch (err) {
+      this._registerErrorBackoff(err);
+      this.lastPullTimestampMs = Date.now();
       this.status = CLOUD_SYNC_STATUS.ERROR;
       this.lastError = err.message;
       this.emitStatus();

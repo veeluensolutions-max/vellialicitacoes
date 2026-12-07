@@ -304,6 +304,8 @@ export default function DocumentVaultView({
       fileSize: doc.fileSize || '',
       fileMimeType: doc.fileMimeType || '',
       fileDataUrl: doc.fileDataUrl || '',
+      hasEmbeddedFile: Boolean(doc.hasEmbeddedFile || doc.fileDataUrl),
+      _removeEmbeddedFile: false,
       hash: doc.hash || '',
       responsibleTechnical: doc.responsibleTechnical || '',
       creaRegistration: doc.creaRegistration || '',
@@ -369,6 +371,8 @@ export default function DocumentVaultView({
         fileSize: formatFileSize(file.size),
         fileMimeType: file.type || 'application/pdf',
         fileDataUrl: dataUrl,
+        hasEmbeddedFile: true,
+        _removeEmbeddedFile: false,
         hash: sha || prev.hash
       }));
     };
@@ -432,6 +436,30 @@ export default function DocumentVaultView({
     } finally {
       setConfirmDeleteDoc(null);
     }
+  };
+
+  const handleOpenOrDownload = async (doc) => {
+    if (!doc) return;
+    if (doc.fileDataUrl && String(doc.fileDataUrl).startsWith('data:')) {
+      openOrDownloadDocument(doc);
+      return;
+    }
+    if (doc.hasEmbeddedFile) {
+      try {
+        showToast('info', `Baixando "${doc.fileName || doc.name}"...`);
+        const dataUrl = await documentVaultCloudService.loadDocumentFileData(doc);
+        if (dataUrl) {
+          openOrDownloadDocument({ ...doc, fileDataUrl: dataUrl });
+          return;
+        }
+        showToast('error', 'Anexo não encontrado na nuvem para este documento.');
+        return;
+      } catch (err) {
+        showToast('error', err.message || 'Falha ao baixar anexo do documento.');
+        return;
+      }
+    }
+    openOrDownloadDocument(doc);
   };
 
   const handlePurgeSeeds = async () => {
@@ -792,7 +820,7 @@ export default function DocumentVaultView({
                               {doc.subCategory || doc.description?.slice(0, 68) || 'Sem subcategoria'}
                               {downloadable && (
                                 <span className="vault-attached-pill">
-                                  {doc.fileDataUrl ? 'PDF anexado' : 'Link anexado'}
+                                  {doc.fileDataUrl || doc.hasEmbeddedFile ? 'PDF anexado' : 'Link anexado'}
                                 </span>
                               )}
                             </div>
@@ -846,10 +874,10 @@ export default function DocumentVaultView({
                             <button
                               type="button"
                               className="v-btn v-btn-ghost v-btn-icon"
-                              onClick={() => openOrDownloadDocument(doc)}
-                              title={doc.fileDataUrl ? 'Baixar arquivo anexado' : 'Abrir link do documento'}
+                              onClick={() => handleOpenOrDownload(doc)}
+                              title={doc.fileDataUrl || doc.hasEmbeddedFile ? 'Baixar arquivo anexado' : 'Abrir link do documento'}
                             >
-                              {doc.fileDataUrl ? <Download size={14} /> : <ExternalLink size={14} />}
+                              {doc.fileDataUrl || doc.hasEmbeddedFile ? <Download size={14} /> : <ExternalLink size={14} />}
                             </button>
                           )}
 
@@ -938,10 +966,10 @@ export default function DocumentVaultView({
                   <button
                     type="button"
                     className="v-btn v-btn-primary v-btn-sm"
-                    onClick={() => openOrDownloadDocument(selectedDoc)}
+                    onClick={() => handleOpenOrDownload(selectedDoc)}
                   >
-                    {selectedDoc.fileDataUrl ? <Download size={14} /> : <ExternalLink size={14} />}
-                    <span>{selectedDoc.fileDataUrl ? 'Baixar PDF Anexado' : 'Abrir Link Externo'}</span>
+                    {selectedDoc.fileDataUrl || selectedDoc.hasEmbeddedFile ? <Download size={14} /> : <ExternalLink size={14} />}
+                    <span>{selectedDoc.fileDataUrl || selectedDoc.hasEmbeddedFile ? 'Baixar PDF Anexado' : 'Abrir Link Externo'}</span>
                   </button>
                 ) : (
                   canManage && (
@@ -1338,8 +1366,8 @@ export default function DocumentVaultView({
                       Anexo do Documento (PDF, PNG ou JPG até 2,5 MB)
                     </span>
                     <span className="vault-upload-hint">
-                      {formData.fileDataUrl
-                        ? `Anexado: ${formData.fileName} (${formData.fileSize || 'pronto'})`
+                      {formData.fileDataUrl || formData.hasEmbeddedFile
+                        ? `Anexado: ${formData.fileName || 'documento'} (${formData.fileSize || 'em nuvem'})`
                         : 'O hash SHA-256 é calculado automaticamente ao selecionar o arquivo.'}
                     </span>
                   </div>
@@ -1357,9 +1385,9 @@ export default function DocumentVaultView({
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <Upload size={13} />
-                      <span>{formData.fileDataUrl ? 'Trocar PDF' : 'Selecionar Arquivo'}</span>
+                      <span>{formData.fileDataUrl || formData.hasEmbeddedFile ? 'Trocar PDF' : 'Selecionar Arquivo'}</span>
                     </button>
-                    {formData.fileDataUrl && (
+                    {(formData.fileDataUrl || formData.hasEmbeddedFile) && (
                       <button
                         type="button"
                         className="v-btn v-btn-ghost v-btn-icon"
@@ -1367,6 +1395,8 @@ export default function DocumentVaultView({
                           setFormData((prev) => ({
                             ...prev,
                             fileDataUrl: '',
+                            hasEmbeddedFile: false,
+                            _removeEmbeddedFile: true,
                             fileName: '',
                             fileSize: '',
                             fileMimeType: ''

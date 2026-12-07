@@ -9,6 +9,50 @@ const STORAGE_KEY_ACCESS_TOKEN = 'vellia_supabase_auth_jwt_v1';
 const DEFAULT_URL = 'https://ffgidusykmmvbhtyzmlf.supabase.co';
 const DEFAULT_ANON_KEY = 'sb_publishable_RAd1LJ2wNKF0RU1QQOolyA_-HDbgmLu';
 
+// Projeção explícita de `public.opportunities` excluindo `raw_payload` JSONB (reduz egress drasticamente)
+export const OPPORTUNITY_LIGHT_SELECT = [
+  'id', 'number', 'id_pncp', 'portal', 'client', 'client_cnpj', 'title', 'object', 'description',
+  'modality', 'contract_type', 'situation', 'publish_date', 'end_date', 'days_left',
+  'state', 'city', 'location', 'estimated_value', 'url', 'pncp_url', 'esfera',
+  'is_municipal', 'is_saneamento', 'is_expired', 'archived_at', 'status', 'canonical_status',
+  'decision', 'decision_reason', 'recommended_company', 'company_scope', 'primary_service',
+  'related_services', 'score', 'score_tier', 'priority', 'tags', 'internal_notes',
+  'responsible_person', 'history', 'why_matches', 'risks', 'score_breakdown',
+  'explanation_summary', 'source_origin', 'last_updated'
+].join(',');
+
+// Projeção explícita de `public.document_vault` excluindo `metadata->fileDataUrl` (PDF Base64 carregado sob demanda)
+export const DOCUMENT_VAULT_LIGHT_SELECT = [
+  'id', 'document_number', 'name', 'description', 'category', 'company_name',
+  'issuer', 'issue_date', 'expiry_date', 'status', 'file_url', 'file_hash', 'tags',
+  'created_at', 'updated_at',
+  'subCategory:metadata->>subCategory',
+  'version:metadata->>version',
+  'observations:metadata->>observations',
+  'fileName:metadata->>fileName',
+  'fileSize:metadata->>fileSize',
+  'fileMimeType:metadata->>fileMimeType',
+  'hasEmbeddedFile:metadata->hasEmbeddedFile',
+  'artNumber:metadata->>artNumber',
+  'catNumber:metadata->>catNumber',
+  'uploadedBy:metadata->>uploadedBy',
+  'renewedAt:metadata->>renewedAt',
+  'hasExpiry:metadata->hasExpiry',
+  'responsibleTechnical:metadata->>responsibleTechnical',
+  'creaRegistration:metadata->>creaRegistration',
+  'qualityScore:metadata->qualityScore',
+  'relatedServices:metadata->relatedServices',
+  'clientCnpj:metadata->>clientCnpj',
+  'unit:metadata->>unit',
+  'quantity:metadata->quantity'
+].join(',');
+
+function buildSupabaseHttpError(prefix, status, errText) {
+  const err = new Error(`${prefix} (${status}): ${errText}`);
+  err.status = status;
+  return err;
+}
+
 export class SupabaseClient {
   constructor() {
     this.config = this.loadConfig();
@@ -328,18 +372,17 @@ export class SupabaseClient {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: this.getHeaders({
-        'Prefer': 'resolution=merge-duplicates, return=representation'
+        'Prefer': 'resolution=merge-duplicates, return=minimal'
       }),
       body: JSON.stringify(row)
     });
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Erro ao salvar no Supabase (${response.status}): ${errText}`);
+      throw buildSupabaseHttpError('Erro ao salvar no Supabase', response.status, errText);
     }
 
-    const data = await response.json();
-    return Array.isArray(data) && data.length > 0 ? this.mapFromDb(data[0]) : opp;
+    return this.mapFromDb(row) || opp;
   }
 
   /**
@@ -370,12 +413,17 @@ export class SupabaseClient {
   }
 
   /**
-   * Consulta oportunidades da nuvem (ordenadas por última atualização)
+   * Consulta oportunidades da nuvem (ordenadas por última atualização).
+   * Por padrão usa projeção leve (exclui `raw_payload` JSONB) e suporta pull incremental (`updatedAfter`).
    */
-  async fetchOpportunities(limit = 100) {
+  async fetchOpportunities(limit = 100, { updatedAfter = null, includeRawPayload = false } = {}) {
     if (!this.isConfigured()) return [];
 
-    const endpoint = `${this.config.url}/rest/v1/opportunities?order=last_updated.desc&limit=${limit}`;
+    const selectPart = includeRawPayload ? '' : `select=${encodeURIComponent(OPPORTUNITY_LIGHT_SELECT)}&`;
+    const incrementalPart = updatedAfter
+      ? `last_updated=gt.${encodeURIComponent(String(updatedAfter))}&`
+      : '';
+    const endpoint = `${this.config.url}/rest/v1/opportunities?${selectPart}${incrementalPart}order=last_updated.desc&limit=${limit}`;
     const response = await fetch(endpoint, {
       method: 'GET',
       headers: this.getHeaders()
@@ -383,7 +431,7 @@ export class SupabaseClient {
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Erro ao buscar oportunidades no Supabase (${response.status}): ${errText}`);
+      throw buildSupabaseHttpError('Erro ao buscar oportunidades no Supabase', response.status, errText);
     }
 
     const rows = await response.json();
@@ -446,6 +494,7 @@ export class SupabaseClient {
         fileName: doc.fileName || null,
         fileSize: doc.fileSize || null,
         fileMimeType: doc.fileMimeType || null,
+        hasEmbeddedFile: Boolean(doc.fileDataUrl && String(doc.fileDataUrl).startsWith('data:')),
         fileDataUrl: doc.fileDataUrl || null,
         artNumber: doc.artNumber || null,
         catNumber: doc.catNumber || null,
@@ -466,7 +515,28 @@ export class SupabaseClient {
 
   mapDocumentFromDb(row) {
     if (!row) return null;
-    const meta = row.metadata || {};
+    const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    const pick = (key, fallback = '') => {
+      if (row[key] !== undefined && row[key] !== null) return row[key];
+      if (meta[key] !== undefined && meta[key] !== null) return meta[key];
+      return fallback;
+    };
+
+    const fileDataUrl = String(pick('fileDataUrl', '') || '');
+    const fileSize = String(pick('fileSize', '') || '');
+    const fileMimeType = String(pick('fileMimeType', '') || '');
+    const fileUrl = row.file_url || '';
+    const fileName = String(pick('fileName', '') || fileUrl || '');
+    const explicitEmbedded = row.hasEmbeddedFile !== undefined ? row.hasEmbeddedFile : meta.hasEmbeddedFile;
+    const isExternalLinkOnly = /^https?:\/\//i.test(String(fileUrl).trim()) && !fileSize && !fileMimeType;
+    const hasEmbeddedFile =
+      fileDataUrl.startsWith('data:') ||
+      explicitEmbedded === true ||
+      explicitEmbedded === 'true' ||
+      (explicitEmbedded !== false && explicitEmbedded !== 'false' && Boolean(fileSize || fileMimeType) && !isExternalLinkOnly);
+
+    const hasExpiryRaw = row.hasExpiry !== undefined ? row.hasExpiry : meta.hasExpiry;
+    const relatedServicesRaw = row.relatedServices !== undefined ? row.relatedServices : meta.relatedServices;
 
     return {
       id: row.id,
@@ -474,34 +544,35 @@ export class SupabaseClient {
       name: row.name || '',
       description: row.description || '',
       category: row.category || 'Outros',
-      subCategory: meta.subCategory || '',
-      version: meta.version || 'v1.0',
-      observations: meta.observations || '',
+      subCategory: String(pick('subCategory', '') || ''),
+      version: String(pick('version', 'v1.0') || 'v1.0'),
+      observations: String(pick('observations', '') || ''),
       companyName: row.company_name || 'Veeluen Solutions',
       companyId: row.company_name?.toLowerCase().includes('veeluen') ? 'veeluen-solutions' : 'excelencia-ambiental',
       issuer: row.issuer || '',
       issueDate: row.issue_date || null,
       expiryDate: row.expiry_date || null,
-      hasExpiry: Boolean(meta.hasExpiry),
+      hasExpiry: hasExpiryRaw === true || hasExpiryRaw === 'true',
       status: row.status || 'VALIDO',
-      fileUrl: row.file_url || '',
-      fileName: meta.fileName || row.file_url || '',
-      fileSize: meta.fileSize || '',
-      fileMimeType: meta.fileMimeType || '',
-      fileDataUrl: meta.fileDataUrl || '',
-      artNumber: meta.artNumber || '',
-      catNumber: meta.catNumber || '',
-      uploadedBy: meta.uploadedBy || '',
-      renewedAt: meta.renewedAt || null,
+      fileUrl,
+      fileName,
+      fileSize,
+      fileMimeType,
+      fileDataUrl,
+      hasEmbeddedFile,
+      artNumber: String(pick('artNumber', '') || ''),
+      catNumber: String(pick('catNumber', '') || ''),
+      uploadedBy: String(pick('uploadedBy', '') || ''),
+      renewedAt: pick('renewedAt', null),
       hash: row.file_hash || '',
       tags: Array.isArray(row.tags) ? row.tags : [],
-      responsibleTechnical: meta.responsibleTechnical || '',
-      creaRegistration: meta.creaRegistration || '',
-      qualityScore: meta.qualityScore || null,
-      relatedServices: Array.isArray(meta.relatedServices) ? meta.relatedServices : [],
-      clientCnpj: meta.clientCnpj || '',
-      unit: meta.unit || '',
-      quantity: meta.quantity || null,
+      responsibleTechnical: String(pick('responsibleTechnical', '') || ''),
+      creaRegistration: String(pick('creaRegistration', '') || ''),
+      qualityScore: pick('qualityScore', null),
+      relatedServices: Array.isArray(relatedServicesRaw) ? relatedServicesRaw : [],
+      clientCnpj: String(pick('clientCnpj', '') || ''),
+      unit: String(pick('unit', '') || ''),
+      quantity: pick('quantity', null),
       createdAt: row.created_at || null,
       updatedAt: row.updated_at || null
     };
@@ -514,16 +585,16 @@ export class SupabaseClient {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: this.getHeaders({
-        'Prefer': 'resolution=merge-duplicates, return=representation'
+        // Evita devolver PDFs Base64 inteiros na resposta HTTP (economia de egress)
+        'Prefer': 'resolution=merge-duplicates, return=minimal'
       }),
       body: JSON.stringify(row)
     });
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Erro ao salvar documento no Supabase (${response.status}): ${errText}`);
+      throw buildSupabaseHttpError('Erro ao salvar documento no Supabase', response.status, errText);
     }
-    const data = await response.json();
-    return Array.isArray(data) && data.length > 0 ? this.mapDocumentFromDb(data[0]) : doc;
+    return this.mapDocumentFromDb(row) || doc;
   }
 
   async deleteDocumentVault(id) {
@@ -564,10 +635,11 @@ export class SupabaseClient {
     return { count: rows.length, success: true };
   }
 
-  async fetchDocumentVault(companyName = null) {
+  async fetchDocumentVault(companyName = null, { includeFileData = false } = {}) {
     if (!this.isConfigured()) return [];
 
-    let endpoint = `${this.config.url}/rest/v1/document_vault?order=created_at.desc`;
+    const selectPart = includeFileData ? '' : `select=${encodeURIComponent(DOCUMENT_VAULT_LIGHT_SELECT)}&`;
+    let endpoint = `${this.config.url}/rest/v1/document_vault?${selectPart}order=created_at.desc`;
     if (companyName) {
       endpoint += `&company_name=eq.${encodeURIComponent(companyName)}`;
     }
@@ -579,11 +651,32 @@ export class SupabaseClient {
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Erro ao buscar documentos do cofre no Supabase (${response.status}): ${errText}`);
+      throw buildSupabaseHttpError('Erro ao buscar documentos do cofre no Supabase', response.status, errText);
     }
 
     const rows = await response.json();
     return (rows || []).map(r => this.mapDocumentFromDb(r));
+  }
+
+  /**
+   * Carrega sob demanda apenas o anexo Base64 (fileDataUrl) de um único documento do cofre.
+   * Evita baixar dezenas de MB de PDFs em cada listagem ou sincronização.
+   */
+  async fetchDocumentFileData(id) {
+    if (!this.isConfigured() || !id) return '';
+    const selectExpr = encodeURIComponent('id,fileDataUrl:metadata->>fileDataUrl');
+    const endpoint = `${this.config.url}/rest/v1/document_vault?id=eq.${encodeURIComponent(String(id))}&select=${selectExpr}&limit=1`;
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: this.getHeaders()
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw buildSupabaseHttpError('Erro ao baixar anexo do documento no Supabase', response.status, errText);
+    }
+    const rows = await response.json();
+    const first = Array.isArray(rows) ? rows[0] : null;
+    return typeof first?.fileDataUrl === 'string' ? first.fileDataUrl : '';
   }
 
   // ==========================================================================
@@ -658,15 +751,14 @@ export class SupabaseClient {
     const endpoint = `${this.config.url}/rest/v1/connected_portals`;
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=representation' }),
+      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=minimal' }),
       body: JSON.stringify(row)
     });
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Erro ao salvar portal no Supabase (${response.status}): ${errText}`);
+      throw buildSupabaseHttpError('Erro ao salvar portal no Supabase', response.status, errText);
     }
-    const data = await response.json();
-    return Array.isArray(data) && data.length > 0 ? this.mapPortalFromDb(data[0]) : portal;
+    return this.mapPortalFromDb(row) || portal;
   }
 
   async bulkUpsertConnectedPortals(portals) {
@@ -761,15 +853,14 @@ export class SupabaseClient {
     const endpoint = `${this.config.url}/rest/v1/access_users`;
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=representation' }),
+      headers: this.getHeaders({ 'Prefer': 'resolution=merge-duplicates, return=minimal' }),
       body: JSON.stringify(row)
     });
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Erro ao salvar usuário no Supabase (${response.status}): ${errText}`);
+      throw buildSupabaseHttpError('Erro ao salvar usuário no Supabase', response.status, errText);
     }
-    const data = await response.json();
-    return Array.isArray(data) && data.length > 0 ? this.mapUserFromDb(data[0]) : user;
+    return this.mapUserFromDb(row) || user;
   }
 
   async bulkUpsertAccessUsers(users) {
