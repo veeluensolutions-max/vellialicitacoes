@@ -65,7 +65,8 @@ export default function App() {
   const effectiveCompanyScope = permissions.lockedCompanyScope || selectedCompanyScope;
   const resolvedActiveTab =
     (activeTab === 'acessos' && !permissions.canManageAccess) ||
-    (activeTab === 'auditoria' && !permissions.canViewAuditLogs)
+    (activeTab === 'auditoria' && !permissions.canViewAuditLogs) ||
+    (activeTab === 'funil' && !isFeatureEnabled('v2CommercialPipeline'))
       ? 'radar'
       : activeTab;
 
@@ -100,6 +101,10 @@ export default function App() {
       return;
     }
     if (tab === 'auditoria' && !permissions.canViewAuditLogs) {
+      setActiveTab('radar');
+      return;
+    }
+    if (tab === 'funil' && !isFeatureEnabled('v2CommercialPipeline')) {
       setActiveTab('radar');
       return;
     }

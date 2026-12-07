@@ -422,7 +422,7 @@ test('Utilitários de Retry-After e backoff exponencial', () => {
 // 4. FEATURE FLAGS E REGRESSÃO DOS MÓDULOS EXISTENTES
 // ============================================================================
 
-test('Feature Flags: padrões seguros das Fases 1 a 6 (browserHeavyWorkers=false, módulos V2=true)', () => {
+test('Feature Flags: padrões seguros das Fases 1 a 6 (browserHeavyWorkers=false, v2CommercialPipeline=false, demais módulos V2=true)', () => {
   const flags = getFeatureFlags();
   assert.equal(DEFAULT_FEATURE_FLAGS.v2SourceCatalog, true);
   assert.equal(DEFAULT_FEATURE_FLAGS.browserHeavyWorkers, false);
@@ -430,14 +430,15 @@ test('Feature Flags: padrões seguros das Fases 1 a 6 (browserHeavyWorkers=false
   assert.equal(DEFAULT_FEATURE_FLAGS.v2QualificationEngine, true);
   assert.equal(DEFAULT_FEATURE_FLAGS.v2FutureRadar, true);
   assert.equal(DEFAULT_FEATURE_FLAGS.v2PrivateProcurement, true);
-  assert.equal(DEFAULT_FEATURE_FLAGS.v2CommercialPipeline, true);
+  assert.equal(DEFAULT_FEATURE_FLAGS.v2CommercialPipeline, false);
   assert.equal(flags.v2SourceCatalog, true);
   assert.equal(flags.browserHeavyWorkers, false);
+  assert.equal(flags.v2CommercialPipeline, false);
   assert.equal(isFeatureEnabled('v2DirectPublicAdapters'), true);
   assert.equal(isFeatureEnabled('v2QualificationEngine'), true);
   assert.equal(isFeatureEnabled('v2FutureRadar'), true);
   assert.equal(isFeatureEnabled('v2PrivateProcurement'), true);
-  assert.equal(isFeatureEnabled('v2CommercialPipeline'), true);
+  assert.equal(isFeatureEnabled('v2CommercialPipeline'), false);
 });
 
 test('Regressão: Filtro por Estado (UF) e Região continua íntegro', () => {

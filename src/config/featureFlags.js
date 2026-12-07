@@ -31,7 +31,8 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   v2PrivateProcurement: true,
 
   // Fase 6 — Funil comercial, propostas, indicadores com denominadores explícitos e alertas deduplicados
-  v2CommercialPipeline: true
+  // Desativado por padrão em 2026-12-07 a pedido do gestor (reversível via VITE_FF_V2_COMMERCIAL_PIPELINE=true)
+  v2CommercialPipeline: false
 });
 
 const ENV_KEY_MAP = {

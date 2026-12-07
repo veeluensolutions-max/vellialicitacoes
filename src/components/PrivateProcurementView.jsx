@@ -31,6 +31,7 @@ import {
 } from '../services/v2/privateProcurementService';
 import { taxonomyService } from '../services/v2/taxonomyService';
 import { commercialPipelineService } from '../services/v2/commercialPipelineService';
+import { isFeatureEnabled } from '../config/featureFlags';
 import { BRAZIL_STATES } from '../utils/brazilStates';
 import { EventBus } from '../services/eventBus';
 
@@ -1250,15 +1251,17 @@ export default function PrivateProcurementView({
                                 <FileEdit size={12} />
                                 <span>Editar</span>
                               </button>
-                              <button
-                                type="button"
-                                className="v-btn v-btn-secondary v-btn-sm"
-                                onClick={() => handleSendInviteToPipeline(inv)}
-                                title="Enviar para o Funil Comercial V2"
-                              >
-                                <ArrowUpRight size={12} />
-                                <span>Funil</span>
-                              </button>
+                              {isFeatureEnabled('v2CommercialPipeline') && (
+                                <button
+                                  type="button"
+                                  className="v-btn v-btn-secondary v-btn-sm"
+                                  onClick={() => handleSendInviteToPipeline(inv)}
+                                  title="Enviar para o Funil Comercial V2"
+                                >
+                                  <ArrowUpRight size={12} />
+                                  <span>Funil</span>
+                                </button>
+                              )}
                             </div>
                           )}
                         </td>
