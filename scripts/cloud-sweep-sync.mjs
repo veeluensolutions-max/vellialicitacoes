@@ -32,8 +32,17 @@ import {
   recordOpportunityProvenance
 } from '../src/services/v2/provenanceService.js';
 import { createPncpOfficialAdapter } from '../src/services/v2/adapters/pncpOfficialAdapter.js';
-import { createComprasGovOfficialAdapter } from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
-import { createComprasGovArpAdapter } from '../src/services/v2/adapters/futureRadarAdapters.js';
+import {
+  createComprasGovOfficialAdapter,
+  COMPRASGOV_DEFAULT_ACTIVE_MODALIDADES
+} from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
+import {
+  createComprasGovArpAdapter,
+  createComprasGovContractsAdapter,
+  createComprasGovPgcAdapter,
+  COMPRASGOV_STRATEGIC_CONTRACT_ORGS,
+  COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS
+} from '../src/services/v2/adapters/futureRadarAdapters.js';
 import {
   persistSourceCursor,
   loadSourceCursor,
@@ -139,20 +148,35 @@ export async function runCloudSweep() {
   const startedAt = Date.now();
   const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
   const includeFutureArp = String(process.env.SWEEP_FUTURE_RADAR || 'true').toLowerCase() !== 'false';
+  const includeFutureContracts =
+    String(process.env.SWEEP_FUTURE_CONTRACTS ?? (includeFutureArp ? 'true' : 'false')).toLowerCase() !== 'false';
+  const includeFuturePca =
+    String(process.env.SWEEP_FUTURE_PCA ?? (includeFutureArp ? 'true' : 'false')).toLowerCase() !== 'false';
   configureSupabaseFromEnv();
 
   console.log(
-    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, futureArp=${includeFutureArp})...`
+    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
   );
   const conn = await supabaseClient.testConnection();
+  let supabaseOfflineDryRun = false;
   if (!conn.success) {
-    console.error('[Vellia Cloud Sweep V2] Falha ao conectar no Supabase:', conn.message);
-    process.exit(1);
+    if (dryRun) {
+      supabaseOfflineDryRun = true;
+      console.warn(
+        '[Vellia Cloud Sweep V2] Aviso (DRY_RUN): Supabase indisponível (' +
+          conn.message +
+          '). Prosseguindo com simulação das APIs oficiais sem base prévia.'
+      );
+    } else {
+      console.error('[Vellia Cloud Sweep V2] Falha ao conectar no Supabase:', conn.message);
+      process.exit(1);
+    }
+  } else {
+    console.log(`[Vellia Cloud Sweep V2] Supabase online (${conn.latencyMs}ms).`);
   }
-  console.log(`[Vellia Cloud Sweep V2] Supabase online (${conn.latencyMs}ms).`);
 
   // 1. Carrega registros atuais da nuvem para deduplicação e preservação de decisões humanas
-  const existingList = await supabaseClient.fetchOpportunities(500);
+  const existingList = supabaseOfflineDryRun ? [] : await supabaseClient.fetchOpportunities(500);
   const existingById = new Map();
   const existingByPncp = new Map();
   const existingByNumClient = new Map();
@@ -243,9 +267,11 @@ export async function runCloudSweep() {
 
   const sourceStats = {
     pncp: { scanned: 0, officialApiRead: 0, status: 'OK' },
-    comprasGov: { scanned: 0, officialApiRead: 0, status: 'OK' },
+    comprasGov: { scanned: 0, officialApiRead: 0, modalities: {}, termMatches: 0, status: 'OK' },
     pncpPetrobrasFilter: { scanned: 0, status: 'OK' },
-    futureArp: { scanned: 0, relevant: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' }
+    futureArp: { scanned: 0, relevant: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' },
+    futureContracts: { scanned: 0, relevant: 0, orgsChecked: 0, status: includeFutureContracts ? 'OK' : 'SKIPPED' },
+    futurePca: { scanned: 0, relevant: 0, groupsChecked: 0, status: includeFuturePca ? 'OK' : 'SKIPPED' }
   };
   const skipLegacySearch = String(process.env.SWEEP_SKIP_LEGACY_SEARCH || '').toLowerCase() === 'true';
 
@@ -333,57 +359,134 @@ export async function runCloudSweep() {
     }
   }
 
-  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side — janela sobreposta + paginação)
-  let cgovOfficialRun = null;
+  // 3B. Varredura Compras.gov.br (API Oficial Dados Abertos MGI server-side — multi-modalidade SIASG 5/3/6 + busca objetoCompra)
+  const cgovOfficialRuns = [];
   const cgovProvenanceCandidates = [];
   if (isFeatureEnabled('v2DirectPublicAdapters')) {
     try {
       const cgovOfficialAdapter = createComprasGovOfficialAdapter();
-      const prevCgovCursor = dryRun
-        ? { found: false, cursorValue: null }
-        : await loadSourceCursor('source-comprasgov', 'cloud_sweep_mod6');
-      const cgovWindow = computeOverlappingWindow({
-        lastCursor: prevCgovCursor.cursorValue,
-        lookbackDays: sweepLookbackDays,
-        overlapDays: sweepOverlapDays
+      const rawModEnv = String(process.env.SWEEP_CGOV_MODALIDADES || '').trim();
+      const parsedMods = rawModEnv
+        ? rawModEnv
+            .split(',')
+            .map((v) => Number(v.trim()))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        : [];
+      const activeModalities = parsedMods.length > 0 ? parsedMods : [...COMPRASGOV_DEFAULT_ACTIVE_MODALIDADES];
+
+      const tasks = [];
+      for (const modCode of activeModalities) {
+        const scopeKey = `cloud_sweep_mod${modCode}`;
+        const prevCgovCursor = dryRun
+          ? { found: false, cursorValue: null }
+          : await loadSourceCursor('source-comprasgov', scopeKey);
+        const cgovWindow = computeOverlappingWindow({
+          lastCursor: prevCgovCursor.cursorValue,
+          lookbackDays: sweepLookbackDays,
+          overlapDays: sweepOverlapDays
+        });
+        tasks.push({
+          sourceId: 'source-comprasgov',
+          adapter: cgovOfficialAdapter,
+          scopeKey,
+          cursorIn: null,
+          maxPages: sweepMaxPages,
+          timeoutMs: 25000,
+          maxAttempts: 2,
+          context: {
+            dataPublicacaoPncpInicial: cgovWindow.startDate,
+            dataPublicacaoPncpFinal: cgovWindow.endDate,
+            codigoModalidade: modCode,
+            contratacaoExcluida: false,
+            pagina: 1,
+            tamanhoPagina: 50
+          }
+        });
+      }
+
+      const cgovPipe = await runPublicIngestionPipeline(tasks, {
+        persistToCloud: false,
+        triggerType: dryRun ? 'test' : 'scheduled'
       });
 
-      const cgovPipe = await runPublicIngestionPipeline(
-        [
-          {
-            sourceId: 'source-comprasgov',
-            adapter: cgovOfficialAdapter,
-            scopeKey: 'cloud_sweep_mod6',
-            cursorIn: null,
-            maxPages: sweepMaxPages,
-            timeoutMs: 25000,
-            maxAttempts: 3,
-            context: {
-              dataPublicacaoPncpInicial: cgovWindow.startDate,
-              dataPublicacaoPncpFinal: cgovWindow.endDate,
-              codigoModalidade: 6,
-              pagina: 1,
-              tamanhoPagina: 50
-            }
-          }
-        ],
-        { persistToCloud: false, triggerType: dryRun ? 'test' : 'scheduled' }
-      );
-      cgovOfficialRun = cgovPipe.runs[0] || null;
+      const modWarnings = [];
+      (cgovPipe.runs || []).forEach((run, idx) => {
+        const modKey = run.scopeKey || tasks[idx]?.scopeKey || `cloud_sweep_idx${idx}`;
+        cgovOfficialRuns.push({ ...run, scopeKey: modKey });
+        sourceStats.comprasGov.modalities[modKey] = {
+          status: run.status,
+          read: run.totalRead || 0
+        };
+        if (run.status === 'success' || run.status === 'partial') {
+          sourceStats.comprasGov.officialApiRead += run.totalRead || 0;
+          sourceStats.comprasGov.scanned += run.totalRead || 0;
+        } else {
+          modWarnings.push(`${modKey}:${run.errorCode || run.errorMessage}`);
+        }
+      });
 
-      if (cgovOfficialRun && (cgovOfficialRun.status === 'success' || cgovOfficialRun.status === 'partial')) {
-        sourceStats.comprasGov.officialApiRead = cgovOfficialRun.totalRead;
-        sourceStats.comprasGov.scanned += cgovOfficialRun.totalRead;
-        for (const item of cgovPipe.opportunities) {
-          const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial Compras.gov.br Dados Abertos');
-          if (enriched && Number(enriched.score || 0) >= 40) {
-            if (ingestCandidate(enriched)) {
-              cgovProvenanceCandidates.push({ opp: enriched, raw: item });
+      for (const item of cgovPipe.opportunities || []) {
+        const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial Compras.gov.br Dados Abertos');
+        if (enriched && Number(enriched.score || 0) >= 40) {
+          if (ingestCandidate(enriched)) {
+            cgovProvenanceCandidates.push({ opp: enriched, raw: item });
+          }
+        }
+      }
+
+      // Busca focalizada por objetoCompra no Compras.gov.br (amplia cobertura e garante resiliência se PNCP oscilar)
+      const enableTermSearch = String(process.env.SWEEP_CGOV_TERM_SEARCH || 'true').toLowerCase() !== 'false';
+      if (enableTermSearch) {
+        const defaultTerms = ['saneamento', 'efluentes', 'hidrojateamento', 'esgoto', 'ruido', 'caldeira', 'emissoes'];
+        const envTerms = String(process.env.SWEEP_CGOV_SEARCH_TERMS || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+        const terms = envTerms.length > 0 ? envTerms : defaultTerms;
+        const termLookbackDays = Math.max(sweepLookbackDays, Number(process.env.SWEEP_CGOV_TERM_LOOKBACK_DAYS || 14));
+        const termWindow = computeOverlappingWindow({
+          lastCursor: null,
+          lookbackDays: termLookbackDays,
+          overlapDays: 0
+        });
+        const termMods = activeModalities.includes(5) ? [5, ...(activeModalities.includes(3) ? [3] : [])] : [activeModalities[0]];
+
+        for (const modCode of termMods) {
+          for (const term of terms) {
+            try {
+              const res = await cgovOfficialAdapter.discover(null, {
+                dataPublicacaoPncpInicial: termWindow.startDate,
+                dataPublicacaoPncpFinal: termWindow.endDate,
+                codigoModalidade: modCode,
+                objetoCompra: term,
+                contratacaoExcluida: false,
+                pagina: 1,
+                tamanhoPagina: 25,
+                signal: AbortSignal.timeout(9000)
+              });
+              const rows = Array.isArray(res?.items) ? res.items : [];
+              sourceStats.comprasGov.scanned += rows.length;
+              for (const item of rows) {
+                const enriched = OpportunityService.enrichOpportunity(
+                  item,
+                  `API Oficial Compras.gov.br (termo: ${term})`
+                );
+                if (enriched && Number(enriched.score || 0) >= 40) {
+                  if (ingestCandidate(enriched)) {
+                    sourceStats.comprasGov.termMatches += 1;
+                    cgovProvenanceCandidates.push({ opp: enriched, raw: item });
+                  }
+                }
+              }
+            } catch {
+              // Timeout individual em termo amplo não interrompe as demais consultas
             }
           }
         }
-      } else if (cgovOfficialRun) {
-        sourceStats.comprasGov.status = `AVISO_OFICIAL: ${cgovOfficialRun.errorMessage || cgovOfficialRun.errorCode}`;
+      }
+
+      if (modWarnings.length > 0 && sourceStats.comprasGov.officialApiRead === 0) {
+        sourceStats.comprasGov.status = `AVISO_OFICIAL: ${modWarnings.join('; ')}`;
       }
     } catch (err) {
       sourceStats.comprasGov.status = `AVISO_OFICIAL: ${err.message}`;
@@ -483,12 +586,181 @@ export async function runCloudSweep() {
     }
   }
 
+  // 3E. Radar Futuro (Fase 4): Contratos vincendos no Compras.gov.br (1.2_consultarContratos_FimVigencia)
+  const relevantContracts = [];
+  if (includeFutureContracts && isFeatureEnabled('v2FutureRadar')) {
+    try {
+      const contractsAdapter = createComprasGovContractsAdapter();
+      const rawOrgEnv = String(process.env.FUTURE_CONTRACTS_ORGS || '').trim();
+      const targetOrgs = rawOrgEnv
+        ? rawOrgEnv
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean)
+        : COMPRASGOV_STRATEGIC_CONTRACT_ORGS.filter((o) => o.priority === 'P1').map((o) => o.codigoOrgao);
+      const horizonDays = Number(process.env.FUTURE_CONTRACTS_HORIZON_DAYS || 180);
+      const seenContractKeys = new Set();
+
+      for (const codigoOrgao of targetOrgs) {
+        try {
+          const res = await contractsAdapter.discover(null, {
+            codigoOrgao,
+            horizonDays,
+            pagina: 1,
+            tamanhoPagina: 50,
+            signal: AbortSignal.timeout(12000)
+          });
+          sourceStats.futureContracts.orgsChecked += 1;
+          const rows = Array.isArray(res?.items) ? res.items : [];
+          sourceStats.futureContracts.scanned += rows.length;
+
+          for (const ctr of rows) {
+            if (!ctr?.externalId || seenContractKeys.has(ctr.externalId)) continue;
+            seenContractKeys.add(ctr.externalId);
+            const qual = qualifyOpportunitySync({
+              id: ctr.id,
+              object: ctr.object || '',
+              client: ctr.buyerName || '',
+              state: ctr.uf || 'BR',
+              daysLeft: 90
+            });
+            const topScore = qual?.primary?.score || 0;
+            const ctrServiceIds = Array.from(
+              new Set([
+                ...(qual?.byCompany?.['excelencia-ambiental']?.service_ids || []),
+                ...(qual?.byCompany?.['veeluen-solutions']?.service_ids || [])
+              ])
+            );
+            if (topScore >= 45 && qual.matchedCompanies.length > 0) {
+              relevantContracts.push({
+                id: ctr.id,
+                source_id: 'source-comprasgov',
+                external_id: ctr.externalId,
+                pncp_purchase_id: ctr.pncpPurchaseId || null,
+                buyer_name: ctr.buyerName || 'Órgão Federal',
+                buyer_cnpj: ctr.buyerCnpj || null,
+                uf: ctr.uf || 'BR',
+                city: ctr.city || 'Nacional',
+                contract_number: ctr.contractNumber || null,
+                object: ctr.object || '',
+                winner_supplier_name: ctr.winnerSupplierName || null,
+                winner_supplier_ni: ctr.winnerSupplierNi || null,
+                start_date: ctr.startDate || null,
+                end_date: ctr.endDate || null,
+                original_end_date: ctr.originalEndDate || ctr.endDate || null,
+                initial_value: ctr.initialValue ?? null,
+                current_value: ctr.currentValue ?? null,
+                accumulated_value: ctr.accumulatedValue ?? null,
+                amendments_count: Number(ctr.amendmentsCount) || 0,
+                value_status: ctr.valueStatus || 'nao_informado',
+                lifecycle_status: 'previsto',
+                company_ids: qual.matchedCompanies,
+                service_ids: ctrServiceIds,
+                confidence: topScore >= 70 ? 'alta' : 'media',
+                official_url: ctr.officialUrl || null
+              });
+            }
+          }
+        } catch (orgErr) {
+          console.warn(`[Vellia Cloud Sweep V2] Aviso em Contratos órgão ${codigoOrgao}:`, orgErr.message);
+        }
+      }
+      sourceStats.futureContracts.relevant = relevantContracts.length;
+    } catch (err) {
+      sourceStats.futureContracts.status = `AVISO: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro Contratos (Compras.gov.br):', err.message);
+    }
+  }
+
+  // 3F. Radar Futuro (Fase 4): PCA / PGC por grupo CATSER no Compras.gov.br (2_consultarPgcDetalheCatalogo)
+  const relevantPcas = [];
+  if (includeFuturePca && isFeatureEnabled('v2FutureRadar')) {
+    try {
+      const pgcAdapter = createComprasGovPgcAdapter();
+      const rawGroupEnv = String(process.env.FUTURE_PCA_GROUPS || '').trim();
+      const targetGroups = rawGroupEnv
+        ? rawGroupEnv
+            .split(',')
+            .map((g) => Number(g.trim()))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        : COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS.filter((g) => g.priority === 'P1').map((g) => g.code);
+      const pcaYear = Number(process.env.FUTURE_PCA_YEAR || new Date().getUTCFullYear());
+      const seenPcaKeys = new Set();
+
+      for (const groupCode of targetGroups) {
+        try {
+          const res = await pgcAdapter.discover(null, {
+            mode: 'catalog',
+            anoPcaProjetoCompra: pcaYear,
+            tipo: 'Servico',
+            codigo: groupCode,
+            pagina: 1,
+            tamanhoPagina: 50,
+            signal: AbortSignal.timeout(12000)
+          });
+          sourceStats.futurePca.groupsChecked += 1;
+          const rows = Array.isArray(res?.items) ? res.items : [];
+          sourceStats.futurePca.scanned += rows.length;
+
+          for (const pca of rows) {
+            if (!pca?.externalId || seenPcaKeys.has(pca.externalId)) continue;
+            seenPcaKeys.add(pca.externalId);
+            const qual = qualifyOpportunitySync({
+              id: pca.id,
+              object: pca.object || '',
+              client: pca.buyerName || '',
+              state: pca.uf || 'BR',
+              daysLeft: 120
+            });
+            const topScore = qual?.primary?.score || 0;
+            const pcaServiceIds = Array.from(
+              new Set([
+                ...(qual?.byCompany?.['excelencia-ambiental']?.service_ids || []),
+                ...(qual?.byCompany?.['veeluen-solutions']?.service_ids || [])
+              ])
+            );
+            if (topScore >= 45 && qual.matchedCompanies.length > 0) {
+              relevantPcas.push({
+                id: pca.id,
+                source_id: 'source-comprasgov',
+                external_id: pca.externalId,
+                buyer_name: pca.buyerName || 'Órgão Federal',
+                buyer_cnpj: pca.buyerCnpj || null,
+                uf: pca.uf || 'BR',
+                city: pca.city || 'Nacional',
+                pca_year: pca.pcaYear || pcaYear,
+                item_number: pca.itemNumber || null,
+                object: pca.object || '',
+                planned_date: pca.plannedDate || null,
+                estimated_value: pca.estimatedValue ?? null,
+                value_status: pca.valueStatus || 'nao_informado',
+                lifecycle_status: 'previsto',
+                company_ids: qual.matchedCompanies,
+                service_ids: pcaServiceIds,
+                confidence: topScore >= 70 ? 'alta' : 'media',
+                official_url: pca.officialUrl || null,
+                notes: pca.notes || null
+              });
+            }
+          }
+        } catch (grpErr) {
+          console.warn(`[Vellia Cloud Sweep V2] Aviso em PGC/PCA grupo CATSER ${groupCode}:`, grpErr.message);
+        }
+      }
+      sourceStats.futurePca.relevant = relevantPcas.length;
+    } catch (err) {
+      sourceStats.futurePca.status = `AVISO: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro PGC/PCA (Compras.gov.br):', err.message);
+    }
+  }
+
   const toUpsert = Array.from(toUpsertMap.values());
   const durationSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
 
   if (dryRun) {
     const drySummary = {
       status: 'DRY_RUN_OK',
+      supabaseOfflineDryRun,
       durationSec,
       sources: sourceStats,
       newAdded,
@@ -498,6 +770,8 @@ export async function runCloudSweep() {
       v2HighAdherenceCount,
       wouldUpsertBatch: toUpsert.length,
       wouldUpsertFutureArps: relevantArps.length,
+      wouldUpsertFutureContracts: relevantContracts.length,
+      wouldUpsertFuturePcas: relevantPcas.length,
       supabaseExistingCount: existingList.length
     };
     console.log(JSON.stringify(drySummary, null, 2));
@@ -554,6 +828,8 @@ export async function runCloudSweep() {
     v2HighAdherenceCount,
     upsertedBatch: toUpsert.length,
     futureArpsMatched: relevantArps.length,
+    futureContractsMatched: relevantContracts.length,
+    futurePcasMatched: relevantPcas.length,
     supabaseOpenActive: openFinal,
     supabaseDiscarded: discardedFinal,
     supabaseExpiredTotal: expiredFinal,
@@ -634,34 +910,47 @@ export async function runCloudSweep() {
       }).catch(() => {});
     }
 
-    if (cgovOfficialRun) {
-      await postOptionalV2Table(
-        'source_runs',
-        [
-          {
-            run_key: cgovOfficialRun.runKey,
-            source_id: 'source-comprasgov',
-            trigger_type: 'scheduled',
-            started_at: cgovOfficialRun.startedAt,
-            finished_at: cgovOfficialRun.finishedAt,
-            duration_ms: cgovOfficialRun.durationMs,
-            status: cgovOfficialRun.status,
-            cursor_in: cgovOfficialRun.cursorIn,
-            cursor_out: cgovOfficialRun.cursorOut,
-            total_read: cgovOfficialRun.totalRead,
-            new_count: cgovProvenanceCandidates.length,
-            updated_count: 0,
-            duplicate_count: Math.max(0, cgovOfficialRun.totalRead - cgovProvenanceCandidates.length),
-            rejected_count: cgovOfficialRun.rejectedCount,
-            error_code: cgovOfficialRun.errorCode,
-            error_message: cgovOfficialRun.errorMessage,
-            warnings: cgovOfficialRun.warnings
-          }
-        ],
-        { onConflict: 'run_key' }
-      ).catch(() => {});
+    if (relevantContracts.length > 0) {
+      for (let i = 0; i < relevantContracts.length; i += 40) {
+        await postOptionalV2Table('public_contracts', relevantContracts.slice(i, i + 40), {
+          onConflict: 'source_id,external_id'
+        }).catch(() => {});
+      }
+    }
 
-      if (cgovOfficialRun.status === 'success') {
+    if (relevantPcas.length > 0) {
+      for (let i = 0; i < relevantPcas.length; i += 40) {
+        await postOptionalV2Table('procurement_plans', relevantPcas.slice(i, i + 40), {
+          onConflict: 'source_id,external_id'
+        }).catch(() => {});
+      }
+    }
+
+    if (cgovOfficialRuns.length > 0) {
+      const cgovRunRows = cgovOfficialRuns.map((run) => ({
+        run_key: run.runKey,
+        source_id: 'source-comprasgov',
+        trigger_type: 'scheduled',
+        started_at: run.startedAt,
+        finished_at: run.finishedAt,
+        duration_ms: run.durationMs,
+        status: run.status,
+        cursor_in: run.cursorIn,
+        cursor_out: run.cursorOut,
+        total_read: run.totalRead,
+        new_count: cgovProvenanceCandidates.length,
+        updated_count: 0,
+        duplicate_count: Math.max(0, (run.totalRead || 0) - cgovProvenanceCandidates.length),
+        rejected_count: run.rejectedCount,
+        error_code: run.errorCode,
+        error_message: run.errorMessage,
+        warnings: run.warnings,
+        metadata: { scopeKey: run.scopeKey || null }
+      }));
+      await postOptionalV2Table('source_runs', cgovRunRows, { onConflict: 'run_key' }).catch(() => {});
+
+      const anyCgovOk = cgovOfficialRuns.some((r) => r.status === 'success' || r.status === 'partial');
+      if (anyCgovOk) {
         await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-comprasgov`, {
           method: 'PATCH',
           headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
@@ -669,18 +958,20 @@ export async function runCloudSweep() {
         }).catch(() => {});
       }
 
-      await persistSourceCursor(
-        {
-          sourceId: 'source-comprasgov',
-          scopeKey: 'cloud_sweep_mod6',
-          cursorValue: cgovOfficialRun.cursorOut,
-          lastRunKey: cgovOfficialRun.runKey,
-          lastStatus: cgovOfficialRun.status,
-          lastErrorCode: cgovOfficialRun.errorCode,
-          lastErrorMessage: cgovOfficialRun.errorMessage
-        },
-        { client: supabaseClient }
-      ).catch(() => {});
+      for (const run of cgovOfficialRuns) {
+        await persistSourceCursor(
+          {
+            sourceId: 'source-comprasgov',
+            scopeKey: run.scopeKey || 'cloud_sweep_mod5',
+            cursorValue: run.cursorOut,
+            lastRunKey: run.runKey,
+            lastStatus: run.status,
+            lastErrorCode: run.errorCode,
+            lastErrorMessage: run.errorMessage
+          },
+          { client: supabaseClient }
+        ).catch(() => {});
+      }
     }
 
     const runPayload = {

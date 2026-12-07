@@ -19,6 +19,19 @@ import {
 } from '../provenanceService.js';
 import { OPPORTUNITY_KIND, VALUE_STATUS } from '../v2CatalogModels.js';
 
+export const COMPRASGOV_SIASG_MODALIDADES = Object.freeze({
+  CONCORRENCIA_ELETRONICA: 3, // Validado ao vivo em 2026-12-07 (Concorrência - Eletrônica)
+  PREGAO_ELETRONICO: 5,       // Validado ao vivo em 2026-12-07 (Pregão - Eletrônico)
+  DISPENSA: 6,                // Validado ao vivo em 2026-12-07 (Dispensa)
+  INEXIGIBILIDADE: 7          // Validado ao vivo em 2026-12-07 (Inexigibilidade)
+});
+
+export const COMPRASGOV_DEFAULT_ACTIVE_MODALIDADES = Object.freeze([
+  COMPRASGOV_SIASG_MODALIDADES.PREGAO_ELETRONICO,
+  COMPRASGOV_SIASG_MODALIDADES.CONCORRENCIA_ELETRONICA,
+  COMPRASGOV_SIASG_MODALIDADES.DISPENSA
+]);
+
 export const COMPRASGOV_OFFICIAL_CONFIG = Object.freeze({
   sourceId: 'source-comprasgov',
   baseUrl: 'https://dadosabertos.compras.gov.br',
@@ -27,6 +40,10 @@ export const COMPRASGOV_OFFICIAL_CONFIG = Object.freeze({
   listPath: '/modulo-contratacoes/1_consultarContratacoes_PNCP_14133',
   detailByIdPath: '/modulo-contratacoes/1.1_consultarContratacoes_PNCP_14133_Id',
   itemsByIdPath: '/modulo-contratacoes/2.1_consultarItensContratacoes_PNCP_14133_Id',
+  arpEndDatePath: '/modulo-arp/1.2_consultarARP_FimVigencia',
+  contractsEndDatePath: '/modulo-contratos/1.2_consultarContratos_FimVigencia',
+  pgcByOrgPath: '/modulo-pgc/1_consultarPgcDetalhe',
+  pgcByCatalogPath: '/modulo-pgc/2_consultarPgcDetalheCatalogo',
   executionMode: 'server_only',
   corsAllowed: false,
   maxPageSize: 500
@@ -78,9 +95,18 @@ function parseCursor(cursorIn) {
 }
 
 function classifyKind(raw) {
-  const code = Number(raw?.codigoModalidade ?? raw?.modalidadeIdPncp);
   const name = String(raw?.modalidadeNome || '').toLowerCase();
-  if (code === 8 || name.includes('dispensa')) return OPPORTUNITY_KIND.DISPENSA;
+  if (name) {
+    if (name.includes('dispensa')) return OPPORTUNITY_KIND.DISPENSA;
+    if (name.includes('preg') || name.includes('concorr') || name.includes('leil') || name.includes('diálogo')) {
+      return OPPORTUNITY_KIND.EDITAL;
+    }
+  }
+  const pncpCode = Number(raw?.modalidadeIdPncp);
+  const siasgCode = Number(raw?.codigoModalidade);
+  if (pncpCode === 8 || siasgCode === COMPRASGOV_SIASG_MODALIDADES.DISPENSA) {
+    return OPPORTUNITY_KIND.DISPENSA;
+  }
   return OPPORTUNITY_KIND.EDITAL;
 }
 
@@ -252,7 +278,11 @@ export function createComprasGovOfficialAdapter(options = {}) {
 
       if (ctx.uf) params.set('unidadeOrgaoUfSigla', String(ctx.uf).toUpperCase());
       if (ctx.cnpj) params.set('orgaoEntidadeCnpj', normalizeDigits(ctx.cnpj));
+      if (ctx.codigoOrgao) params.set('codigoOrgao', String(ctx.codigoOrgao).trim());
       if (ctx.objetoCompra) params.set('objetoCompra', String(ctx.objetoCompra).trim());
+      if (typeof ctx.contratacaoExcluida === 'boolean') {
+        params.set('contratacaoExcluida', String(ctx.contratacaoExcluida));
+      }
 
       const url = `${baseUrl}${COMPRASGOV_OFFICIAL_CONFIG.listPath}?${params.toString()}`;
       const response = await fetchImpl(url, {

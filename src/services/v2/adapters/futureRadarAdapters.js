@@ -1,13 +1,16 @@
 /**
  * VELLIA LICITAÇÕES V2 — ADAPTADORES DE CONTRATAÇÕES FUTURAS (FASE 4)
- * Endpoints descobertos nos OpenAPIs oficiais 3.1.0 e validados em 2026-11-30:
- *  - PNCP Contratos:     GET https://pncp.gov.br/api/consulta/v1/contratos              [200 OK, CORS *, tamanhoPagina >= 10]
- *  - PNCP Atas (ARP):    GET https://pncp.gov.br/api/consulta/v1/atas                   [200 OK, CORS *, tamanhoPagina >= 10]
- *  - Compras.gov.br ARP: GET https://dadosabertos.compras.gov.br/modulo-arp/1.2_consultarARP_FimVigencia [200 OK, server-only, tamanhoPagina >= 10]
- *  - PNCP PCA:           GET https://pncp.gov.br/api/consulta/v1/pca/atualizacao        [OpenAPI oficial; timeout/500 em 2026-11-30 -> degradado + fluxo manual]
+ * Endpoints descobertos nos OpenAPIs oficiais 3.1.0 e validados ao vivo (2026-11-30 e 2026-12-07):
+ *  - PNCP Contratos:           GET https://pncp.gov.br/api/consulta/v1/contratos                                  [200 OK, CORS *, tamanhoPagina >= 10]
+ *  - PNCP Atas (ARP):          GET https://pncp.gov.br/api/consulta/v1/atas                                       [200 OK, CORS *, tamanhoPagina >= 10]
+ *  - Compras.gov.br ARP:       GET https://dadosabertos.compras.gov.br/modulo-arp/1.2_consultarARP_FimVigencia    [200 OK, server-only, 48.160 atas em 07/12/2026]
+ *  - Compras.gov.br Contratos: GET https://dadosabertos.compras.gov.br/modulo-contratos/1.2_consultarContratos_FimVigencia [200 OK com codigoOrgao*, server-only]
+ *  - Compras.gov.br PGC/PCA:   GET https://dadosabertos.compras.gov.br/modulo-pgc/2_consultarPgcDetalheCatalogo   [200 OK com tipo=Servico + grupo CATSER, server-only]
+ *                              GET https://dadosabertos.compras.gov.br/modulo-pgc/1_consultarPgcDetalhe           [200 OK com orgao=CNPJ 14 dígitos, server-only]
+ *  - PNCP PCA:                 GET https://pncp.gov.br/api/consulta/v1/pca/atualizacao                            [OpenAPI oficial; instável -> fallback manual + PGC Compras.gov.br]
  *
- * Endpoints listados no Swagger do Compras.gov.br mas que retornaram HTTP 404 no gateway real
- * (NÃO ativados): /modulo-contratos/1.2_consultarContratos_FimVigencia e /modulo-pgc/1_consultarPgcDetalhe.
+ * Módulo legado (/modulo-legado/1_consultarLicitacao e 3_consultarPregoes) validado em 2026-12-07:
+ * retorna HTTP 200 com totalRegistros=0 em 2026 (migração concluída para Lei 14.133) -> não ativado.
  */
 
 import { normalizeDigits } from '../provenanceService.js';
@@ -679,6 +682,394 @@ export function createPncpPcaAdapter(options = {}) {
 
     async fetchDetails(externalId) {
       return { externalId, sourceId: 'source-pncp', entityType: FUTURE_ENTITY_TYPE.PCA };
+    }
+  };
+}
+
+/**
+ * Órgãos federais / Nordeste validados ao vivo em 2026-12-07 em
+ * GET /modulo-contratos/1.2_consultarContratos_FimVigencia (HTTP 200, alta aderência ambiental/saneamento).
+ */
+export const COMPRASGOV_STRATEGIC_CONTRACT_ORGS = Object.freeze([
+  { codigoOrgao: '39252', shortName: 'DNIT', uf: 'BR', priority: 'P1' },
+  { codigoOrgao: '44205', shortName: 'ANA', uf: 'BR', priority: 'P1' },
+  { codigoOrgao: '44207', shortName: 'ICMBio', uf: 'BR', priority: 'P1' },
+  { codigoOrgao: '44000', shortName: 'MMA', uf: 'BR', priority: 'P1' },
+  { codigoOrgao: '36211', shortName: 'FUNASA', uf: 'BR', priority: 'P1' },
+  { codigoOrgao: '22204', shortName: 'DNOCS', uf: 'CE', priority: 'P1' },
+  { codigoOrgao: '26242', shortName: 'UFPE', uf: 'PE', priority: 'P1' },
+  { codigoOrgao: '26248', shortName: 'UFRPE', uf: 'PE', priority: 'P2' },
+  { codigoOrgao: '26231', shortName: 'UFAL', uf: 'AL', priority: 'P2' },
+  { codigoOrgao: '26240', shortName: 'UFPB', uf: 'PB', priority: 'P2' },
+  { codigoOrgao: '26233', shortName: 'UFC', uf: 'CE', priority: 'P2' },
+  { codigoOrgao: '26232', shortName: 'UFBA', uf: 'BA', priority: 'P2' },
+  { codigoOrgao: '53000', shortName: 'MIDR', uf: 'BR', priority: 'P2' },
+  { codigoOrgao: '44208', shortName: 'SFB', uf: 'BR', priority: 'P2' },
+  { codigoOrgao: '26443', shortName: 'EBSERH', uf: 'BR', priority: 'P2' }
+]);
+
+/**
+ * Grupos CATSER (tipo=Servico) validados ao vivo em 2026-12-07 em
+ * GET /modulo-pgc/2_consultarPgcDetalheCatalogo (4.657 itens PCA 2026 no Brasil).
+ */
+export const COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS = Object.freeze([
+  { code: 941, name: 'Serviços de esgoto', priority: 'P1' },
+  { code: 942, name: 'Serviços de eliminação de rejeitos', priority: 'P1' },
+  { code: 943, name: 'Serviços de saneamento e serviços similares', priority: 'P1' },
+  { code: 949, name: 'Outros serviços de proteção ambiental n.c.p.', priority: 'P1' },
+  { code: 835, name: 'Serviços científicos e outros serviços técnicos', priority: 'P1' },
+  { code: 833, name: 'Serviços de engenharia', priority: 'P2' }
+]);
+
+/**
+ * 5. ADAPTADOR OFICIAL COMPRAS.GOV.BR CONTRATOS VINCENDOS (server-only)
+ * GET /modulo-contratos/1.2_consultarContratos_FimVigencia — VALIDADO 200 OK em 2026-12-07.
+ * Requer `codigoOrgao` (ex.: '39252' DNIT, '44205' ANA, '26242' UFPE), `dataVigenciaFinalMin` e `dataVigenciaFinalMax`.
+ */
+export function createComprasGovContractsAdapter(options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const baseUrl = (options.baseUrl || 'https://dadosabertos.compras.gov.br').replace(/\/+$/, '');
+
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.contratoExcluido === true || raw.dataHoraExclusao) return null;
+
+    const pncpCtrl = String(raw.numeroControlePncpContrato || '').trim();
+    const uasg = String(raw.codigoUnidadeGestora || raw.codigoUnidadeRealizadoraCompra || '').trim();
+    const numeroContrato = String(raw.numeroContrato || '').trim();
+    const externalId = pncpCtrl || (uasg && numeroContrato ? `CGOV-${uasg}-${numeroContrato}` : String(raw.idCompra || '').trim());
+    const objectText = String(raw.objeto || '').trim();
+    if (!externalId || !objectText) return null;
+
+    const startCheck = sanitizeValidIsoDate(raw.dataVigenciaInicial);
+    const endCheck = sanitizeValidIsoDate(raw.dataVigenciaFinal);
+    const initialVal = parsePositiveNumberOrNull(raw.valorGlobal);
+    const accVal = parsePositiveNumberOrNull(raw.valorAcumulado);
+    const currentVal = accVal ?? initialVal;
+
+    const hasAmendmentHint =
+      accVal !== null && initialVal !== null && Math.abs(accVal - initialVal) > 0.01;
+
+    const orgCode = String(raw.codigoOrgao || '').trim();
+    const orgMeta = COMPRASGOV_STRATEGIC_CONTRACT_ORGS.find((o) => o.codigoOrgao === orgCode);
+    const buyerName = String(raw.nomeOrgao || raw.nomeUnidadeGestora || 'Órgão Federal').trim();
+    const supplierNi = normalizeDigits(raw.niFornecedor);
+
+    const officialUrl = pncpCtrl
+      ? `https://pncp.gov.br/app/contratos?q=${encodeURIComponent(pncpCtrl)}`
+      : 'https://dadosabertos.compras.gov.br/swagger-ui/index.html';
+
+    return {
+      id: `CTR-CGOV-${externalId.replace(/[^a-zA-Z0-9_-]+/g, '-')}`,
+      entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+      sourceId: 'source-comprasgov',
+      externalId,
+      pncpPurchaseId: raw.numeroControlePncpCompra || null,
+      pncpAtaId: null,
+      codigoOrgao: orgCode || null,
+      uasg: uasg || null,
+      buyerName,
+      buyerCnpj: null,
+      uf: orgMeta?.uf || 'BR',
+      city: String(raw.nomeUnidadeGestora || 'Nacional').trim(),
+      contractNumber: numeroContrato || externalId,
+      categoryName: raw.nomeCategoria ? String(raw.nomeCategoria).trim() : null,
+      modalityName: raw.nomeModalidadeCompra ? String(raw.nomeModalidadeCompra).trim() : null,
+      object: objectText,
+      winnerSupplierName: raw.nomeRazaoSocialFornecedor ? String(raw.nomeRazaoSocialFornecedor).trim() : null,
+      winnerSupplierNi: supplierNi || null,
+      startDate: startCheck.isoDate,
+      endDate: endCheck.isoDate,
+      originalEndDate: endCheck.isoDate,
+      initialValue: initialVal,
+      currentValue: currentVal,
+      accumulatedValue: accVal,
+      knownValue: currentVal,
+      valueStatus: currentVal !== null ? VALUE_STATUS.CONTRATADO : VALUE_STATUS.NAO_INFORMADO,
+      amendmentsCount: hasAmendmentHint ? 1 : 0,
+      amendmentsHistory: [],
+      lifecycleStatus: FUTURE_LIFECYCLE.PREVISTO,
+      officialUrl,
+      warnings: [startCheck.warning, endCheck.warning].filter(Boolean),
+      rawPayload: raw
+    };
+  }
+
+  return {
+    id: 'adapter-comprasgov-contracts-v1',
+    sourceId: 'source-comprasgov',
+    entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+    executionMode: 'server_only',
+    normalize,
+
+    async healthCheck(ctx = {}) {
+      const res = await fetchImpl(`${baseUrl}/v3/api-docs`, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+      return { ok: res.ok, status: res.status };
+    },
+
+    async discover(cursorIn = null, ctx = {}) {
+      const parsed = cursorIn ? JSON.parse(String(cursorIn)) : {};
+      const codigoOrgao = String(ctx.codigoOrgao ?? parsed.codigoOrgao ?? '').trim();
+      if (!codigoOrgao) {
+        throw new Error('codigoOrgao obrigatório para consultar Contratos no Compras.gov.br (ex.: "39252").');
+      }
+
+      const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const minDate = formatIsoDateYmd(ctx.dataVigenciaFinalMin || parsed.dataVigenciaFinalMin || now);
+      const future = new Date(now.getTime() + (Number(ctx.horizonDays) || 180) * 86400000);
+      const maxDate = formatIsoDateYmd(ctx.dataVigenciaFinalMax || parsed.dataVigenciaFinalMax || future);
+      const pagina = Math.max(1, Number(ctx.pagina ?? parsed.pagina ?? 1));
+      const tamanhoPagina = Math.min(500, Math.max(10, Number(ctx.tamanhoPagina ?? 10)));
+
+      const params = new URLSearchParams({
+        pagina: String(pagina),
+        tamanhoPagina: String(tamanhoPagina),
+        codigoOrgao,
+        dataVigenciaFinalMin: minDate,
+        dataVigenciaFinalMax: maxDate
+      });
+      if (ctx.codigoCategoria) params.set('codigoCategoria', String(ctx.codigoCategoria).trim());
+      if (ctx.codigoUnidadeGestora) params.set('codigoUnidadeGestora', String(ctx.codigoUnidadeGestora).trim());
+
+      const url = `${baseUrl}/modulo-contratos/1.2_consultarContratos_FimVigencia?${params.toString()}`;
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+
+      if (res.status === 204) {
+        return {
+          items: [],
+          nextCursor: JSON.stringify({ codigoOrgao, dataVigenciaFinalMin: minDate, dataVigenciaFinalMax: maxDate, pagina: 1, hasMore: false }),
+          warnings: ['HTTP 204 No Content: sem contratos a vencer para o órgão na janela.'],
+          stats: { totalRead: 0, rejectedCount: 0 }
+        };
+      }
+      if (!res.ok) {
+        throw buildHttpError(res.status, `Compras.gov.br Contratos retornou HTTP ${res.status}`, res);
+      }
+
+      const json = await res.json();
+      const rawRows = Array.isArray(json?.resultado) ? json.resultado : [];
+      const items = [];
+      let rejectedCount = 0;
+      for (const r of rawRows) {
+        const norm = normalize(r);
+        if (norm) items.push(norm);
+        else rejectedCount += 1;
+      }
+
+      const paginasRestantes = Number(json?.paginasRestantes ?? 0);
+      return {
+        items,
+        nextCursor: JSON.stringify({
+          codigoOrgao,
+          dataVigenciaFinalMin: minDate,
+          dataVigenciaFinalMax: maxDate,
+          pagina: paginasRestantes > 0 ? pagina + 1 : 1,
+          paginasRestantes,
+          hasMore: paginasRestantes > 0
+        }),
+        warnings: items.flatMap((i) => i.warnings || []),
+        stats: { totalRead: rawRows.length, rejectedCount },
+        meta: { url, httpStatus: res.status, totalRegistros: Number(json?.totalRegistros ?? rawRows.length) }
+      };
+    },
+
+    async fetchDetails(externalId) {
+      return { externalId, sourceId: 'source-comprasgov', entityType: FUTURE_ENTITY_TYPE.CONTRATO };
+    }
+  };
+}
+
+/**
+ * 6. ADAPTADOR OFICIAL COMPRAS.GOV.BR PGC / PCA (server-only)
+ * Validado 200 OK em 2026-12-07 nos 2 endpoints oficiais:
+ *  - mode='catalog' (padrão): GET /modulo-pgc/2_consultarPgcDetalheCatalogo (anoPcaProjetoCompra*, tipo='Servico'|'Material', codigo*=grupo CATSER)
+ *  - mode='org':              GET /modulo-pgc/1_consultarPgcDetalhe (orgao*=CNPJ 14 dígitos, anoPcaProjetoCompra*)
+ */
+export function createComprasGovPgcAdapter(options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const baseUrl = (options.baseUrl || 'https://dadosabertos.compras.gov.br').replace(/\/+$/, '');
+
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    const cnpj = normalizeDigits(raw.orgao);
+    const uasg = String(raw.codigoUasg || '').trim();
+    const ano = Number(raw.anoPcaProjetoCompra || raw.anoArtefato) || null;
+    const artefato = String(raw.numeroArtefato ?? '').trim();
+    const ordemDfd = String(raw.ordemDfd ?? '').trim();
+    const itemPncp = String(raw.numeroItemPncp ?? raw.codigoItemCatalogo ?? '').trim();
+
+    const objectText = String(
+      raw.descricaoObjetoDfd ||
+      raw.descricaoProjetoCompra ||
+      raw.tituloProjetoCompra ||
+      raw.descricaoItemCatalogo ||
+      ''
+    ).trim();
+
+    if (!objectText || (!cnpj && !uasg)) return null;
+
+    const externalId = [
+      'CGOV-PCA',
+      ano || 'NA',
+      cnpj || 'NOCNPJ',
+      uasg || 'NOUASG',
+      artefato || '0',
+      ordemDfd || '0',
+      itemPncp || '0'
+    ].join('-');
+
+    const plannedCheck = sanitizeValidIsoDate(
+      raw.dataPrevistaFormalizacaoDemanda || raw.dataFimProcessoCompra || raw.dataInicioProcessoCompra
+    );
+    const estVal = parsePositiveNumberOrNull(raw.valorTotalItem ?? raw.valorUnitarioItem);
+    const buyerName = String(raw.nomeUasg || (cnpj ? `Órgão CNPJ ${cnpj}` : 'Órgão Federal')).trim();
+    const groupName = raw.nomeGrupoServico ? String(raw.nomeGrupoServico).trim() : null;
+    const officialUrl =
+      cnpj && ano
+        ? `https://pncp.gov.br/app/pca/${cnpj}/${ano}`
+        : 'https://pncp.gov.br/app/pca';
+
+    return {
+      id: `PCA-${externalId.replace(/[^a-zA-Z0-9_-]+/g, '-')}`,
+      entityType: FUTURE_ENTITY_TYPE.PCA,
+      sourceId: 'source-comprasgov',
+      externalId,
+      buyerName,
+      buyerCnpj: cnpj || null,
+      uasg: uasg || null,
+      uf: 'BR',
+      city: 'Nacional',
+      pcaYear: ano,
+      itemNumber: itemPncp || ordemDfd || null,
+      itemType: raw.tipoItem || null,
+      catserGroupCode: raw.codigoGrupoServico ?? null,
+      catserGroupName: groupName,
+      object: objectText,
+      plannedDate: plannedCheck.isoDate,
+      endDate: plannedCheck.isoDate,
+      estimatedValue: estVal,
+      knownValue: estVal,
+      valueStatus: estVal !== null ? VALUE_STATUS.ESTIMADO : VALUE_STATUS.NAO_INFORMADO,
+      lifecycleStatus: FUTURE_LIFECYCLE.PREVISTO,
+      officialUrl,
+      notes: groupName ? `Grupo CATSER ${raw.codigoGrupoServico || ''}: ${groupName}`.trim() : null,
+      warnings: [plannedCheck.warning].filter(Boolean),
+      rawPayload: raw
+    };
+  }
+
+  return {
+    id: 'adapter-comprasgov-pgc-v1',
+    sourceId: 'source-comprasgov',
+    entityType: FUTURE_ENTITY_TYPE.PCA,
+    executionMode: 'server_only',
+    normalize,
+
+    async healthCheck(ctx = {}) {
+      const res = await fetchImpl(`${baseUrl}/v3/api-docs`, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+      return { ok: res.ok, status: res.status };
+    },
+
+    async discover(cursorIn = null, ctx = {}) {
+      const parsed = cursorIn ? JSON.parse(String(cursorIn)) : {};
+      const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const mode = ctx.orgaoCnpj || ctx.orgao || parsed.mode === 'org' ? 'org' : (ctx.mode || 'catalog');
+      const ano = Number(ctx.anoPcaProjetoCompra ?? ctx.ano ?? parsed.ano ?? now.getUTCFullYear());
+      const pagina = Math.max(1, Number(ctx.pagina ?? parsed.pagina ?? 1));
+      const tamanhoPagina = Math.min(500, Math.max(10, Number(ctx.tamanhoPagina ?? 10)));
+
+      let url;
+      let cursorBase;
+
+      if (mode === 'org') {
+        const orgaoCnpj = normalizeDigits(ctx.orgaoCnpj || ctx.orgao || parsed.orgaoCnpj);
+        if (orgaoCnpj.length !== 14) {
+          throw new Error('PGC modo "org" exige CNPJ de 14 dígitos do órgão (ex.: "04892707000100").');
+        }
+        const params = new URLSearchParams({
+          pagina: String(pagina),
+          tamanhoPagina: String(tamanhoPagina),
+          orgao: orgaoCnpj,
+          anoPcaProjetoCompra: String(ano)
+        });
+        if (ctx.codigoUasg) params.set('codigoUasg', String(ctx.codigoUasg).trim());
+        url = `${baseUrl}/modulo-pgc/1_consultarPgcDetalhe?${params.toString()}`;
+        cursorBase = { mode: 'org', orgaoCnpj, ano };
+      } else {
+        const tipo = ctx.tipo === 'Material' ? 'Material' : 'Servico';
+        const codigo = Number(ctx.codigo ?? ctx.catserGroupCode ?? parsed.codigo ?? 941);
+        if (!Number.isFinite(codigo) || codigo <= 0) {
+          throw new Error('PGC modo "catalog" exige código numérico de grupo CATSER/classe (ex.: 941).');
+        }
+        const params = new URLSearchParams({
+          pagina: String(pagina),
+          tamanhoPagina: String(tamanhoPagina),
+          anoPcaProjetoCompra: String(ano),
+          tipo,
+          codigo: String(codigo)
+        });
+        url = `${baseUrl}/modulo-pgc/2_consultarPgcDetalheCatalogo?${params.toString()}`;
+        cursorBase = { mode: 'catalog', tipo, codigo, ano };
+      }
+
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+
+      if (res.status === 204) {
+        return {
+          items: [],
+          nextCursor: JSON.stringify({ ...cursorBase, pagina: 1, hasMore: false }),
+          warnings: ['HTTP 204 No Content: sem itens de PCA/PGC para o filtro consultado.'],
+          stats: { totalRead: 0, rejectedCount: 0 }
+        };
+      }
+      if (!res.ok) {
+        throw buildHttpError(res.status, `Compras.gov.br PGC/PCA retornou HTTP ${res.status}`, res);
+      }
+
+      const json = await res.json();
+      const rawRows = Array.isArray(json?.resultado) ? json.resultado : [];
+      const items = [];
+      let rejectedCount = 0;
+      for (const r of rawRows) {
+        const norm = normalize(r);
+        if (norm) items.push(norm);
+        else rejectedCount += 1;
+      }
+
+      const paginasRestantes = Number(json?.paginasRestantes ?? 0);
+      return {
+        items,
+        nextCursor: JSON.stringify({
+          ...cursorBase,
+          pagina: paginasRestantes > 0 ? pagina + 1 : 1,
+          paginasRestantes,
+          hasMore: paginasRestantes > 0
+        }),
+        warnings: items.flatMap((i) => i.warnings || []),
+        stats: { totalRead: rawRows.length, rejectedCount },
+        meta: { url, httpStatus: res.status, totalRegistros: Number(json?.totalRegistros ?? rawRows.length) }
+      };
+    },
+
+    async fetchDetails(externalId) {
+      return { externalId, sourceId: 'source-comprasgov', entityType: FUTURE_ENTITY_TYPE.PCA };
     }
   };
 }

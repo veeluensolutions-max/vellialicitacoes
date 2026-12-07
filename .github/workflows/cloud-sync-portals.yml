@@ -17,9 +17,13 @@ on:
         required: false
         default: '3'
       include_future_arp:
-        description: 'Consultar Atas ARP futuras no Compras.gov.br (true/false)'
+        description: 'Consultar Radar Futuro (ARP, Contratos e PCA/PGC) no Compras.gov.br (true/false)'
         required: false
         default: 'true'
+      cgov_modalidades:
+        description: 'Modalidades SIASG no Compras.gov.br (5=Pregão, 3=Concorrência, 6=Dispensa)'
+        required: false
+        default: '5,3,6'
 
 permissions:
   contents: read
@@ -50,6 +54,7 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SWEEP_MAX_PER_QUERY: '8'
           SWEEP_LOOKBACK_DAYS: ${{ inputs.lookback_days || '3' }}
+          SWEEP_CGOV_MODALIDADES: ${{ inputs.cgov_modalidades || '5,3,6' }}
           SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud

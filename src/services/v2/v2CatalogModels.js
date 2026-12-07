@@ -149,8 +149,8 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     scheduleCron: '0 10,15,20 * * *',
     scheduleIntervalMinutes: 300,
     isActive: true,
-    termsCheckedAt: '2026-11-28T14:22:39Z',
-    termsNotes: 'Validado em 2026-11-28 via OpenAPI oficial (HTTP 200), /modulo-contratacoes/1_consultarContratacoes_PNCP_14133 (HTTP 200) e 1.1_..._Id (HTTP 200). CORS ausente: executa apenas no robô server-side.'
+    termsCheckedAt: '2026-12-07T11:35:00Z',
+    termsNotes: 'Validado em 2026-12-07 (OpenAPI 3.1.0, HTTP 200): /modulo-contratacoes/1_consultarContratacoes_PNCP_14133 (SIASG mod 5=Pregão Eletrônico, 3=Concorrência, 6=Dispensa, 7=Inexigibilidade + filtro objetoCompra), /modulo-arp/1.2_consultarARP_FimVigencia (HTTP 200), /modulo-contratos/1.2_consultarContratos_FimVigencia (HTTP 200 com codigoOrgao), /modulo-pgc/1_consultarPgcDetalhe (CNPJ 14d) e 2_consultarPgcDetalheCatalogo (tipo=Servico + CATSER 941/942/943/949/835/833). Módulo legado retornou total=0 em 2026 (não ativado). CORS ausente: executa apenas no robô server-side.'
   },
   {
     id: 'source-pe-integrado',
@@ -859,8 +859,8 @@ export function buildIdempotentCatalogSeed({ allToValidate = false } = {}) {
     const isValidated = !allToValidate && VALIDATED_PUBLIC_SOURCE_IDS.includes(src.id);
     const status = allToValidate
       ? (src.sourceType === 'private_platform' && src.status === SOURCE_STATUS.DISPONIVEL_MANUALMENTE
-          ? SOURCE_STATUS.DISPONIVEL_MANUALMENTE
-          : SOURCE_STATUS.A_VALIDAR)
+        ? SOURCE_STATUS.DISPONIVEL_MANUALMENTE
+        : SOURCE_STATUS.A_VALIDAR)
       : isValidated
         ? SOURCE_STATUS.ATIVA
         : src.status;

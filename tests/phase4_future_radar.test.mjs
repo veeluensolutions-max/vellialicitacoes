@@ -20,8 +20,17 @@ import {
   createPncpContractsAdapter,
   createPncpAtasAdapter,
   createComprasGovArpAdapter,
+  createComprasGovContractsAdapter,
+  createComprasGovPgcAdapter,
+  COMPRASGOV_STRATEGIC_CONTRACT_ORGS,
+  COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS,
   createPncpPcaAdapter
 } from '../src/services/v2/adapters/futureRadarAdapters.js';
+import {
+  createComprasGovOfficialAdapter,
+  COMPRASGOV_SIASG_MODALIDADES,
+  COMPRASGOV_DEFAULT_ACTIVE_MODALIDADES
+} from '../src/services/v2/adapters/comprasGovOfficialAdapter.js';
 
 import {
   FutureRadarService,
@@ -206,4 +215,178 @@ test('Vínculo revisável com edital aberto e serviço inicia vazio (zero dados 
   const unlinked = svc.rejectOpportunityLink(created.id, 'San Nascimento');
   assert.equal(unlinked.linkStatus, 'rejected');
   assert.equal(unlinked.linkedOpportunityId, null);
+});
+
+test('Compras.gov.br Contratos (1.2_consultarContratos_FimVigencia): normaliza payload real, detecta aditivo e descarta excluídos', async () => {
+  const seenUrls = [];
+  const adapter = createComprasGovContractsAdapter({
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      if (String(url).includes('codigoOrgao=44000')) {
+        return mockResp(204, null);
+      }
+      return mockResp(200, {
+        totalRegistros: 2,
+        paginasRestantes: 1,
+        resultado: [
+          {
+            codigoOrgao: '39252',
+            nomeOrgao: 'DEPTO. NAC. DE INFRA-ESTRUTURA DE TRANSPORTES',
+            codigoUnidadeGestora: '393003',
+            nomeUnidadeGestora: 'DEPART.NAC.INFRA ESTRUTURA TRANSPORTES.',
+            numeroContrato: '00726/2013',
+            nomeModalidadeCompra: 'Pregão',
+            nomeCategoria: 'Serviços de Engenharia',
+            niFornecedor: '92930643000152',
+            nomeRazaoSocialFornecedor: 'ECOPLAN ENGENHARIA LTDA',
+            objeto: 'Monitoramento ambiental e gestão de efluentes na BR-101/PE.',
+            dataVigenciaInicial: '2022-08-22T00:00:00',
+            dataVigenciaFinal: '2027-04-27T00:00:00',
+            valorGlobal: 500000,
+            valorAcumulado: 950000.5,
+            numeroControlePncpContrato: null,
+            idCompra: '39300305001752013',
+            contratoExcluido: false
+          },
+          {
+            codigoOrgao: '39252',
+            codigoUnidadeGestora: '393003',
+            numeroContrato: '00999/2020',
+            objeto: 'Contrato excluído deve ser ignorado',
+            contratoExcluido: true
+          }
+        ]
+      });
+    }
+  });
+
+  assert.equal(adapter.executionMode, 'server_only');
+  assert.ok(COMPRASGOV_STRATEGIC_CONTRACT_ORGS.length >= 10);
+  await assert.rejects(() => adapter.discover(null, {}), /codigoOrgao obrigatório/i);
+
+  const res = await adapter.discover(null, { codigoOrgao: '39252', horizonDays: 180, tamanhoPagina: 20 });
+  assert.equal(res.items.length, 1);
+  assert.equal(res.stats.rejectedCount, 1);
+  assert.equal(res.items[0].entityType, FUTURE_ENTITY_TYPE.CONTRATO);
+  assert.equal(res.items[0].sourceId, 'source-comprasgov');
+  assert.equal(res.items[0].externalId, 'CGOV-393003-00726/2013');
+  assert.equal(res.items[0].initialValue, 500000);
+  assert.equal(res.items[0].currentValue, 950000.5);
+  assert.equal(res.items[0].amendmentsCount, 1);
+  assert.equal(res.items[0].endDate, '2027-04-27');
+  assert.ok(seenUrls[0].includes('/modulo-contratos/1.2_consultarContratos_FimVigencia'));
+  assert.ok(seenUrls[0].includes('codigoOrgao=39252'));
+
+  const empty204 = await adapter.discover(null, { codigoOrgao: '44000' });
+  assert.equal(empty204.items.length, 0);
+});
+
+test('Compras.gov.br PGC/PCA: suporta modo catalog (CATSER tipo=Servico) e modo org (CNPJ 14 dígitos)', async () => {
+  const seenUrls = [];
+  const adapter = createComprasGovPgcAdapter({
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      return mockResp(200, {
+        totalRegistros: 1,
+        paginasRestantes: 0,
+        resultado: [
+          {
+            codigoUasg: '393003',
+            nomeUasg: 'DEPARTAMENTO NACIONAL INFRAEST.DE TRANSPORTES',
+            orgao: '04892707000100',
+            numeroArtefato: 517,
+            anoArtefato: 2026,
+            ordemDfd: 7,
+            numeroItemPncp: 821,
+            tipoItem: 'S',
+            codigoGrupoServico: 941,
+            nomeGrupoServico: 'SERVIÇOS DE ESGOTO',
+            descricaoObjetoDfd: 'Prestação de serviços de operação e automonitoramento de estação de tratamento de esgoto.',
+            dataPrevistaFormalizacaoDemanda: '2026-12-31T00:00:00',
+            valorTotalItem: 420000,
+            anoPcaProjetoCompra: 2026
+          }
+        ]
+      });
+    }
+  });
+
+  assert.ok(COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS.some((g) => g.code === 941));
+
+  const catRes = await adapter.discover(null, { mode: 'catalog', anoPcaProjetoCompra: 2026, tipo: 'Servico', codigo: 941 });
+  assert.equal(catRes.items.length, 1);
+  assert.equal(catRes.items[0].entityType, FUTURE_ENTITY_TYPE.PCA);
+  assert.equal(catRes.items[0].externalId, 'CGOV-PCA-2026-04892707000100-393003-517-7-821');
+  assert.equal(catRes.items[0].estimatedValue, 420000);
+  assert.equal(catRes.items[0].plannedDate, '2026-12-31');
+  assert.ok(seenUrls[0].includes('/modulo-pgc/2_consultarPgcDetalheCatalogo'));
+  assert.ok(seenUrls[0].includes('tipo=Servico'));
+  assert.ok(seenUrls[0].includes('codigo=941'));
+
+  const orgRes = await adapter.discover(null, { mode: 'org', orgaoCnpj: '04.892.707/0001-00', anoPcaProjetoCompra: 2026 });
+  assert.equal(orgRes.items.length, 1);
+  assert.ok(seenUrls[1].includes('/modulo-pgc/1_consultarPgcDetalhe'));
+  assert.ok(seenUrls[1].includes('orgao=04892707000100'));
+
+  await assert.rejects(
+    () => adapter.discover(null, { mode: 'org', orgaoCnpj: '39252', anoPcaProjetoCompra: 2026 }),
+    /CNPJ de 14 dígitos/i
+  );
+});
+
+test('Compras.gov.br SIASG modalidades: diferencia mod=5 (Pregão), mod=3 (Concorrência) e mod=6 (Dispensa) + filtros oficiais', async () => {
+  assert.equal(COMPRASGOV_SIASG_MODALIDADES.CONCORRENCIA_ELETRONICA, 3);
+  assert.equal(COMPRASGOV_SIASG_MODALIDADES.PREGAO_ELETRONICO, 5);
+  assert.equal(COMPRASGOV_SIASG_MODALIDADES.DISPENSA, 6);
+  assert.deepEqual([...COMPRASGOV_DEFAULT_ACTIVE_MODALIDADES], [5, 3, 6]);
+
+  let capturedUrl = '';
+  const adp = createComprasGovOfficialAdapter({
+    fetchImpl: async (url) => {
+      capturedUrl = String(url);
+      return mockResp(200, {
+        totalRegistros: 2,
+        paginasRestantes: 0,
+        resultado: [
+          {
+            idCompra: '111',
+            numeroControlePNCP: '04892707000100-1-000001/2026',
+            orgaoEntidadeCnpj: '04892707000100',
+            orgaoEntidadeRazaoSocial: 'DNIT',
+            codigoModalidade: 5,
+            modalidadeNome: 'Pregão - Eletrônico',
+            objetoCompra: 'Monitoramento de ruído ambiental e qualidade do ar.',
+            dataPublicacaoPncp: '2026-12-05T10:00:00',
+            contratacaoExcluida: false
+          },
+          {
+            idCompra: '222',
+            numeroControlePNCP: '04892707000100-1-000002/2026',
+            orgaoEntidadeCnpj: '04892707000100',
+            orgaoEntidadeRazaoSocial: 'DNIT',
+            codigoModalidade: 6,
+            modalidadeNome: '',
+            objetoCompra: 'Análise de efluentes laboratoriais.',
+            dataPublicacaoPncp: '2026-12-05T10:00:00',
+            contratacaoExcluida: false
+          }
+        ]
+      });
+    }
+  });
+
+  const res = await adp.discover(null, {
+    dataPublicacaoPncpInicial: '2026-12-01',
+    dataPublicacaoPncpFinal: '2026-12-07',
+    codigoModalidade: 5,
+    codigoOrgao: '39252',
+    objetoCompra: 'saneamento',
+    contratacaoExcluida: false
+  });
+  assert.ok(capturedUrl.includes('codigoModalidade=5'));
+  assert.ok(capturedUrl.includes('codigoOrgao=39252'));
+  assert.ok(capturedUrl.includes('objetoCompra=saneamento'));
+  assert.ok(capturedUrl.includes('contratacaoExcluida=false'));
+  assert.equal(res.items[0].kind, 'EDITAL');
+  assert.equal(res.items[1].kind, 'DISPENSA');
 });
