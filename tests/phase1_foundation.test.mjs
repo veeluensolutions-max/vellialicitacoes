@@ -51,17 +51,21 @@ import { BuyerCatalogService } from '../src/services/v2/buyerCatalogService.js';
 // 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
 // ============================================================================
 
-test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br e Dados Abertos PB) estão ativas; nenhum candidato é marcado ativo', () => {
+test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br, Dados Abertos PB e TCE-PE) estão ativas; nenhum candidato é marcado ativo', () => {
   const activeSources = CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.ATIVA);
   const activeIds = activeSources.map((s) => s.id).sort();
-  assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb']);
+  assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-pe']);
 
   // Todos os candidatos (Onda 1 auditados, Onda 2, demais Estaduais NE e Plataformas Privadas B2B)
   // devem permanecer a_validar ou disponivel_manualmente com isActive === false
   const nonValidated = CANONICAL_V2_SOURCES.filter(
-    (s) => s.id !== 'source-pncp' && s.id !== 'source-comprasgov' && s.id !== 'source-portal-estadual-pb'
+    (s) =>
+      s.id !== 'source-pncp' &&
+      s.id !== 'source-comprasgov' &&
+      s.id !== 'source-portal-estadual-pb' &&
+      s.id !== 'source-tce-pe'
   );
-  assert.equal(CANONICAL_V2_SOURCES.length, 32);
+  assert.equal(CANONICAL_V2_SOURCES.length, 33);
   assert.equal(nonValidated.length, 29);
   for (const cand of nonValidated) {
     assert.notEqual(cand.status, SOURCE_STATUS.ATIVA, `Candidato não validado não pode ser ativo: ${cand.id}`);

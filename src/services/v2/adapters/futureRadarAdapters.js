@@ -11,6 +11,7 @@
  *  - Dados Abertos PB (CODATA): GET https://api.dados.pb.gov.br/api/v1/compras/contratos                            [200 OK, Swagger 2.0, server-only, 282 contratos CAGEPA em 2026]
  *                               GET https://api.dados.pb.gov.br/api/v1/compras/ata_registro_preco                   [200 OK, server-only, 2.387 ARPs em 2026]
  *                               GET https://api.dados.pb.gov.br/api/v1/compras/plano_anual_contratacao              [200 OK, server-only, 4.214 itens SERVICO em 2026]
+ *  - TCE-PE (RemessaTCEPE):     GET https://sistemas.tcepe.tc.br/DadosAbertos/Remessa_InstrumentoJuridico!json      [200 OK, ISO-8859-1, server-only, 381 instrumentos 2026 + 223 de 2025 na COMPESA]
  *
  * Módulo legado (/modulo-legado/1_consultarLicitacao e 3_consultarPregoes) validado em 2026-12-07:
  * retorna HTTP 200 com totalRegistros=0 em 2026 (migração concluída para Lei 14.133) -> não ativado.
@@ -24,6 +25,11 @@ import {
   isDadosPbEmptyNotFoundResponse,
   parsePbJsonListField
 } from './dadosPbOfficialAdapter.js';
+import {
+  TCE_PE_OFFICIAL_CONFIG,
+  lookupTcePeUnitMeta,
+  parseTcePeJsonResponse
+} from './tcePeOfficialAdapter.js';
 import { VALUE_STATUS } from '../v2CatalogModels.js';
 
 export const FUTURE_ENTITY_TYPE = Object.freeze({
@@ -1579,6 +1585,208 @@ export function createDadosPbPcaAdapter(options = {}) {
         externalId,
         sourceId: DADOS_PB_OFFICIAL_CONFIG.sourceId,
         entityType: FUTURE_ENTITY_TYPE.PCA
+      };
+    }
+  };
+}
+
+/**
+ * 10. ADAPTADOR OFICIAL TCE-PE — INSTRUMENTOS JURÍDICOS / CONTRATOS E ARPs (server-only, ISO-8859-1)
+ * Validado 200 OK em 2026-12-07: GET /Remessa_InstrumentoJuridico!json
+ * - Separa automaticamente ARPs (tipoInstrumentoJuridicoNome com "Ata"/"ARP") de Contratos.
+ * - DataFimVigencia e ValorGlobalAtualizado já refletem aditivos/termos registrados no TCE-PE.
+ */
+export function createTcePeInstrumentsAdapter(options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const baseUrl = (options.baseUrl || TCE_PE_OFFICIAL_CONFIG.baseUrl).replace(/\/+$/, '');
+
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    const ijId = String(raw.instrumentoJuridicoId || '').trim();
+    const objectText = String(raw.Objeto || '').trim();
+    if (!ijId || !objectText) return null;
+
+    const ujId = String(raw.unidadeJurisdicionadaId || '').trim();
+    const unitMeta = lookupTcePeUnitMeta(ujId);
+    const buyerName = String(
+      raw.unidadeJurisdicionadaNome || unitMeta?.name || 'Órgão Público de Pernambuco'
+    ).trim();
+    const buyerCnpj = normalizeDigits(unitMeta?.cnpj || '') || null;
+    const city = unitMeta?.city || 'Pernambuco';
+
+    const tipoNome = String(raw.tipoInstrumentoJuridicoNome || '').trim();
+    const isAta =
+      !/^contrato\b/i.test(tipoNome) &&
+      (/\bata\b|registro de pre[cç]o/i.test(tipoNome) || /\barp\b/i.test(tipoNome));
+    const startCheck = sanitizeValidIsoDate(raw.DataInicioVigencia || raw.DataAssinatura);
+    const endCheck = sanitizeValidIsoDate(raw.DataFimVigencia);
+    const currentVal = parsePositiveNumberOrNull(raw.ValorGlobalAtualizado);
+    const ano = Number(raw.Ano) || null;
+    const num = String(raw.Numero || '').trim();
+    const displayNum = num && ano ? `${num}/${ano}` : num || ijId;
+    const estagio = String(raw.estagioInstrumentoJuridicoNome || '').toLowerCase();
+    const canceled = estagio.includes('rescind') || estagio.includes('anul') || estagio.includes('cancel');
+    const ended = estagio.includes('conclu') || estagio.includes('fim de vig');
+    const officialUrl = `${baseUrl}${TCE_PE_OFFICIAL_CONFIG.instrumentoHtmlPath}?instrumentoJuridicoId=${encodeURIComponent(ijId)}`;
+    const safeToken = ijId.replace(/[^a-zA-Z0-9_-]+/g, '-');
+
+    if (isAta) {
+      return {
+        id: `ATA-TCEPE-${safeToken}`,
+        entityType: FUTURE_ENTITY_TYPE.ATA,
+        sourceId: TCE_PE_OFFICIAL_CONFIG.sourceId,
+        externalId: `TCEPE-IJ-${ijId}`,
+        pncpPurchaseId: null,
+        buyerName,
+        buyerCnpj,
+        uf: 'PE',
+        city,
+        ataNumber: displayNum,
+        ataYear: ano,
+        object: objectText,
+        supplierName: null,
+        winnerSupplierName: null,
+        startDate: startCheck.isoDate,
+        endDate: endCheck.isoDate,
+        totalValue: currentVal,
+        knownValue: currentVal,
+        valueStatus: currentVal !== null ? VALUE_STATUS.CONTRATADO : VALUE_STATUS.NAO_INFORMADO,
+        allowsAdhesion: null,
+        canceled,
+        lifecycleStatus: canceled
+          ? FUTURE_LIFECYCLE.CANCELADO
+          : ended
+            ? FUTURE_LIFECYCLE.ENCERRADO
+            : FUTURE_LIFECYCLE.PREVISTO,
+        officialUrl,
+        warnings: [startCheck.warning, endCheck.warning].filter(Boolean),
+        rawPayload: raw
+      };
+    }
+
+    return {
+      id: `CTR-TCEPE-${safeToken}`,
+      entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+      sourceId: TCE_PE_OFFICIAL_CONFIG.sourceId,
+      externalId: `TCEPE-IJ-${ijId}`,
+      pncpPurchaseId: null,
+      pncpAtaId: null,
+      codigoOrgao: raw.unidadeJurisdicionadaCodigoTCE || unitMeta?.codigoTce || null,
+      buyerName,
+      buyerCnpj,
+      uf: 'PE',
+      city,
+      contractNumber: displayNum,
+      categoryName: tipoNome || null,
+      object: objectText,
+      winnerSupplierName: null,
+      winnerSupplierNi: null,
+      startDate: startCheck.isoDate,
+      endDate: endCheck.isoDate,
+      originalEndDate: endCheck.isoDate,
+      initialValue: currentVal,
+      currentValue: currentVal,
+      accumulatedValue: currentVal,
+      knownValue: currentVal,
+      valueStatus: currentVal !== null ? VALUE_STATUS.CONTRATADO : VALUE_STATUS.NAO_INFORMADO,
+      amendmentsCount: 0,
+      amendmentsHistory: [],
+      lifecycleStatus: canceled
+        ? FUTURE_LIFECYCLE.CANCELADO
+        : ended
+          ? FUTURE_LIFECYCLE.ENCERRADO
+          : FUTURE_LIFECYCLE.PREVISTO,
+      officialUrl,
+      warnings: [startCheck.warning, endCheck.warning].filter(Boolean),
+      rawPayload: raw
+    };
+  }
+
+  return {
+    id: 'adapter-tce-pe-instruments-v1',
+    sourceId: TCE_PE_OFFICIAL_CONFIG.sourceId,
+    entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+    executionMode: 'server_only',
+    normalize,
+
+    async healthCheck(ctx = {}) {
+      const res = await fetchImpl(`${baseUrl}${TCE_PE_OFFICIAL_CONFIG.healthPath}`, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+      return { ok: res.ok, status: res.status };
+    },
+
+    async discover(cursorIn = null, ctx = {}) {
+      const parsed = cursorIn ? JSON.parse(String(cursorIn)) : {};
+      const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const ano = Number(ctx.Ano ?? ctx.ano ?? parsed.ano ?? now.getUTCFullYear());
+      const ujId = String(ctx.unidadeJurisdicionadaId ?? parsed.unidadeJurisdicionadaId ?? '').trim();
+      const estagioId =
+        ctx.estagioInstrumentoJuridicoId !== undefined
+          ? ctx.estagioInstrumentoJuridicoId
+          : TCE_PE_OFFICIAL_CONFIG.openInstrumentStageId;
+
+      const params = new URLSearchParams({ Ano: String(ano) });
+      if (ujId) params.set('unidadeJurisdicionadaId', ujId);
+      if (estagioId !== null && estagioId !== undefined && String(estagioId).trim()) {
+        params.set('estagioInstrumentoJuridicoId', String(estagioId).trim());
+      }
+
+      const url = `${baseUrl}${TCE_PE_OFFICIAL_CONFIG.instrumentosPath}?${params.toString()}`;
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+
+      if (res.status === 204) {
+        return {
+          items: [],
+          nextCursor: JSON.stringify({ ano, unidadeJurisdicionadaId: ujId || null, hasMore: false }),
+          warnings: ['HTTP 204 No Content: sem instrumentos jurídicos TCE-PE para o filtro.'],
+          stats: { totalRead: 0, rejectedCount: 0 }
+        };
+      }
+      if (!res.ok) {
+        throw buildHttpError(res.status, `TCE-PE Remessa_InstrumentoJuridico retornou HTTP ${res.status}`, res);
+      }
+
+      const json = await parseTcePeJsonResponse(res);
+      const rawRows = Array.isArray(json?.resposta?.conteudo) ? json.resposta.conteudo : [];
+      const items = [];
+      let rejectedCount = 0;
+      for (const r of rawRows) {
+        const norm = normalize(r);
+        if (norm) items.push(norm);
+        else rejectedCount += 1;
+      }
+
+      return {
+        items,
+        nextCursor: JSON.stringify({
+          ano,
+          unidadeJurisdicionadaId: ujId || null,
+          estagioInstrumentoJuridicoId: estagioId,
+          hasMore: false
+        }),
+        warnings: items.flatMap((i) => i.warnings || []),
+        stats: { totalRead: rawRows.length, rejectedCount },
+        meta: {
+          url,
+          httpStatus: res.status,
+          totalRegistros: Number(json?.resposta?.tamanhoResultado ?? rawRows.length)
+        }
+      };
+    },
+
+    async fetchDetails(externalId) {
+      return {
+        externalId,
+        sourceId: TCE_PE_OFFICIAL_CONFIG.sourceId,
+        entityType: FUTURE_ENTITY_TYPE.CONTRATO
       };
     }
   };

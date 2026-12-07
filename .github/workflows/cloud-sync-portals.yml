@@ -28,6 +28,10 @@ on:
         description: 'Consultar API oficial Dados Abertos PB / CODATA (true/false)'
         required: false
         default: 'true'
+      include_tce_pe:
+        description: 'Consultar API oficial TCE-PE RemessaTCEPE — COMPESA/SUAPE/PE (true/false)'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -38,7 +42,7 @@ concurrency:
 
 jobs:
   sync-portals-supabase:
-    name: Varredura Oficial V2 (PNCP + Compras.gov.br + Dados Abertos PB) -> Supabase
+    name: Varredura Oficial V2 (PNCP + Compras.gov.br + Dados Abertos PB + TCE-PE) -> Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -60,6 +64,7 @@ jobs:
           SWEEP_LOOKBACK_DAYS: ${{ inputs.lookback_days || '3' }}
           SWEEP_CGOV_MODALIDADES: ${{ inputs.cgov_modalidades || '5,3,6' }}
           SWEEP_ENABLE_DADOS_PB: ${{ inputs.include_dados_pb || 'true' }}
+          SWEEP_ENABLE_TCE_PE: ${{ inputs.include_tce_pe || 'true' }}
           SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud

@@ -153,6 +153,12 @@ export function matchesSourceFilter(rawSource, filterSource) {
   ) {
     return true;
   }
+  if (
+    b === 'source-tce-pe' &&
+    (a.includes('tce-pe') || a.includes('tcepe') || a.includes('remessatcepe') || a.includes('tome conta'))
+  ) {
+    return true;
+  }
   return a.includes(b.replace(/^source-/, ''));
 }
 

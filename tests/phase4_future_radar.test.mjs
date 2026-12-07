@@ -28,6 +28,7 @@ import {
   createDadosPbContractsAdapter,
   createDadosPbAtasAdapter,
   createDadosPbPcaAdapter,
+  createTcePeInstrumentsAdapter,
   createPncpPcaAdapter
 } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import {
@@ -511,4 +512,71 @@ test('Dados Abertos PB Radar Futuro: Contratos (CAGEPA, higiene LGPD), ARPs e PC
   assert.equal(pcaRes.items[0].buyerCnpj, '02221962000104');
   assert.equal(pcaRes.items[0].plannedDate, '2027-06-30');
   assert.equal(pcaRes.items[0].estimatedValue, 420000);
+});
+
+test('TCE-PE Radar Futuro (Remessa_InstrumentoJuridico): separa Contratos e ARPs com decodificação ISO-8859-1 e CNPJ da UJ', async () => {
+  const latin1Buffer = (str) => Uint8Array.from([...str].map((ch) => ch.charCodeAt(0) & 0xff)).buffer;
+  const payload = JSON.stringify({
+    resposta: {
+      status: 'OK',
+      tamanhoResultado: '2',
+      conteudo: [
+        {
+          instrumentoJuridicoId: '991001',
+          unidadeJurisdicionadaId: '802',
+          unidadeJurisdicionadaCodigoTCE: '999026',
+          unidadeJurisdicionadaNome: 'Companhia Pernambucana de Saneamento',
+          Numero: '269002',
+          Ano: '2026',
+          tipoInstrumentoJuridicoNome: 'Contrato com PC / ARP',
+          estagioInstrumentoJuridicoNome: 'Em execução',
+          DataAssinatura: '2026-02-02',
+          DataInicioVigencia: '2026-02-02',
+          DataFimVigencia: '2027-02-02',
+          ValorGlobalAtualizado: '1108000.0000',
+          Objeto: 'REQUALIFICAÇÃO DA ETA E ETEF EM SÃO CAETANO PARA VAZÃO NOMINAL DE 90 L/s'
+        },
+        {
+          instrumentoJuridicoId: '991002',
+          unidadeJurisdicionadaId: '802',
+          unidadeJurisdicionadaCodigoTCE: '999026',
+          unidadeJurisdicionadaNome: 'Companhia Pernambucana de Saneamento',
+          Numero: '001',
+          Ano: '2025',
+          tipoInstrumentoJuridicoNome: 'Ata de Registro de Preço - ARP (UG Gerenciadora)',
+          estagioInstrumentoJuridicoNome: 'Em execução',
+          DataInicioVigencia: '2025-01-06',
+          DataFimVigencia: '2027-01-06',
+          ValorGlobalAtualizado: '527228.0000',
+          Objeto: 'REGISTRO DE PREÇOS PARA SERVIÇOS DE HIDROJATEAMENTO E LIMPEZA DE ESGOTO'
+        }
+      ]
+    }
+  });
+
+  const adapter = createTcePeInstrumentsAdapter({
+    fetchImpl: async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json;charset=ISO-8859-1' : null) },
+      async arrayBuffer() {
+        return latin1Buffer(payload);
+      }
+    })
+  });
+
+  const res = await adapter.discover(null, { Ano: 2026, unidadeJurisdicionadaId: '802' });
+  assert.equal(res.items.length, 2);
+
+  assert.equal(res.items[0].entityType, FUTURE_ENTITY_TYPE.CONTRATO);
+  assert.equal(res.items[0].sourceId, 'source-tce-pe');
+  assert.equal(res.items[0].buyerCnpj, '09769035000164');
+  assert.equal(res.items[0].endDate, '2027-02-02');
+  assert.equal(res.items[0].currentValue, 1108000);
+  assert.ok(res.items[0].object.includes('REQUALIFICAÇÃO DA ETA'));
+
+  assert.equal(res.items[1].entityType, FUTURE_ENTITY_TYPE.ATA);
+  assert.equal(res.items[1].ataNumber, '001/2025');
+  assert.equal(res.items[1].endDate, '2027-01-06');
+  assert.equal(res.items[1].totalValue, 527228);
 });

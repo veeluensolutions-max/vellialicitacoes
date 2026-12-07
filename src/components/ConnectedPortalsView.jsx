@@ -260,6 +260,14 @@ export default function ConnectedPortalsView({
           (o.url || '').toLowerCase().includes('centraldecompras.pb.gov')
       ).length;
     }
+    if (id === 'source-tce-pe') {
+      return opportunities.filter(
+        (o) =>
+          o.sourceId === 'source-tce-pe' ||
+          (o.portal || '').toLowerCase().includes('tce-pe') ||
+          (o.url || '').toLowerCase().includes('tcepe.tc.br')
+      ).length;
+    }
     return 0;
   };
 

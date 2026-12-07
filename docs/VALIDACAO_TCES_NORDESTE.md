@@ -36,21 +36,21 @@
   - **`GET /compras/plano_anual_contratacao?ano=2026`** (`HTTP 200`, **`89 ms`**): **`16.069` itens de PCA 2026**.
   - **`GET /compras/itens_contratacoes?ano=2026`**: itens detalhados com filtro `descricao`.
 
-### 2.2 🥈 TCE-PE — Dados Abertos (`https://sistemas.tcepe.tc.br/DadosAbertos`)
+### 2.2 🥇 TCE-PE — Dados Abertos / Grupo `RemessaTCEPE` (`https://sistemas.tcepe.tc.br/DadosAbertos`) — **Integrado**
 - **Domínios alternativos:** `sistemas.tcepe.tc.br` (`395 ms`) e `sistemas.tce.pe.gov.br` (`497 ms`), ambos `HTTP 200` com TLS válido.
-- **Execução:** `server_only` (sem `CORS`). `robots.txt`: `HTTP 404` (sem restrição).
-- **Tabelas de apoio (`HTTP 200`):** `ModalidadeLicitacao!json` (`55`, `395 ms`), `SituacaoLicitacao!json` (`10`, `400 ms`), `UnidadesJurisdicionadas!json` (**`1.817` unidades**, `436 ms`, `Estado + 185 municípios`).
-- **Alvos estratégicos P1 mapeados em `Contratos!json?AnoContrato=2026` (`224–777 ms`):**
-  - Total geral PE 2026: **`30.805` contratos** (`1.792 ms`, `limiteResultado: 100000`).
-  - **COMPESA (`UG=802`, `CODIGOTCE=999026`):** `145` contratos (`316 ms`, ex.: `05/03/2026 a 05/03/2027`).
-  - **SUAPE (`UG=1041`, `CODIGOTCE=999265`):** `75` contratos (`308 ms`).
-  - **Copergás (`UG=801`):** `74` contratos (`368 ms`).
-  - **Porto do Recife (`UG=809`, `CODIGOTCE=999033`):** `2` contratos (`340 ms`).
-  - **Recife (`Municipio=Recife&Esfera=M`):** `663` contratos (`777 ms`; *distribuídos entre secretarias/autarquias, não na UG `493`*).
-  - **Ipojuca (`UG=293`):** `487` contratos (`249 ms`); **Cabo de Santo Agostinho (`UG=115`):** `208` (`224 ms`); **Goiana (`UG=253`):** `39` (`263 ms`).
-- **Ressalvas técnicas críticas descobertas ao vivo:**
-  1. Em `Contratos!json`, o campo `Objeto` traz apenas a **categoria macro** (ex.: `"5.000 OUTROS"`), não o texto descritivo do serviço — exige cruzamento com `ContratoItemObjeto!json` ou `LicitacoesDetalhes!json` para qualificação ambiental.
-  2. Em `LicitacoesDetalhes!json?ANOPROCESSO=2026&CODIGOUG=802` (**COMPESA**), o servidor retornou **`HTTP 200` em `11.993 ms`** com **`16.573` registros** (`924` ambientais/saneamento, **`DATAEMISSAOEDITAL` até `2026-12-04`**, e **`LinkArquivo` direto para o PDF oficial do edital no LICON**), mas **ignorou o filtro de ano no lado do servidor** (retornou histórico desde 2021+). Para SUAPE/Ipojuca e `LicitacaoUG!json`, o tempo excedeu `10–12 s`. Requer timeout maior (`25–30 s`) ou validação dos parâmetros exatos de data/item no índice `/DadosAbertos/` antes de rodar em cron.
+- **Execução & Charset:** `server_only` (sem `CORS`), `robots.txt` `HTTP 404` (sem restrição). **Atenção:** o Tomcat retorna **`Content-Type: application/json;charset=ISO-8859-1`** — o adaptador `tcePeOfficialAdapter.js` decodifica bytes em `windows-1252` para preservar 100% da acentuação PT-BR.
+- **Descoberta crítica — Novo grupo `RemessaTCEPE` (substitui o legado LICON):**
+  - **`GET /Remessa_ProcessoContratacao!json`** (`152–879 ms`): aceita `anoContratacao`, `unidadeJurisdicionadaId`, `estagioId=2` (*Em andamento*) e `dataPublicacao=YYYY-MM-DD` (varredura diária de todo PE em ~`200 ms`, ex.: `42` processos em `2026-12-04`, `54` em `2026-12-03`). Campos completos: `objeto` (`5000` chars), `valorGlobal`, `orcamentoSigiloso`, `dataPublicacao`, `dataSessaoAbertura`, `regramentoNome`, `modalidadeNome`, `estagioNome`.
+  - **Estatais P1 sob `Lei Federal nº 13.303/2016` (100% fora do PNCP):**
+    - **COMPESA (`UJ=802`, CNPJ `09.769.035/0001-64`):** **`231` processos em 2026 (`86` em andamento, `18` ambientais/saneamento, `maxPub=2026-12-04`)** em `879 ms`.
+    - **SUAPE (`UJ=1041`, CNPJ `11.448.933/0001-62`):** **`104` processos (`19` em andamento, `6` ambientais/saneamento, `maxPub=2026-12-03`)** em `438 ms`.
+    - **Copergás (`UJ=801`, CNPJ `41.025.313/0001-81`):** **`103` processos (`maxPub=2026-12-04`)** em `152 ms`.
+    - **Porto do Recife (`UJ=809`, CNPJ `04.417.870/0001-11`):** **`6` processos** em `451 ms`.
+  - **Órgãos ambientais/saneamento e polos municipais PE validados:** `CPRH` (`UJ=849`), `SEMAS-PE` (`UJ=1971`), `SRHS-PE` (`UJ=1979`), `SESAN Recife` (`UJ=523`), `EMLURB Recife` (`UJ=1655`), `FMSAN Recife` (`UJ=1659`), `PM Ipojuca` (`264`), `PM Petrolina` (`252`), `PM Caruaru` (`211`), `PM Cabo` (`141`), `PM Goiana` (`75`).
+  - **`GET /Remessa_ProcessoContratacaoDocumento!json`** (`233 ms`): `LinkDownload` direto dos PDFs de edital/anexos.
+  - **`GET /Remessa_ProcessoContratacaoOrcamento!json`** (`2.173 ms`): lotes e itens orçamentários (`MaterialServico`, `ValorUnitario`, `ValorTotal`, `BDI`).
+  - **`GET /Remessa_InstrumentoJuridico!json`** (`559–1.022 ms`, `estagioInstrumentoJuridicoId=2` *Em execução*): **Contratos e ARPs com `Objeto` completo (100% preenchido), `DataFimVigencia` e `ValorGlobalAtualizado` já ajustados com aditivos** — ex.: **COMPESA** `381` instrumentos em 2026 + `223` em 2025; **SUAPE** `68` em 2026.
+- *(Endpoints legados `Contratos!json` [Objeto macro `"5.000 OUTROS"`] e `LicitacoesDetalhes!json` [sem filtro de ano no servidor] não foram usados na rotina periódica em favor do `RemessaTCEPE`.)*
 
 ### 2.3 🥉 TCE-CE — SIM 1.0 (`https://api.tce.ce.gov.br/index.php/sim/1_0`)
 - **`robots.txt`:** `HTTP 200` (`#User-agent: * / #Disallow:` — totalmente liberado). Execução: `server_only` (sem `CORS`).

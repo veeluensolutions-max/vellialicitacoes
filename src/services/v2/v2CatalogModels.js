@@ -161,7 +161,7 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     category: 'PORTAL_ESTADUAL',
     baseUrl: 'https://www.peintegrado.pe.gov.br/portal/',
     docsUrl: 'https://www.peintegrado.pe.gov.br/portal/Pages/CadastroFornecedor.aspx',
-    method: 'Fluxo manual no portal + cobertura de editais Lei 14.133 via PNCP oficial (UF=PE)',
+    method: 'Fluxo manual no portal + cobertura de editais Lei 14.133 via PNCP oficial (UF=PE) e estatais/municípios via TCE-PE',
     status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P1',
     uf: 'PE',
@@ -170,7 +170,30 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     scheduleIntervalMinutes: null,
     isActive: false,
     termsCheckedAt: '2026-11-30T18:43:10Z',
-    termsNotes: 'Auditado em 30/11/2026: portal web HTTP 200 com challenge/CAPTCHA e sem API REST pública para fornecedores. Proibido scraping/bypass; processos Lei 14.133 de PE são cobertos via PNCP oficial + acesso humano.'
+    termsNotes: 'Auditado em 30/11/2026: portal web HTTP 200 com challenge/CAPTCHA e sem API REST pública para fornecedores. Proibido scraping/bypass; processos Lei 14.133 de PE são cobertos via PNCP oficial + TCE-PE + acesso humano.'
+  },
+  {
+    id: 'source-tce-pe',
+    slug: 'tce-pe',
+    name: 'TCE-PE — Dados Abertos (RemessaTCEPE / Tome Conta)',
+    shortName: 'TCE-PE',
+    sourceType: 'public_api',
+    category: 'PORTAL_ESTADUAL',
+    baseUrl: 'https://sistemas.tcepe.tc.br/DadosAbertos',
+    docsUrl: 'https://sistemas.tcepe.tc.br/DadosAbertos/',
+    openApiUrl: null,
+    method: 'API pública oficial REST !json (RemessaTCEPE, ISO-8859-1, sem API Key, execução server-side por ausência de CORS)',
+    executionMode: 'server_only',
+    corsAllowed: false,
+    status: SOURCE_STATUS.ATIVA,
+    priority: 'P1',
+    uf: 'PE',
+    esfera: 'ALL',
+    scheduleCron: '0 10,15,20 * * *',
+    scheduleIntervalMinutes: 300,
+    isActive: true,
+    termsCheckedAt: '2026-12-07T17:02:00Z',
+    termsNotes: 'Validado ao vivo em 07/12/2026 (https://sistemas.tcepe.tc.br/DadosAbertos/, HTTP 200, ISO-8859-1): Remessa_ProcessoContratacao!json (estagioId=2 Em andamento + dataPublicacao diária para todo PE), Remessa_ProcessoContratacaoDocumento!json (LinkDownload do edital), Remessa_ProcessoContratacaoOrcamento!json e Remessa_InstrumentoJuridico!json (Contratos e ARPs em execução com Objeto completo e DataFimVigencia atualizada). Cobre estatais Lei 13.303 fora do PNCP: COMPESA (UJ=802, 231 processos / 86 em andamento / 381 contratos 2026), SUAPE (UJ=1041, 104 / 19 / 68), Copergás (UJ=801, 103), Porto do Recife (UJ=809, 6), CPRH, SEMAS, SRHS, SESAN, EMLURB e 185 municípios PE. CORS ausente: executa apenas no robô server-side.'
   },
   {
     id: 'source-portal-compras-publicas',
@@ -757,7 +780,7 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
  * Catálogo inicial canônico de COMPRADORES & ALVOS (separado de fontes/conectores)
  */
 export const CANONICAL_V2_BUYERS = Object.freeze([
-  { id: 'buyer-compesa', slug: 'compesa', legalName: 'Companhia Pernambucana de Saneamento', tradeName: 'COMPESA', groupName: 'Estado de Pernambuco', segment: 'SANEAMENTO_PUBLICO', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://servicos.compesa.com.br/licitacoes-e-contratos/', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-pe-integrado', 'source-licitacoes-e-bb'], notes: '1ª onda V2 — validar URL oficial, cadastro e cruzamento PNCP.' },
+  { id: 'buyer-compesa', slug: 'compesa', legalName: 'Companhia Pernambucana de Saneamento', tradeName: 'COMPESA', groupName: 'Estado de Pernambuco', segment: 'SANEAMENTO_PUBLICO', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://servicos.compesa.com.br/licitacoes-e-contratos/', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-pe-integrado', 'source-licitacoes-e-bb'], notes: '1ª onda V2 — cobertura direta Lei 13.303 via TCE-PE RemessaTCEPE (UJ=802, CNPJ 09.769.035/0001-64).' },
   { id: 'buyer-embasa', slug: 'embasa', legalName: 'Empresa Baiana de Águas e Saneamento S.A.', tradeName: 'EMBASA', groupName: 'Estado da Bahia', segment: 'SANEAMENTO_PUBLICO', city: 'Salvador', uf: 'BA', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-licitacoes-e-bb'], notes: 'Saneamento P1 Nordeste.' },
   { id: 'buyer-cagece', slug: 'cagece', legalName: 'Companhia de Água e Esgoto do Ceará', tradeName: 'CAGECE', groupName: 'Estado do Ceará', segment: 'SANEAMENTO_PUBLICO', city: 'Fortaleza', uf: 'CE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Saneamento P1 Nordeste.' },
   { id: 'buyer-casal', slug: 'casal', legalName: 'Companhia de Saneamento de Alagoas', tradeName: 'CASAL', groupName: 'Estado de Alagoas', segment: 'SANEAMENTO_PUBLICO', city: 'Maceió', uf: 'AL', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp'], notes: 'Saneamento P1 Nordeste.' },
@@ -778,8 +801,8 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-igua', slug: 'igua', legalName: 'Iguá Saneamento S.A.', tradeName: 'Iguá Saneamento', groupName: 'Grupo Iguá', segment: 'SANEAMENTO_PRIVADO', city: 'Nacional', uf: 'BR', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.igua.com.br/fornecedores', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 — homologação de fornecedor e convites autorizados.' },
   { id: 'buyer-transpetro', slug: 'transpetro', legalName: 'Petrobras Transporte S.A.', tradeName: 'Transpetro', groupName: 'Grupo Petrobras', segment: 'ENERGIA_GAS', city: 'Rio de Janeiro / Suape', uf: 'BR', esfera: 'E', priority: 'P1', officialUrl: 'https://transpetro.com.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-petronect'], notes: '1ª onda V2 — emissões, ruído, NR-13, NR-20 e efluentes.' },
   { id: 'buyer-neoenergia', slug: 'neoenergia', legalName: 'Neoenergia S.A.', tradeName: 'Neoenergia', groupName: 'Grupo Iberdrola', segment: 'ENERGIA_GAS', city: 'Recife / Salvador / Natal', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply'], notes: '1ª onda V2 — confirmar canal atual (referência inicial: Websupply).' },
-  { id: 'buyer-suape', slug: 'suape', legalName: 'Suape — Complexo Industrial Portuário Governador Eraldo Gueiros', tradeName: 'SUAPE', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Ipojuca', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.suape.pe.gov.br/pt/transparencia/licitacoes-contratos-e-fornecedores', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-pe-integrado', 'source-licitacoes-e-bb'], notes: '1ª onda V2 — licitações próprias, PE-Integrado e Licitações-e BB.' },
-  { id: 'buyer-porto-recife', slug: 'porto-do-recife', legalName: 'Porto do Recife S.A.', tradeName: 'Porto do Recife', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.portodorecife.pe.gov.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-pe-integrado'], notes: '1ª onda V2 — monitoramento ambiental, ruído e efluentes.' },
+  { id: 'buyer-suape', slug: 'suape', legalName: 'Suape — Complexo Industrial Portuário Governador Eraldo Gueiros', tradeName: 'SUAPE', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Ipojuca', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.suape.pe.gov.br/pt/transparencia/licitacoes-contratos-e-fornecedores', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-pe-integrado', 'source-licitacoes-e-bb'], notes: '1ª onda V2 — cobertura direta Lei 13.303 via TCE-PE RemessaTCEPE (UJ=1041, CNPJ 11.448.933/0001-62).' },
+  { id: 'buyer-porto-recife', slug: 'porto-do-recife', legalName: 'Porto do Recife S.A.', tradeName: 'Porto do Recife', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.portodorecife.pe.gov.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-pe-integrado'], notes: '1ª onda V2 — monitoramento ambiental via TCE-PE RemessaTCEPE (UJ=809, CNPJ 04.417.870/0001-11).' },
   { id: 'buyer-prefeituras-saaes', slug: 'prefeituras-saaes', legalName: 'Prefeituras Municipais & SAAEs (Cobertura PNCP)', tradeName: 'Prefeituras & SAAEs', groupName: 'Municípios Brasileiros', segment: 'PREFEITURA_SAAE', city: 'Nacional (5.570 municípios)', uf: 'BR', esfera: 'M', priority: 'P1', officialUrl: 'https://pncp.gov.br/app/editais', supplierStatus: 'nao_aplicavel', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-compras-publicas', 'source-bll-compras', 'source-bnc-compras', 'source-licitanet', 'source-licitar-digital'], notes: 'Municípios específicos podem ser cadastrados como compradores individuais vinculados ao PNCP e plataformas municipais.' },
 
   // --- SANEAMENTO PÚBLICO ADICIONAL (SEÇÃO 3) ---
@@ -805,7 +828,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-tbg', slug: 'tbg-gas', legalName: 'Transportadora Brasileira Gasoduto Bolívia-Brasil S.A.', tradeName: 'TBG', groupName: 'TBG / Grupo Petrobras', segment: 'ENERGIA_GAS', city: 'Rio de Janeiro / Sul-Sudeste', uf: 'RJ', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-petronect'], notes: 'Seção 4 — confirmar uso de Petronect ou canal próprio.' },
   { id: 'buyer-engie', slug: 'engie-brasil', legalName: 'ENGIE Brasil Energia S.A.', tradeName: 'ENGIE', groupName: 'Grupo ENGIE', segment: 'ENERGIA_GAS', city: 'Nordeste / Nacional', uf: 'BR', esfera: 'PRIV', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — geração e transmissão; mapear portal oficial de fornecedores.' },
   { id: 'buyer-termopernambuco', slug: 'termopernambuco', legalName: 'Termopernambuco S.A.', tradeName: 'Termopernambuco', groupName: 'Grupo Neoenergia / Iberdrola', segment: 'ENERGIA_GAS', city: 'Ipojuca (Suape)', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply'], notes: 'Seção 4 — usina termelétrica em Suape/PE (emissões, isocinética, ruído, efluentes).' },
-  { id: 'buyer-copergas', slug: 'copergas', legalName: 'Companhia Pernambucana de Gás', tradeName: 'Copergás', groupName: 'Estado de Pernambuco / Mitsui / Commit', segment: 'ENERGIA_GAS', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-licitacoes-e-bb'], notes: 'Seção 4 — distribuidora estadual de gás em PE; validar canal de licitações.' },
+  { id: 'buyer-copergas', slug: 'copergas', legalName: 'Companhia Pernambucana de Gás', tradeName: 'Copergás', groupName: 'Estado de Pernambuco / Mitsui / Commit', segment: 'ENERGIA_GAS', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-licitacoes-e-bb'], notes: 'Seção 4 — cobertura direta Lei 13.303 via TCE-PE RemessaTCEPE (UJ=801, CNPJ 41.025.313/0001-81).' },
   { id: 'buyer-equatorial', slug: 'equatorial-energia', legalName: 'Equatorial Energia S.A.', tradeName: 'Equatorial', groupName: 'Grupo Equatorial', segment: 'ENERGIA_GAS', city: 'Nordeste / Norte / Sul', uf: 'AL', esfera: 'PRIV', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — distribuidoras em AL, PI, MA, PA, RS e GO; validar portal de fornecedores.' },
   { id: 'buyer-energisa', slug: 'energisa', legalName: 'Energisa S.A.', tradeName: 'Energisa', groupName: 'Grupo Energisa', segment: 'ENERGIA_GAS', city: 'João Pessoa / Aracaju / Nacional', uf: 'PB', esfera: 'PRIV', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — concessionárias de energia (PB, SE, MG e demais UFs); validar canal.' },
 
@@ -848,7 +871,8 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
 export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
   'source-pncp',
   'source-comprasgov',
-  'source-portal-estadual-pb'
+  'source-portal-estadual-pb',
+  'source-tce-pe'
 ]);
 
 /**

@@ -34,6 +34,11 @@ import {
   createDadosPbOfficialAdapter,
   parsePncpEditaisUrl
 } from '../src/services/v2/adapters/dadosPbOfficialAdapter.js';
+import {
+  createTcePeOfficialAdapter,
+  decodeTcePeResponseText,
+  TCE_PE_STRATEGIC_UNITS
+} from '../src/services/v2/adapters/tcePeOfficialAdapter.js';
 import { matchesSourceFilter } from '../src/services/v2/commercialPipelineService.js';
 import {
   runPublicIngestionPipeline,
@@ -78,7 +83,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   const seedB = buildIdempotentCatalogSeed({ allToValidate: true });
 
   assert.deepEqual(seedA, seedB, 'Seed deve ser 100% determinístico e idempotente');
-  assert.equal(seedA.sources.length, 32);
+  assert.equal(seedA.sources.length, 33);
   assert.equal(seedA.buyers.length, 74);
   assert.equal(
     seedA.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA || s.isActive).length,
@@ -87,10 +92,10 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br e Dados Abertos PB ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB e TCE-PE ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
-  assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb']);
+  assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-pe']);
 
   const auditedManualIds = [
     'source-pe-integrado',
@@ -687,4 +692,160 @@ test('Dados Abertos PB (CODATA): contrato V2, Swagger 2.0, dedup 1:1 via urlPncp
   assert.equal(matchesSourceFilter('Compras PB', 'source-portal-estadual-pb'), true);
   assert.equal(matchesSourceFilter('API Oficial Dados Abertos PB (CODATA)', 'source-portal-estadual-pb'), true);
   assert.equal(matchesSourceFilter('PNCP', 'source-portal-estadual-pb'), false);
+});
+
+test('TCE-PE (RemessaTCEPE): contrato V2, decodificação ISO-8859-1, COMPESA/SUAPE Lei 13.303, orçamento sigiloso e sanitização de documentos', async () => {
+  assert.ok(TCE_PE_STRATEGIC_UNITS.some((u) => u.ujId === '802' && u.cnpj === '09769035000164'));
+  assert.ok(TCE_PE_STRATEGIC_UNITS.some((u) => u.ujId === '1041' && u.cnpj === '11448933000162'));
+
+  // Simula resposta binária ISO-8859-1 real do Tomcat do TCE-PE (bytes Latin-1 com Ç, Ã, Ó, º)
+  const latin1Buffer = (str) => Uint8Array.from([...str].map((ch) => ch.charCodeAt(0) & 0xff)).buffer;
+  const mockLatin1Res = (obj, status = 200) => {
+    const raw = JSON.stringify(obj);
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json;charset=ISO-8859-1' : null) },
+      async arrayBuffer() {
+        return latin1Buffer(raw);
+      },
+      async text() {
+        return raw;
+      }
+    };
+  };
+
+  const decoded = await decodeTcePeResponseText(
+    mockLatin1Res({ msg: 'ESTAÇÃO DE TRATAMENTO DE ESGOTO - Lei nº 13.303' })
+  );
+  assert.ok(decoded.includes('ESTAÇÃO DE TRATAMENTO DE ESGOTO - Lei nº 13.303'));
+
+  const fetchImpl = async (url) => {
+    if (url.includes('SituacaoLicitacao!json')) {
+      return mockLatin1Res({ resposta: { status: 'OK', conteudo: [{ Codigo: '1', Nome: 'Ativa' }] } });
+    }
+    if (url.includes('Remessa_ProcessoContratacaoDocumento!json')) {
+      return mockLatin1Res({
+        resposta: {
+          status: 'OK',
+          conteudo: [
+            {
+              documentoContratacaoId: '60388601',
+              tipoDocumentoNome: 'Edital',
+              nomeArquivo: 'EDITAL_ETE.pdf',
+              documentoSigiloso: '0',
+              LinkDownload: 'http://sistemas.tce.pe.gov.br/audinArquivos/licon/remessaTCEPE/edital.pdf'
+            },
+            {
+              documentoContratacaoId: '999',
+              tipoDocumentoNome: 'XSS',
+              nomeArquivo: 'evil.html',
+              LinkDownload: 'javascript:alert(1)'
+            }
+          ]
+        }
+      });
+    }
+    if (url.includes('processoContratacaoId=60119694')) {
+      return mockLatin1Res({
+        resposta: {
+          status: 'OK',
+          conteudo: [
+            {
+              processoContratacaoId: '60119694',
+              unidadeJurisdicionadaId: '1041',
+              unidadeJurisdicionadaNome: 'Suape - Complexo Industrial Portuário',
+              numeroContratacao: '025',
+              anoContratacao: '2026',
+              numeroModalidade: '012',
+              anoModalidade: '2026',
+              modalidadeNome: 'Procedimento de Licitação Próprio - Eletrônico',
+              regramentoNome: 'Lei Federal nº 13.303/2016 (Estatais)',
+              estagioId: '2',
+              estagioNome: 'Em andamento',
+              objeto: 'OPERAÇÃO E MANUTENÇÃO DA ESTAÇÃO DE TRATAMENTO DE ESGOTO (ETE) DE SUAPE',
+              dataPublicacao: '2026-12-03',
+              dataSessaoAbertura: '2026-12-22',
+              orcamentoSigiloso: '1',
+              valorGlobal: null
+            }
+          ]
+        }
+      });
+    }
+    return mockLatin1Res({
+      resposta: {
+        status: 'OK',
+        tamanhoResultado: '2',
+        conteudo: [
+          {
+            processoContratacaoId: '60114263',
+            unidadeJurisdicionadaId: '802',
+            unidadeJurisdicionadaNome: 'Companhia Pernambucana de Saneamento',
+            numeroContratacao: '4025',
+            anoContratacao: '2026',
+            numeroModalidade: '036',
+            anoModalidade: '2026',
+            modalidadeNome: 'Procedimento de Licitação Próprio - Eletrônico',
+            regramentoNome: 'Lei Federal nº 13.303/2016 (Estatais)',
+            estagioId: '2',
+            estagioNome: 'Em andamento',
+            objeto: 'ADEQUAÇÕES CIVIS E MONITORAMENTO DE EFLUENTES EM ESTAÇÃO DE TRATAMENTO',
+            dataPublicacao: '2026-12-04',
+            dataSessaoAbertura: '2026-12-20',
+            orcamentoSigiloso: '0',
+            valorGlobal: '1611625.1700'
+          },
+          {
+            processoContratacaoId: '60119694',
+            unidadeJurisdicionadaId: '1041',
+            unidadeJurisdicionadaNome: 'Suape - Complexo Industrial Portuário',
+            numeroContratacao: '025',
+            anoContratacao: '2026',
+            numeroModalidade: '012',
+            anoModalidade: '2026',
+            modalidadeNome: 'Dispensa de Licitação - Eletrônica',
+            regramentoNome: 'Lei Federal nº 13.303/2016 (Estatais)',
+            estagioId: '2',
+            estagioNome: 'Em andamento',
+            objeto: 'MONITORAMENTO DE RUÍDO AMBIENTAL E QUALIDADE DO AR EM SUAPE',
+            dataPublicacao: '2026-12-03',
+            dataSessaoAbertura: '2026-12-22',
+            orcamentoSigiloso: '1',
+            valorGlobal: null
+          }
+        ]
+      }
+    });
+  };
+
+  const adapter = createTcePeOfficialAdapter({ fetchImpl });
+  assert.equal(validateAdapterContract(adapter).valid, true);
+  assert.equal(adapter.executionMode, 'server_only');
+
+  const health = await adapter.healthCheck();
+  assert.equal(health.ok, true);
+
+  const res = await adapter.discover(null, { anoContratacao: 2026, unidadeJurisdicionadaId: '802', estagioId: 2 });
+  assert.equal(res.items.length, 2);
+  assert.equal(res.items[0].sourceId, 'source-tce-pe');
+  assert.equal(res.items[0].clientCnpj, '09769035000164');
+  assert.equal(res.items[0].isEstatal13303, true);
+  assert.equal(res.items[0].valueStatus, VALUE_STATUS.ESTIMADO);
+  assert.equal(res.items[0].estimatedValueNumber, 1611625.17);
+  assert.ok(res.items[0].object.includes('ESTAÇÃO DE TRATAMENTO'));
+  assert.ok(res.items[0].canonicalKey.startsWith('cnpj:09769035000164:2026:'));
+
+  assert.equal(res.items[1].kind, 'DISPENSA');
+  assert.equal(res.items[1].valueStatus, VALUE_STATUS.SIGILOSO);
+  assert.equal(res.items[1].estimatedValue, 'Orçamento Sigiloso');
+  assert.equal(res.items[1].city, 'Ipojuca');
+
+  const detail = await adapter.fetchDetails('60119694');
+  assert.equal(detail.attachments.length, 1); // bloqueou javascript:alert(1)
+  assert.ok(detail.editalUrl.includes('edital.pdf'));
+
+  assert.equal(matchesSourceFilter('TCE-PE', 'source-tce-pe'), true);
+  assert.equal(matchesSourceFilter('API Oficial TCE-PE Dados Abertos (RemessaTCEPE)', 'source-tce-pe'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-tce-pe'), false);
 });
