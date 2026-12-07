@@ -452,12 +452,16 @@ test('Feature Flags: padrões seguros das Fases 1 a 6 (browserHeavyWorkers=false
   assert.equal(flags.browserHeavyWorkers, false);
   assert.equal(flags.v2CommercialPipeline, false);
   assert.equal(flags.v2DocumentVault, false);
+  assert.equal(flags.v2SupabaseAuth, false);
+  assert.equal(flags.v2SupabaseAuthStrict, false);
   assert.equal(isFeatureEnabled('v2DirectPublicAdapters'), true);
   assert.equal(isFeatureEnabled('v2QualificationEngine'), true);
   assert.equal(isFeatureEnabled('v2FutureRadar'), true);
   assert.equal(isFeatureEnabled('v2PrivateProcurement'), true);
   assert.equal(isFeatureEnabled('v2CommercialPipeline'), false);
   assert.equal(isFeatureEnabled('v2DocumentVault'), false);
+  assert.equal(isFeatureEnabled('v2SupabaseAuth'), false);
+  assert.equal(isFeatureEnabled('v2SupabaseAuthStrict'), false);
 });
 
 test('Regressão: Filtro por Estado (UF) e Região continua íntegro', () => {

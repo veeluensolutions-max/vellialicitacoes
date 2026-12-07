@@ -35,7 +35,13 @@ export const DEFAULT_FEATURE_FLAGS = Object.freeze({
   v2CommercialPipeline: false,
 
   // Cofre de Certidões & Atestados (desativado por padrão em 2026-12-07; reversível via VITE_FF_V2_DOCUMENT_VAULT=true)
-  v2DocumentVault: false
+  v2DocumentVault: false,
+
+  // Cutover Supabase Auth + RBAC (ativar após provisionar contas em auth.users + user_profiles_rbac)
+  v2SupabaseAuth: false,
+
+  // Modo estrito pós-cutover 012: exige sessão JWT Supabase Auth + perfil RBAC ativo (desativa fallback PBKDF2 legado)
+  v2SupabaseAuthStrict: false
 });
 
 const ENV_KEY_MAP = {
@@ -46,7 +52,9 @@ const ENV_KEY_MAP = {
   v2FutureRadar: 'VITE_FF_V2_FUTURE_RADAR',
   v2PrivateProcurement: 'VITE_FF_V2_PRIVATE_PROCUREMENT',
   v2CommercialPipeline: 'VITE_FF_V2_COMMERCIAL_PIPELINE',
-  v2DocumentVault: 'VITE_FF_V2_DOCUMENT_VAULT'
+  v2DocumentVault: 'VITE_FF_V2_DOCUMENT_VAULT',
+  v2SupabaseAuth: 'VITE_FF_V2_SUPABASE_AUTH',
+  v2SupabaseAuthStrict: 'VITE_FF_V2_SUPABASE_AUTH_STRICT'
 };
 
 function parseBoolEnv(raw) {

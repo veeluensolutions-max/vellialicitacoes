@@ -6,6 +6,8 @@
 
 const STORAGE_KEY_CONFIG = 'vellia_supabase_config_v1';
 const STORAGE_KEY_ACCESS_TOKEN = 'vellia_supabase_auth_jwt_v1';
+const STORAGE_KEY_REFRESH_TOKEN = 'vellia_supabase_auth_refresh_v1';
+const STORAGE_KEY_TOKEN_EXPIRY = 'vellia_supabase_auth_exp_v1';
 const DEFAULT_URL = 'https://ffgidusykmmvbhtyzmlf.supabase.co';
 const DEFAULT_ANON_KEY = 'sb_publishable_RAd1LJ2wNKF0RU1QQOolyA_-HDbgmLu';
 
@@ -57,6 +59,8 @@ export class SupabaseClient {
   constructor() {
     this.config = this.loadConfig();
     this.accessToken = this.loadAccessToken();
+    this.refreshToken = this.loadRefreshToken();
+    this.tokenExpiresAt = this.loadTokenExpiresAt();
   }
 
   loadAccessToken() {
@@ -64,6 +68,41 @@ export class SupabaseClient {
       if (typeof window !== 'undefined' && window.sessionStorage && typeof window.sessionStorage.getItem === 'function') {
         const token = window.sessionStorage.getItem(STORAGE_KEY_ACCESS_TOKEN);
         if (token && token.trim()) return token.trim();
+      }
+    } catch {}
+    return null;
+  }
+
+  loadRefreshToken() {
+    try {
+      if (typeof window !== 'undefined') {
+        const fromSession =
+          window.sessionStorage && typeof window.sessionStorage.getItem === 'function'
+            ? window.sessionStorage.getItem(STORAGE_KEY_REFRESH_TOKEN)
+            : null;
+        if (fromSession && fromSession.trim()) return fromSession.trim();
+        const fromLocal =
+          window.localStorage && typeof window.localStorage.getItem === 'function'
+            ? window.localStorage.getItem(STORAGE_KEY_REFRESH_TOKEN)
+            : null;
+        if (fromLocal && fromLocal.trim()) return fromLocal.trim();
+      }
+    } catch {}
+    return null;
+  }
+
+  loadTokenExpiresAt() {
+    try {
+      if (typeof window !== 'undefined') {
+        const raw =
+          (window.sessionStorage && typeof window.sessionStorage.getItem === 'function'
+            ? window.sessionStorage.getItem(STORAGE_KEY_TOKEN_EXPIRY)
+            : null) ||
+          (window.localStorage && typeof window.localStorage.getItem === 'function'
+            ? window.localStorage.getItem(STORAGE_KEY_TOKEN_EXPIRY)
+            : null);
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
       }
     } catch {}
     return null;
@@ -80,12 +119,230 @@ export class SupabaseClient {
     } catch {}
   }
 
+  setAuthSession({ accessToken = null, refreshToken = null, expiresAt = null, rememberMe = true } = {}) {
+    this.setAccessToken(accessToken);
+    const cleanRefresh = typeof refreshToken === 'string' && refreshToken.trim() ? refreshToken.trim() : null;
+    const cleanExp = Number.isFinite(Number(expiresAt)) && Number(expiresAt) > 0 ? Number(expiresAt) : null;
+    this.refreshToken = cleanRefresh;
+    this.tokenExpiresAt = cleanExp;
+
+    try {
+      if (typeof window !== 'undefined') {
+        if (window.sessionStorage) {
+          window.sessionStorage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
+          window.sessionStorage.removeItem(STORAGE_KEY_TOKEN_EXPIRY);
+        }
+        if (window.localStorage) {
+          window.localStorage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
+          window.localStorage.removeItem(STORAGE_KEY_TOKEN_EXPIRY);
+        }
+        const targetStore = rememberMe && window.localStorage ? window.localStorage : window.sessionStorage;
+        if (targetStore) {
+          if (cleanRefresh) targetStore.setItem(STORAGE_KEY_REFRESH_TOKEN, cleanRefresh);
+          if (cleanExp) targetStore.setItem(STORAGE_KEY_TOKEN_EXPIRY, String(cleanExp));
+        }
+      }
+    } catch {}
+  }
+
+  clearAuthSession() {
+    this.setAuthSession({ accessToken: null, refreshToken: null, expiresAt: null });
+  }
+
   clearAccessToken() {
-    this.setAccessToken(null);
+    this.clearAuthSession();
   }
 
   hasAuthenticatedJwt() {
     return Boolean(this.accessToken);
+  }
+
+  getAuthSessionMeta() {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expiresAt = this.tokenExpiresAt;
+    const isExpired = Boolean(expiresAt && nowSec >= expiresAt);
+    const needsRefresh = Boolean(this.refreshToken && (!this.accessToken || !expiresAt || nowSec >= expiresAt - 90));
+    return {
+      hasJwt: Boolean(this.accessToken),
+      hasRefreshToken: Boolean(this.refreshToken),
+      expiresAt,
+      isExpired,
+      needsRefresh
+    };
+  }
+
+  /**
+   * Autenticação oficial Supabase Auth (GoTrue REST) com e-mail e senha.
+   * Nunca confia em user_metadata para RBAC — o perfil autoritativo vem de public.user_profiles_rbac.
+   */
+  async signInWithPassword(email, password, { rememberMe = true, fetchImpl = globalThis.fetch } = {}) {
+    if (!this.isConfigured()) {
+      return { ok: false, status: 0, errorCode: 'not_configured', message: 'Supabase não configurado.' };
+    }
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPass = String(password || '');
+    if (!cleanEmail || !cleanPass) {
+      return { ok: false, status: 400, errorCode: 'missing_credentials', message: 'Informe e-mail e senha.' };
+    }
+
+    try {
+      const res = await fetchImpl(`${this.config.url}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers: {
+          apikey: this.config.anonKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ email: cleanEmail, password: cleanPass })
+      });
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.access_token || !payload?.user?.id) {
+        const rawCode = String(payload?.error_code || payload?.error || '').toLowerCase();
+        const rawMsg = String(payload?.msg || payload?.error_description || payload?.message || res.statusText || '');
+        return {
+          ok: false,
+          status: res.status,
+          errorCode: rawCode || `http_${res.status}`,
+          message: rawMsg || `Falha de autenticação (${res.status}).`
+        };
+      }
+
+      const expiresAt =
+        Number(payload.expires_at) ||
+        (Number(payload.expires_in) ? Math.floor(Date.now() / 1000) + Number(payload.expires_in) : null);
+
+      this.setAuthSession({
+        accessToken: payload.access_token,
+        refreshToken: payload.refresh_token || null,
+        expiresAt,
+        rememberMe
+      });
+
+      return {
+        ok: true,
+        status: res.status,
+        user: payload.user,
+        accessToken: payload.access_token,
+        refreshToken: payload.refresh_token || null,
+        expiresAt
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        errorCode: 'network_error',
+        message: err?.message || 'Erro de rede ao contatar Supabase Auth.'
+      };
+    }
+  }
+
+  /**
+   * Renova access_token JWT usando refresh_token armazenado (rotação oficial GoTrue).
+   */
+  async refreshAuthSession({ rememberMe = true, fetchImpl = globalThis.fetch } = {}) {
+    if (!this.isConfigured() || !this.refreshToken) {
+      return { ok: false, status: 0, errorCode: 'no_refresh_token' };
+    }
+
+    try {
+      const res = await fetchImpl(`${this.config.url}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: {
+          apikey: this.config.anonKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ refresh_token: this.refreshToken })
+      });
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.access_token) {
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          this.clearAuthSession();
+        }
+        return {
+          ok: false,
+          status: res.status,
+          errorCode: String(payload?.error_code || payload?.error || `http_${res.status}`),
+          message: String(payload?.msg || payload?.error_description || res.statusText || '')
+        };
+      }
+
+      const expiresAt =
+        Number(payload.expires_at) ||
+        (Number(payload.expires_in) ? Math.floor(Date.now() / 1000) + Number(payload.expires_in) : null);
+
+      this.setAuthSession({
+        accessToken: payload.access_token,
+        refreshToken: payload.refresh_token || this.refreshToken,
+        expiresAt,
+        rememberMe
+      });
+
+      return {
+        ok: true,
+        status: res.status,
+        user: payload.user || null,
+        accessToken: payload.access_token,
+        expiresAt
+      };
+    } catch (err) {
+      return { ok: false, status: 0, errorCode: 'network_error', message: err?.message || 'Erro de rede.' };
+    }
+  }
+
+  /**
+   * Revoga a sessão ativa no servidor GoTrue (/auth/v1/logout) antes de limpar tokens locais.
+   */
+  async signOutAuth({ fetchImpl = globalThis.fetch } = {}) {
+    const token = this.accessToken;
+    if (this.isConfigured() && token) {
+      try {
+        await fetchImpl(`${this.config.url}/auth/v1/logout`, {
+          method: 'POST',
+          headers: {
+            apikey: this.config.anonKey,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          }
+        });
+      } catch {
+        // Limpa sessão local mesmo se a rede falhar
+      }
+    }
+    this.clearAuthSession();
+    return { ok: true };
+  }
+
+  /**
+   * Lê o perfil RBAC autoritativo do usuário autenticado em public.user_profiles_rbac.
+   * Exige sessão JWT ativa (Authorization: Bearer <access_token>).
+   */
+  async fetchMyRbacProfile(authUserId, { fetchImpl = globalThis.fetch } = {}) {
+    if (!this.isConfigured() || !authUserId || !this.accessToken) {
+      return { ok: false, status: 0, profile: null, reason: 'missing_auth_context' };
+    }
+    try {
+      const qs = new URLSearchParams({
+        auth_user_id: `eq.${String(authUserId)}`,
+        active: 'eq.true',
+        select: 'id,auth_user_id,legacy_user_id,email,full_name,role,company_scope,active',
+        limit: '1'
+      });
+      const res = await fetchImpl(`${this.config.url}/rest/v1/user_profiles_rbac?${qs.toString()}`, {
+        method: 'GET',
+        headers: this.getHeaders()
+      });
+      if (res.status === 404) {
+        return { ok: false, status: 404, profile: null, migrationPending: true };
+      }
+      if (!res.ok) {
+        return { ok: false, status: res.status, profile: null, reason: `http_${res.status}` };
+      }
+      const rows = await res.json();
+      return { ok: true, status: res.status, profile: Array.isArray(rows) ? (rows[0] || null) : null };
+    } catch (err) {
+      return { ok: false, status: 0, profile: null, reason: err?.message || 'network_error' };
+    }
   }
 
   loadConfig() {

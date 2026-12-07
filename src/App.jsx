@@ -77,6 +77,9 @@ export default function App() {
         setCurrentUser(payload.user);
       }
     });
+    if (isFeatureEnabled('v2SupabaseAuth')) {
+      authAccessService.restoreSupabaseSessionIfNeeded().catch(() => {});
+    }
     return () => {
       if (typeof unsubSession === 'function') unsubSession();
     };

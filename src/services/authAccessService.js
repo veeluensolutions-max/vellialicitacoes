@@ -8,6 +8,7 @@ import { supabaseClient } from './cloud/supabaseClient.js';
 import { hashPassword, verifyPassword, isPasswordHash } from './passwordCrypto.js';
 import { recordAuditEvent } from './auditTrailCloudService.js';
 import { computeRbacPermissions, assertAuthorizedAction } from './v2/securityGuardService.js';
+import { isFeatureEnabled } from '../config/featureFlags.js';
 
 const USERS_STORAGE_KEY = 'vellia_access_logins_v1';
 const SESSION_STORAGE_KEY = 'vellia_active_auth_session_v1';
@@ -81,7 +82,7 @@ function resolveBootstrapAdminPassword() {
     if (typeof process !== 'undefined' && process.env?.VITE_BOOTSTRAP_ADMIN_PASSWORD) {
       return String(process.env.VITE_BOOTSTRAP_ADMIN_PASSWORD);
     }
-  } catch {}
+  } catch { }
   return null;
 }
 
@@ -101,8 +102,9 @@ const INITIAL_ADMIN_USER = {
   lastLogin: null
 };
 
-class AuthAccessService {
-  constructor() {
+export class AuthAccessService {
+  constructor(options = {}) {
+    this.client = options.client || supabaseClient;
     this.users = this.loadUsers();
     this.cloudSynced = false;
     this.failedAttempts = new Map();
@@ -169,6 +171,80 @@ class AuthAccessService {
     return [...this.users];
   }
 
+  _mapRbacProfileToSessionUser(profile, fallbackEmail = '') {
+    if (!profile || profile.active === false) return null;
+    const roleMeta = ACCESS_ROLES.find((r) => r.id === profile.role) || ACCESS_ROLES[4];
+    const scopeMeta = COMPANY_ACCESS_SCOPES.find((s) => s.id === profile.company_scope) || COMPANY_ACCESS_SCOPES[0];
+    const email = String(profile.email || fallbackEmail || '').trim().toLowerCase();
+    return {
+      id: profile.legacy_user_id || profile.id || profile.auth_user_id,
+      rbacProfileId: profile.id || null,
+      authUserId: profile.auth_user_id || null,
+      name: String(profile.full_name || email || 'Usuário Vellia').trim(),
+      login: email,
+      role: roleMeta.id,
+      roleLabel: roleMeta.label,
+      companyScope: scopeMeta.id,
+      companyScopeLabel: scopeMeta.label,
+      department: 'Sessão Supabase Auth (RBAC)',
+      status: 'ATIVO',
+      isMaster: roleMeta.id === 'ADMIN',
+      authProvider: 'supabase_jwt',
+      lastLogin: new Date().toISOString()
+    };
+  }
+
+  _persistJwtSession(sessionUser, { rememberMe = true } = {}) {
+    try {
+      if (typeof window !== 'undefined') {
+        const sessionPayload = JSON.stringify({
+          userId: sessionUser.id,
+          authUserId: sessionUser.authUserId,
+          authProvider: 'supabase_jwt',
+          loginAt: sessionUser.lastLogin,
+          userSnapshot: {
+            id: sessionUser.id,
+            rbacProfileId: sessionUser.rbacProfileId,
+            authUserId: sessionUser.authUserId,
+            name: sessionUser.name,
+            login: sessionUser.login,
+            role: sessionUser.role,
+            roleLabel: sessionUser.roleLabel,
+            companyScope: sessionUser.companyScope,
+            companyScopeLabel: sessionUser.companyScopeLabel,
+            department: sessionUser.department,
+            status: 'ATIVO',
+            isMaster: sessionUser.isMaster,
+            authProvider: 'supabase_jwt',
+            lastLogin: sessionUser.lastLogin
+          }
+        });
+        if (rememberMe && window.localStorage) {
+          window.localStorage.setItem(SESSION_STORAGE_KEY, sessionPayload);
+          if (window.sessionStorage) window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        } else if (window.sessionStorage) {
+          window.sessionStorage.setItem(SESSION_STORAGE_KEY, sessionPayload);
+          if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        }
+      }
+    } catch {}
+
+    EventBus.emit('vellia-auth-session-changed', { user: sessionUser });
+    recordAuditEvent({
+      userName: sessionUser.name,
+      module: 'ACESSOS_SEGURANCA',
+      action: 'LOGIN_SUCESSO',
+      object: `${sessionUser.login} (${sessionUser.roleLabel}) [Supabase Auth JWT]`,
+      diffAfter: {
+        role: sessionUser.role,
+        companyScope: sessionUser.companyScope,
+        authProvider: 'supabase_jwt'
+      },
+      result: 'SUCESSO'
+    });
+    return { success: true, user: sessionUser, authProvider: 'supabase_jwt' };
+  }
+
   /**
    * Lê a sessão ativa (exige login na abertura se não houver sessão salva)
    */
@@ -181,14 +257,72 @@ class AuthAccessService {
 
         if (raw) {
           const session = JSON.parse(raw);
+          if (session && session.authProvider === 'supabase_jwt' && session.userSnapshot) {
+            const authMeta = this.client.getAuthSessionMeta();
+            if (authMeta.hasJwt || authMeta.hasRefreshToken) {
+              return session.userSnapshot;
+            }
+            return null;
+          }
           if (session && session.userId) {
             const existing = this.users.find(u => u.id === session.userId && u.status === 'ATIVO');
             if (existing) return existing;
           }
         }
       }
-    } catch {}
+    } catch { }
     return null;
+  }
+
+  /**
+   * Restaura e renova sessão Supabase Auth na abertura da aplicação, revalidando public.user_profiles_rbac.
+   * Se o usuário foi desativado/revogado no banco, encerra a sessão imediatamente (fail-closed).
+   */
+  async restoreSupabaseSessionIfNeeded({ fetchImpl } = {}) {
+    if (!isFeatureEnabled('v2SupabaseAuth')) return { restored: false, reason: 'flag_disabled' };
+    const authMeta = this.client.getAuthSessionMeta();
+    if (!authMeta.hasJwt && !authMeta.hasRefreshToken) {
+      return { restored: false, reason: 'no_jwt_session' };
+    }
+
+    let authUserId = null;
+    try {
+      if (typeof window !== 'undefined') {
+        const raw =
+          (window.localStorage && window.localStorage.getItem(SESSION_STORAGE_KEY)) ||
+          (window.sessionStorage && window.sessionStorage.getItem(SESSION_STORAGE_KEY));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          authUserId = parsed?.authUserId || parsed?.userSnapshot?.authUserId || null;
+        }
+      }
+    } catch {}
+
+    if (authMeta.needsRefresh) {
+      const refreshed = await this.client.refreshAuthSession({ fetchImpl });
+      if (!refreshed.ok) {
+        this.logout();
+        return { restored: false, reason: 'refresh_failed' };
+      }
+      if (refreshed.user?.id) authUserId = refreshed.user.id;
+    }
+
+    if (!authUserId) return { restored: true, revalidated: false };
+
+    const rbacRes = await this.client.fetchMyRbacProfile(authUserId, { fetchImpl });
+    if (rbacRes.ok && rbacRes.profile) {
+      const freshUser = this._mapRbacProfileToSessionUser(rbacRes.profile);
+      if (freshUser) {
+        const rememberMe = Boolean(typeof window !== 'undefined' && window.localStorage?.getItem(SESSION_STORAGE_KEY));
+        this._persistJwtSession(freshUser, { rememberMe });
+        return { restored: true, revalidated: true, user: freshUser };
+      }
+    }
+    if (rbacRes.ok && !rbacRes.profile) {
+      this.logout();
+      return { restored: false, reason: 'rbac_profile_revoked' };
+    }
+    return { restored: true, revalidated: false, reason: rbacRes.reason || 'rbac_unavailable' };
   }
 
   /**
@@ -222,7 +356,7 @@ class AuthAccessService {
         this.cloudSynced = true;
 
         if (needsCloudUpgrade) {
-          supabaseClient.bulkUpsertAccessUsers(upgradedUsers).catch(() => {});
+          supabaseClient.bulkUpsertAccessUsers(upgradedUsers).catch(() => { });
         }
 
         // Revalida sessão ativa contra dados atualizados da nuvem
@@ -307,7 +441,7 @@ class AuthAccessService {
     this.saveUsers(this.users);
 
     // Atualiza last_login (e eventual upgrade de hash) na nuvem em background
-    supabaseClient.upsertAccessUser(updatedUser).catch(() => {});
+    supabaseClient.upsertAccessUser(updatedUser).catch(() => { });
 
     try {
       if (typeof window !== 'undefined') {
@@ -323,7 +457,7 @@ class AuthAccessService {
           if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
         }
       }
-    } catch {}
+    } catch { }
 
     EventBus.emit('vellia-auth-session-changed', { user: updatedUser });
     recordAuditEvent({
@@ -373,9 +507,13 @@ class AuthAccessService {
   }
 
   /**
-   * Autenticação segura com sincronização prévia no Supabase, proteção contra força bruta e verificação PBKDF2-SHA256
+   * Autenticação segura:
+   * - Quando `v2SupabaseAuth` está ativa, autentica primeiro via Supabase Auth (GoTrue JWT) e resolve
+   *   papel/empresa exclusivamente via `public.user_profiles_rbac` (nunca via `user_metadata`).
+   * - Em modo transição (`v2SupabaseAuthStrict=false`), mantém fallback PBKDF2-SHA256 sobre `access_users`.
+   * - Em modo estrito pós-cutover 012 (`v2SupabaseAuthStrict=true`), bloqueia login legado.
    */
-  async authenticateAsync(loginInput, passwordInput, { rememberMe = true } = {}) {
+  async authenticateAsync(loginInput, passwordInput, { rememberMe = true, fetchImpl } = {}) {
     const cleanLogin = String(loginInput || '').trim().toLowerCase();
     const cleanPass = String(passwordInput || '').trim();
 
@@ -395,12 +533,87 @@ class AuthAccessService {
       return { success: false, message: throttle.message };
     }
 
+    const useSupabaseAuth = isFeatureEnabled('v2SupabaseAuth');
+    const strictSupabaseAuth = useSupabaseAuth && isFeatureEnabled('v2SupabaseAuthStrict');
+
+    if (useSupabaseAuth && this.client.isConfigured()) {
+      if (!cleanLogin.includes('@') && strictSupabaseAuth) {
+        return { success: false, message: 'Informe um endereço de e-mail corporativo válido para entrar.' };
+      }
+
+      if (cleanLogin.includes('@')) {
+        const authRes = await this.client.signInWithPassword(cleanLogin, cleanPass, { rememberMe, fetchImpl });
+        if (authRes.ok && authRes.user?.id) {
+          const rbacRes = await this.client.fetchMyRbacProfile(authRes.user.id, { fetchImpl });
+          if (rbacRes.ok && rbacRes.profile) {
+            const jwtUser = this._mapRbacProfileToSessionUser(rbacRes.profile, cleanLogin);
+            if (jwtUser) {
+              this._clearFailedAttempts(cleanLogin);
+              return this._persistJwtSession(jwtUser, { rememberMe });
+            }
+          }
+
+          // Migração 007 ainda não aplicada no banco em modo transição -> usa metadados locais sem elevar papel
+          if (rbacRes.migrationPending && !strictSupabaseAuth) {
+            const legacyMatch = this.users.find(
+              (u) => u.login.toLowerCase() === cleanLogin && u.status === 'ATIVO'
+            );
+            if (legacyMatch) {
+              this._clearFailedAttempts(cleanLogin);
+              return this._persistJwtSession(
+                {
+                  ...legacyMatch,
+                  authUserId: authRes.user.id,
+                  authProvider: 'supabase_jwt',
+                  lastLogin: new Date().toISOString()
+                },
+                { rememberMe }
+              );
+            }
+          }
+
+          // Fail-closed: autenticado no GoTrue, mas sem perfil RBAC ativo -> revoga sessão imediatamente
+          await this.client.signOutAuth({ fetchImpl });
+          this._registerFailedAttempt(cleanLogin);
+          recordAuditEvent({
+            userName: cleanLogin,
+            module: 'ACESSOS_SEGURANCA',
+            action: 'LOGIN_FALHA',
+            object: `${cleanLogin} — conta sem perfil RBAC ativo em user_profiles_rbac`,
+            result: 'NEGADO'
+          });
+          return {
+            success: false,
+            message: 'Conta autenticada, mas sem perfil RBAC ativo no Vellia. Solicite ativação ao Administrador.'
+          };
+        }
+
+        if (strictSupabaseAuth) {
+          this._registerFailedAttempt(cleanLogin);
+          recordAuditEvent({
+            userName: cleanLogin,
+            module: 'ACESSOS_SEGURANCA',
+            action: 'LOGIN_FALHA',
+            object: `${cleanLogin} — credenciais rejeitadas pelo Supabase Auth (${authRes.errorCode || authRes.status})`,
+            result: 'NEGADO'
+          });
+          return {
+            success: false,
+            message:
+              authRes.status === 402 || authRes.status === 429
+                ? 'Serviço de autenticação temporariamente indisponível. Tente novamente em instantes.'
+                : 'E-mail ou senha incorretos. Verifique suas credenciais.'
+          };
+        }
+      }
+    }
+
     try {
       await Promise.race([
         this.syncWithCloud(),
         new Promise((resolve) => setTimeout(resolve, 3500))
       ]);
-    } catch {}
+    } catch { }
 
     const userIndex = this.users.findIndex(
       u => u.login.toLowerCase() === cleanLogin || u.name.toLowerCase() === cleanLogin
@@ -449,7 +662,7 @@ class AuthAccessService {
     if (check.needsUpgrade) {
       try {
         upgradedHash = await hashPassword(cleanPass);
-      } catch {}
+      } catch { }
     }
 
     return this._finalizeSession(userIndex, { rememberMe, upgradedPasswordHash: upgradedHash });
@@ -466,13 +679,13 @@ class AuthAccessService {
         result: 'SUCESSO'
       });
     }
-    supabaseClient.clearAccessToken();
+    this.client.signOutAuth().catch(() => {});
     try {
       if (typeof window !== 'undefined') {
         if (window.localStorage) window.localStorage.removeItem(SESSION_STORAGE_KEY);
         if (window.sessionStorage) window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
       }
-    } catch {}
+    } catch { }
     EventBus.emit('vellia-auth-session-changed', { user: null });
   }
 
@@ -647,7 +860,7 @@ class AuthAccessService {
     const updated = { ...this.users[idx], status: nextStatus };
     this.users[idx] = updated;
     this.saveUsers(this.users);
-    supabaseClient.upsertAccessUser(updated).catch(() => {});
+    supabaseClient.upsertAccessUser(updated).catch(() => { });
     recordAuditEvent({
       module: 'ACESSOS_SEGURANCA',
       action: 'ALTERAR_STATUS_USUARIO',
@@ -668,7 +881,7 @@ class AuthAccessService {
     }
     this.users = this.users.filter(u => u.id !== id);
     this.saveUsers(this.users);
-    supabaseClient.deleteAccessUser(id).catch(() => {});
+    supabaseClient.deleteAccessUser(id).catch(() => { });
     recordAuditEvent({
       module: 'ACESSOS_SEGURANCA',
       action: 'EXCLUIR_USUARIO',

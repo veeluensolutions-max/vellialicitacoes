@@ -50,7 +50,12 @@ import {
   DOCUMENT_VAULT_LIGHT_SELECT
 } from '../src/services/cloud/supabaseClient.js';
 import { hasDownloadableAttachment } from '../src/services/documentVaultCloudService.js';
-import { authAccessService, matchesCompanyScope } from '../src/services/authAccessService.js';
+import { authAccessService, AuthAccessService, matchesCompanyScope } from '../src/services/authAccessService.js';
+import {
+  buildRbacProfileRow,
+  buildAuthProvisioningPlan,
+  evaluateCutoverReadiness
+} from '../scripts/provision-supabase-auth-users.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -779,4 +784,212 @@ test('Otimização de Egress Supabase: projeções leves sem raw_payload/fileDat
   // 6. cloudSyncService ativa circuit breaker em HTTP 402 (exceed_egress_quota)
   const syncSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/cloud/cloudSyncService.js'), 'utf8');
   assert.ok(syncSrc.includes('exceed_egress_quota') && syncSrc.includes('document.hidden'));
+});
+
+test('Cutover Supabase Auth + RBAC (Migração 012 + Rollback): trava anti-lockout, zero anon_transition, fail-closed e preservação de tabelas legadas', () => {
+  const mig012Path = path.join(ROOT_DIR, 'migrations/012_v2_auth_rbac_cutover.sql');
+  const down012Path = path.join(ROOT_DIR, 'migrations/rollback/012_v2_auth_rbac_cutover_down.sql');
+  const runbookPath = path.join(ROOT_DIR, 'docs/RUNBOOK_CUTOVER_AUTH_RBAC.md');
+
+  assert.ok(fs.existsSync(mig012Path), 'Migração 012 ausente');
+  assert.ok(fs.existsSync(down012Path), 'Rollback 012 ausente');
+  assert.ok(fs.existsSync(runbookPath), 'Runbook de cutover ausente');
+
+  const upSql = fs.readFileSync(mig012Path, 'utf8');
+  const downSql = fs.readFileSync(down012Path, 'utf8');
+  const bundleUp = fs.readFileSync(path.join(ROOT_DIR, 'migrations/000_all_v2_migrations_bundle.sql'), 'utf8');
+
+  // 012 é cutover pós-provisionamento: NÃO deve estar no pacote inicial 001-011
+  assert.equal(bundleUp.includes('012_v2_auth_rbac_cutover.sql'), false);
+
+  // Pre-flight anti-lockout exige ADMIN ativo em user_profiles_rbac vinculado a auth.users
+  assert.ok(upSql.includes('JOIN auth.users au ON au.id = p.auth_user_id'));
+  assert.ok(upSql.includes("AND p.role = 'ADMIN'"));
+  assert.ok(upSql.includes('IF v_active_admins < 1 THEN'));
+
+  // Remove todas as 5 políticas *_anon_transition da Migração 007
+  for (const pol of [
+    'vellia_commercial_pipeline_anon_transition',
+    'vellia_commercial_pipeline_history_anon_transition',
+    'vellia_private_invites_anon_transition',
+    'vellia_v2_alerts_anon_transition',
+    'vellia_v2_alert_preferences_anon_transition'
+  ]) {
+    assert.ok(upSql.includes(`DROP POLICY IF EXISTS "${pol}"`), `012 deve remover ${pol}`);
+    assert.ok(downSql.includes(`CREATE POLICY "${pol}"`), `Rollback 012 deve restaurar ${pol}`);
+  }
+
+  // Boas práticas Supabase/Postgres sobre SQL executável (ignorando comentários --)
+  const executableSql = upSql.replace(/--.*$/gm, '');
+  assert.equal(executableSql.includes('auth.role()'), false, 'auth.role() é depreciado e proibido');
+  assert.equal(executableSql.includes('user_metadata'), false, 'Nunca usar user_metadata em decisões RLS');
+  assert.equal(/TO authenticated[\s\S]{0,80}USING\s*\(\s*true\s*\)/i.test(executableSql), false, 'TO authenticated não pode usar USING (true) sem checar perfil ativo');
+  assert.ok(upSql.includes('vellia_is_active_user()'));
+  assert.ok(upSql.includes('vellia_can_access_company_list(JSONB)'));
+  assert.ok(upSql.includes("THEN 'NONE'"));
+  assert.ok(upSql.includes('REVOKE EXECUTE ON FUNCTION public.vellia_is_active_user() FROM PUBLIC, anon;'));
+  assert.ok(upSql.includes('REVOKE ALL ON TABLE') && upSql.includes('FROM anon;'));
+
+  // Nunca destrói tabelas legadas
+  const upLower = upSql.toLowerCase();
+  for (const legacy of ['opportunities', 'access_users', 'audit_logs', 'document_vault', 'internal_chat']) {
+    assert.equal(upLower.includes(`drop table if exists public.${legacy}`), false);
+    assert.equal(upLower.includes(`truncate table public.${legacy}`), false);
+  }
+});
+
+test('Cutover Supabase Auth Frontend: login JWT resolve RBAC apenas via user_profiles_rbac (ignora user_metadata) e aplica fail-closed + strict mode', async () => {
+  const prevAuthFlag = process.env.VITE_FF_V2_SUPABASE_AUTH;
+  const prevStrictFlag = process.env.VITE_FF_V2_SUPABASE_AUTH_STRICT;
+
+  try {
+    process.env.VITE_FF_V2_SUPABASE_AUTH = 'true';
+    process.env.VITE_FF_V2_SUPABASE_AUTH_STRICT = 'true';
+
+    const client = new SupabaseClient();
+    client.saveConfig('https://example.supabase.co', 'sb_publishable_test_key', { persistToBrowser: false });
+    const svc = new AuthAccessService({ client });
+
+    // 1) Login bem-sucedido: GoTrue retorna user_metadata adulterado (ADMIN), mas user_profiles_rbac retorna ANALISTA/excelencia-ambiental
+    const calls = [];
+    const mockFetchOk = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method, headers: init?.headers || {} });
+      if (String(url).includes('/auth/v1/token?grant_type=password')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              access_token: 'jwt.real.session.token',
+              refresh_token: 'refresh.real.token',
+              expires_in: 3600,
+              user: {
+                id: '11111111-1111-1111-1111-111111111111',
+                email: 'analista@excelencia.com.br',
+                user_metadata: { role: 'ADMIN', company_scope: 'ALL' } // Tentativa de escalonamento deve ser ignorada!
+              }
+            };
+          }
+        };
+      }
+      if (String(url).includes('/rest/v1/user_profiles_rbac')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return [{
+              id: 'rbac-usr-1',
+              auth_user_id: '11111111-1111-1111-1111-111111111111',
+              legacy_user_id: 'usr-1',
+              email: 'analista@excelencia.com.br',
+              full_name: 'Analista Excelência',
+              role: 'ANALISTA',
+              company_scope: 'excelencia-ambiental',
+              active: true
+            }];
+          }
+        };
+      }
+      return { ok: true, status: 204, async json() { return {}; } };
+    };
+
+    const resOk = await svc.authenticateAsync('analista@excelencia.com.br', 'SenhaValida#2026', {
+      rememberMe: false,
+      fetchImpl: mockFetchOk
+    });
+    assert.equal(resOk.success, true);
+    assert.equal(resOk.authProvider, 'supabase_jwt');
+    assert.equal(resOk.user.role, 'ANALISTA', 'Nunca deve confiar em user_metadata para papel RBAC');
+    assert.equal(resOk.user.companyScope, 'excelencia-ambiental');
+    assert.equal(client.hasAuthenticatedJwt(), true);
+    assert.equal(calls[1].headers.Authorization, 'Bearer jwt.real.session.token');
+
+    // 2) Fail-closed: autenticado no GoTrue, mas ausente/inativo em user_profiles_rbac -> revoga via /auth/v1/logout
+    let logoutCalled = false;
+    const mockFetchNoProfile = async (url) => {
+      if (String(url).includes('/auth/v1/token?grant_type=password')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              access_token: 'jwt.orphan.token',
+              refresh_token: 'refresh.orphan.token',
+              expires_in: 3600,
+              user: { id: '22222222-2222-2222-2222-222222222222', email: 'orfao@empresa.com.br' }
+            };
+          }
+        };
+      }
+      if (String(url).includes('/rest/v1/user_profiles_rbac')) {
+        return { ok: true, status: 200, async json() { return []; } };
+      }
+      if (String(url).includes('/auth/v1/logout')) {
+        logoutCalled = true;
+        return { ok: true, status: 204, async json() { return {}; } };
+      }
+      return { ok: false, status: 404, async json() { return {}; } };
+    };
+
+    const resDenied = await svc.authenticateAsync('orfao@empresa.com.br', 'SenhaQualquer', {
+      fetchImpl: mockFetchNoProfile
+    });
+    assert.equal(resDenied.success, false);
+    assert.equal(logoutCalled, true, 'Deve revogar sessão GoTrue server-side quando perfil RBAC está ausente');
+    assert.equal(client.hasAuthenticatedJwt(), false);
+
+    // 3) Modo estrito rejeita credenciais inválidas sem cair no fallback PBKDF2 legado
+    const mockFetchBadPass = async () => ({
+      ok: false,
+      status: 400,
+      async json() {
+        return { error_code: 'invalid_credentials', msg: 'Invalid login credentials' };
+      }
+    });
+    const resStrictFail = await svc.authenticateAsync('admin@vellia.com.br', 'SenhaErrada', {
+      fetchImpl: mockFetchBadPass
+    });
+    assert.equal(resStrictFail.success, false);
+  } finally {
+    if (prevAuthFlag === undefined) delete process.env.VITE_FF_V2_SUPABASE_AUTH;
+    else process.env.VITE_FF_V2_SUPABASE_AUTH = prevAuthFlag;
+    if (prevStrictFlag === undefined) delete process.env.VITE_FF_V2_SUPABASE_AUTH_STRICT;
+    else process.env.VITE_FF_V2_SUPABASE_AUTH_STRICT = prevStrictFlag;
+  }
+});
+
+test('Provisionador Supabase Auth + RBAC: gera plano idempotente, bloqueia cutover sem ADMIN e aprova quando vinculado', () => {
+  const legacyUsers = [
+    { id: 'u1', name: 'Admin Vellia', login: 'admin@vellia.com.br', role: 'ADMIN', company_scope: 'ALL', status: 'ATIVO' },
+    { id: 'u2', name: 'Analista Exc', login: 'ana@excelencia.com.br', role: 'ANALISTA', company_scope: 'excelencia-ambiental', status: 'ATIVO' },
+    { id: 'u3', name: 'Inativo', login: 'old@vellia.com.br', role: 'VISUALIZADOR', company_scope: 'ALL', status: 'BLOQUEADO' },
+    { id: 'u4', name: 'Sem Email', login: 'usuario_sem_arroba', role: 'ANALISTA', company_scope: 'ALL', status: 'ATIVO' }
+  ];
+
+  // Cenário 1: ainda sem contas em auth.users -> bloqueia cutover 012
+  const planBefore = buildAuthProvisioningPlan(legacyUsers, [], []);
+  assert.equal(planBefore.toCreateInAuth.length, 2);
+  assert.equal(planBefore.skippedInvalid.length, 1);
+  assert.equal(planBefore.inactiveUsers.length, 1);
+  assert.equal(planBefore.readiness.readyForMigration012, false);
+  assert.ok(planBefore.readiness.blockers.some((b) => b.includes('ADMIN')));
+
+  // Cenário 2: contas já criadas em auth.users e sincronizadas em user_profiles_rbac -> idempotente e pronto
+  const existingAuth = [
+    { id: 'aaaa-1111', email: 'admin@vellia.com.br' },
+    { id: 'bbbb-2222', email: 'ana@excelencia.com.br' }
+  ];
+  const existingRbac = [
+    buildRbacProfileRow(legacyUsers[0], 'aaaa-1111'),
+    buildRbacProfileRow(legacyUsers[1], 'bbbb-2222')
+  ];
+  const planReady = buildAuthProvisioningPlan(legacyUsers, existingAuth, existingRbac);
+  assert.equal(planReady.toCreateInAuth.length, 0);
+  assert.equal(planReady.toUpsertRbac.length, 0, 'Reexecução sincronizada deve ser 100% idempotente (0 upserts)');
+  assert.equal(planReady.readiness.readyForMigration012, true);
+  assert.equal(planReady.readiness.activeAdminsLinkedCount, 1);
+
+  // Readiness falha se houver apenas ANALISTA vinculado (sem ADMIN)
+  const noAdminCheck = evaluateCutoverReadiness([buildRbacProfileRow(legacyUsers[1], 'bbbb-2222')], 0);
+  assert.equal(noAdminCheck.readyForMigration012, false);
 });
