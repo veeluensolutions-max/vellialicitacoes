@@ -99,11 +99,11 @@ export const VALUE_STATUS = Object.freeze({
 });
 
 /**
- * Catálogo canônico de FONTES/CONECTORES após validação oficial da Fase 2 (2026-11-28):
- * - Validados com documentação oficial OpenAPI 3.1.0 + consulta real permitida: PNCP e Compras.gov.br (server-side).
- * - TODOS os candidatos (PE-Integrado, BLL, BNC, Licitanet, Licitar Digital, Portal de Compras Públicas,
- *   Licitações-e BB, Petronect, Websupply) permanecem estritamente como 'a_validar' (isActive: false).
- * - Plataformas privadas B2B permanecem como 'disponivel_manualmente' (isActive: false).
+ * Catálogo canônico de FONTES/CONECTORES após auditorias oficiais (Ondas 1–2, PB, TCEs NE e Plataformas B2B):
+ * - 5 APIs públicas oficiais validadas em produção (`ativa`): PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE e TCE-CE.
+ * - 28 portais públicos/estaduais e plataformas B2B auditados sem API aberta (`disponivel_manualmente`, isActive: false).
+ * - 1 plataforma vertical hospitalar auditada com baixa aderência ao core ambiental (`pausada`, isActive: false: Bionexo).
+ * - 0 fontes pendentes em `a_validar`.
  */
 export const CANONICAL_V2_SOURCES = Object.freeze([
   {
@@ -399,19 +399,20 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     shortName: 'Websupply',
     sourceType: 'private_platform',
     category: 'PLATAFORMA_PRIVADA',
-    baseUrl: 'https://www.websupply.com.br',
-    docsUrl: null,
-    method: 'Confirmar canal atual do comprador (fluxo manual)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    baseUrl: 'https://www.websupply.com.br/',
+    docsUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor',
+    method: 'Cadastro manual de fornecedor + convites autorizados (ComprasNeo/Websupply + GoSupply; sem API pública aberta)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P2',
     uf: 'BR',
     esfera: 'PRIV',
     scheduleCron: null,
     scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: '1ª onda V2 — referência inicial Neoenergia; validar vigência.'
+    termsCheckedAt: '2026-12-07T19:25:00Z',
+    termsNotes: 'Auditado ao vivo em 07/12/2026: websupply.com.br (HTTP 200, 686ms, robots.txt 200) e comprasneo.neoenergia.com/acesso/ (HTTP 200, 1471ms, title="Websupply") confirmam uso vigente pela Neoenergia/Termopernambuco (complementado por GoSupply em portal.mygosupply.com para qualificação ESG/financeira). Sem API pública aberta para descoberta de RFQs; proibido login automatizado.'
   },
-  // --- PLATAFORMAS PRIVADAS B2B ADICIONAIS (SEÇÃO 5 — A VALIDAR) ---
+  // --- PLATAFORMAS PRIVADAS B2B ADICIONAIS (SEÇÃO 5 — AUDITADAS EM 07/12/2026) ---
   {
     id: 'source-nimbi',
     slug: 'nimbi',
@@ -419,17 +420,18 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     shortName: 'Nimbi',
     sourceType: 'private_platform',
     category: 'PLATAFORMA_PRIVADA',
-    baseUrl: 'https://www.nimbi.com.br',
+    baseUrl: 'https://nimbi.com.br/',
     docsUrl: null,
-    method: 'Cadastro de fornecedor e convites autorizados (fluxo manual — sem automação restrita)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Cadastro manual de fornecedor e convites autorizados (API REST B2B exige ClientAPI_ID/ClientAPI_Key ou OAuth 2.0 contratual)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P2',
     uf: 'BR',
     esfera: 'PRIV',
     scheduleCron: null,
     scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Especificação V2 Seção 5 — plataforma privada B2B; validar adesão de compradores-alvo.'
+    termsCheckedAt: '2026-12-07T19:25:00Z',
+    termsNotes: 'Auditado ao vivo em 07/12/2026: nimbi.com.br (HTTP 200, 982ms, robots.txt 200). Endpoint oficial api001.nimbi.com.br/API/rest/ConnectivityTest/v1/TestConnectivity retornou HTTP 400 JSON exigindo headers ClientAPI_ID e ClientAPI_Key (suporta também OAuth 2.0 Client Credentials em /oauth/rest/token/v1). Sem feed público anônimo; operar manualmente até eventual credencial oficial de fornecedor homologado.'
   },
   {
     id: 'source-bionexo',
@@ -438,17 +440,18 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     shortName: 'Bionexo',
     sourceType: 'private_platform',
     category: 'PLATAFORMA_PRIVADA',
-    baseUrl: 'https://www.bionexo.com',
+    baseUrl: 'https://bionexo.com/',
     docsUrl: null,
-    method: 'Avaliar aderência a serviços de saúde/infraestrutura (fluxo manual)',
-    status: SOURCE_STATUS.A_VALIDAR,
+    method: 'Marketplace vertical hospitalar/saúde — pausado por baixa aderência ao core ambiental/saneamento (uso sob demanda se houver convite)',
+    status: SOURCE_STATUS.PAUSADA,
     priority: 'P3',
     uf: 'BR',
     esfera: 'PRIV',
     scheduleCron: null,
     scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Especificação V2 Seção 5 — avaliar aderência para efluentes, ar e utilidades hospitalares/infraestrutura.'
+    termsCheckedAt: '2026-12-07T19:25:00Z',
+    termsNotes: 'Auditado ao vivo em 07/12/2026: bionexo.com (HTTP 200, 756ms, title="Bionexo Tasy - Sistema Hospitalar Integrado"; bionexo.com.br retorna HTTP 404). Marketplace especializado em medicamentos, materiais médicos e OPME com exigência sanitária (ANVISA/AFE) e API privada integrada a ERPs hospitalares (Tasy/MV/SAP). Pausada por baixa aderência direta à Excelência Ambiental e Veeluen Solutions; reativar manualmente apenas mediante convite direto de rede hospitalar.'
   },
   {
     id: 'source-oracle-supplier',
@@ -458,16 +461,17 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     sourceType: 'private_platform',
     category: 'PLATAFORMA_PRIVADA',
     baseUrl: 'https://www.oracle.com',
-    docsUrl: null,
-    method: 'Instância dedicada por comprador; acesso humano obrigatório',
-    status: SOURCE_STATUS.A_VALIDAR,
+    docsUrl: 'https://docs.oracle.com/en/cloud/saas/procurement/26d/fapra/index.html',
+    method: 'Instância dedicada (pod) por comprador via OCI IAM/IDCS; acesso humano obrigatório (sem diretório público global)',
+    status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
     priority: 'P3',
     uf: 'BR',
     esfera: 'PRIV',
     scheduleCron: null,
     scheduleIntervalMinutes: null,
     isActive: false,
-    termsNotes: 'Especificação V2 Seção 5 — cada comprador opera instância própria; proibido login automatizado.'
+    termsCheckedAt: '2026-12-07T19:25:00Z',
+    termsNotes: 'Auditado ao vivo em 07/12/2026: documentação oficial Oracle Fusion Cloud Procurement REST API 26D (HTTP 200, 795ms) confirma arquitetura multi-tenant isolada por comprador (<instance>.fa.<region>.oraclecloud.com/fscmRestApi/resources/11.13.18.05/) exigindo OAuth 2.0 (OCI IAM/IDCS) ou JWT Assertion vinculado a usuário fornecedor provisionado no pod do comprador, com MFA/WAF frequentes. Proibido login automatizado; operar manualmente.'
   },
   // --- PORTAIS PÚBLICOS DA 2ª ONDA E EXPANSÃO (AUDITADOS EM 01/12/2026) ---
   {
@@ -823,7 +827,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-brk', slug: 'brk', legalName: 'BRK Ambiental Participações S.A.', tradeName: 'BRK Ambiental', groupName: 'Grupo BRK', segment: 'SANEAMENTO_PRIVADO', city: 'Recife / Nacional', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://compradores.sertras.com/brk-ambiental/fornecedores-locais/', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 auditada em 30/11/2026: fornecedoresbrk.com.br redireciona (HTTP 200) para portal Sertras (compradores.sertras.com/brk-ambiental/fornecedores-locais/).' },
   { id: 'buyer-igua', slug: 'igua', legalName: 'Iguá Saneamento S.A.', tradeName: 'Iguá Saneamento', groupName: 'Grupo Iguá', segment: 'SANEAMENTO_PRIVADO', city: 'Nacional', uf: 'BR', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.igua.com.br/fornecedores', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: [], notes: '1ª onda V2 — homologação de fornecedor e convites autorizados.' },
   { id: 'buyer-transpetro', slug: 'transpetro', legalName: 'Petrobras Transporte S.A.', tradeName: 'Transpetro', groupName: 'Grupo Petrobras', segment: 'ENERGIA_GAS', city: 'Rio de Janeiro / Suape', uf: 'BR', esfera: 'E', priority: 'P1', officialUrl: 'https://transpetro.com.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-petronect'], notes: '1ª onda V2 — emissões, ruído, NR-13, NR-20 e efluentes.' },
-  { id: 'buyer-neoenergia', slug: 'neoenergia', legalName: 'Neoenergia S.A.', tradeName: 'Neoenergia', groupName: 'Grupo Iberdrola', segment: 'ENERGIA_GAS', city: 'Recife / Salvador / Natal', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply'], notes: '1ª onda V2 — confirmar canal atual (referência inicial: Websupply).' },
+  { id: 'buyer-neoenergia', slug: 'neoenergia', legalName: 'Neoenergia S.A.', tradeName: 'Neoenergia', groupName: 'Grupo Iberdrola', segment: 'ENERGIA_GAS', city: 'Recife / Salvador / Natal', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply', 'source-ariba'], notes: '1ª onda V2 auditada em 07/12/2026: portal operacional ComprasNeo/Websupply (comprasneo.neoenergia.com/acesso/) + qualificação GoSupply (portal.mygosupply.com) + portal global Iberdrola/SAP Ariba.' },
   { id: 'buyer-suape', slug: 'suape', legalName: 'Suape — Complexo Industrial Portuário Governador Eraldo Gueiros', tradeName: 'SUAPE', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Ipojuca', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.suape.pe.gov.br/pt/transparencia/licitacoes-contratos-e-fornecedores', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-pe-integrado', 'source-licitacoes-e-bb'], notes: '1ª onda V2 — cobertura direta Lei 13.303 via TCE-PE RemessaTCEPE (UJ=1041, CNPJ 11.448.933/0001-62).' },
   { id: 'buyer-porto-recife', slug: 'porto-do-recife', legalName: 'Porto do Recife S.A.', tradeName: 'Porto do Recife', groupName: 'Estado de Pernambuco', segment: 'PORTOS_INFRA', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: 'https://www.portodorecife.pe.gov.br/', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-pe-integrado'], notes: '1ª onda V2 — monitoramento ambiental via TCE-PE RemessaTCEPE (UJ=809, CNPJ 04.417.870/0001-11).' },
   { id: 'buyer-prefeituras-saaes', slug: 'prefeituras-saaes', legalName: 'Prefeituras Municipais & SAAEs (Cobertura PNCP)', tradeName: 'Prefeituras & SAAEs', groupName: 'Municípios Brasileiros', segment: 'PREFEITURA_SAAE', city: 'Nacional (5.570 municípios)', uf: 'BR', esfera: 'M', priority: 'P1', officialUrl: 'https://pncp.gov.br/app/editais', supplierStatus: 'nao_aplicavel', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-compras-publicas', 'source-bll-compras', 'source-bnc-compras', 'source-licitanet', 'source-licitar-digital'], notes: 'Municípios específicos podem ser cadastrados como compradores individuais vinculados ao PNCP e plataformas municipais.' },
@@ -850,7 +854,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-nts', slug: 'nts-gas', legalName: 'Nova Transportadora do Sudeste S.A.', tradeName: 'NTS', groupName: 'NTS', segment: 'ENERGIA_GAS', city: 'Rio de Janeiro / Sudeste', uf: 'RJ', esfera: 'PRIV', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — transporte de gás natural; validar canal de compras.' },
   { id: 'buyer-tbg', slug: 'tbg-gas', legalName: 'Transportadora Brasileira Gasoduto Bolívia-Brasil S.A.', tradeName: 'TBG', groupName: 'TBG / Grupo Petrobras', segment: 'ENERGIA_GAS', city: 'Rio de Janeiro / Sul-Sudeste', uf: 'RJ', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-petronect'], notes: 'Seção 4 — confirmar uso de Petronect ou canal próprio.' },
   { id: 'buyer-engie', slug: 'engie-brasil', legalName: 'ENGIE Brasil Energia S.A.', tradeName: 'ENGIE', groupName: 'Grupo ENGIE', segment: 'ENERGIA_GAS', city: 'Nordeste / Nacional', uf: 'BR', esfera: 'PRIV', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — geração e transmissão; mapear portal oficial de fornecedores.' },
-  { id: 'buyer-termopernambuco', slug: 'termopernambuco', legalName: 'Termopernambuco S.A.', tradeName: 'Termopernambuco', groupName: 'Grupo Neoenergia / Iberdrola', segment: 'ENERGIA_GAS', city: 'Ipojuca (Suape)', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply'], notes: 'Seção 4 — usina termelétrica em Suape/PE (emissões, isocinética, ruído, efluentes).' },
+  { id: 'buyer-termopernambuco', slug: 'termopernambuco', legalName: 'Termopernambuco S.A.', tradeName: 'Termopernambuco', groupName: 'Grupo Neoenergia / Iberdrola', segment: 'ENERGIA_GAS', city: 'Ipojuca (Suape)', uf: 'PE', esfera: 'PRIV', priority: 'P1', officialUrl: 'https://www.neoenergia.com/fornecedores/como-se-tornar-fornecedor', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-websupply', 'source-ariba'], notes: 'Seção 4 — usina termelétrica em Suape/PE (emissões, isocinética, ruído, efluentes); canal Neoenergia auditado em 07/12/2026: ComprasNeo/Websupply + GoSupply + SAP Ariba.' },
   { id: 'buyer-copergas', slug: 'copergas', legalName: 'Companhia Pernambucana de Gás', tradeName: 'Copergás', groupName: 'Estado de Pernambuco / Mitsui / Commit', segment: 'ENERGIA_GAS', city: 'Recife', uf: 'PE', esfera: 'E', priority: 'P1', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: ['source-pncp', 'source-tce-pe', 'source-licitacoes-e-bb'], notes: 'Seção 4 — cobertura direta Lei 13.303 via TCE-PE RemessaTCEPE (UJ=801, CNPJ 41.025.313/0001-81).' },
   { id: 'buyer-equatorial', slug: 'equatorial-energia', legalName: 'Equatorial Energia S.A.', tradeName: 'Equatorial', groupName: 'Grupo Equatorial', segment: 'ENERGIA_GAS', city: 'Nordeste / Norte / Sul', uf: 'AL', esfera: 'PRIV', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — distribuidoras em AL, PI, MA, PA, RS e GO; validar portal de fornecedores.' },
   { id: 'buyer-energisa', slug: 'energisa', legalName: 'Energisa S.A.', tradeName: 'Energisa', groupName: 'Grupo Energisa', segment: 'ENERGIA_GAS', city: 'João Pessoa / Aracaju / Nacional', uf: 'PB', esfera: 'PRIV', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['excelencia-ambiental', 'veeluen-solutions'], linkedSourceIds: [], notes: 'Seção 4 — concessionárias de energia (PB, SE, MG e demais UFs); validar canal.' },

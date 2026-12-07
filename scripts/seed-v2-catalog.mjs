@@ -97,6 +97,7 @@ async function main() {
   const activeIds = sourceRows.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id);
   const toValidateIds = sourceRows.filter((s) => s.status === SOURCE_STATUS.A_VALIDAR).map((s) => s.id);
   const manualIds = sourceRows.filter((s) => s.status === SOURCE_STATUS.DISPONIVEL_MANUALMENTE).map((s) => s.id);
+  const pausedIds = sourceRows.filter((s) => s.status === SOURCE_STATUS.PAUSADA).map((s) => s.id);
 
   const report = {
     mode: apply ? 'APPLY' : 'DRY_RUN',
@@ -106,12 +107,14 @@ async function main() {
       sourcesActive: activeIds.length,
       sourcesToValidate: toValidateIds.length,
       sourcesManual: manualIds.length,
+      sourcesPaused: pausedIds.length,
       buyers: buyerRows.length,
       buyerSources: seed.buyerSources.length
     },
     activeIds,
     toValidateIds,
-    manualIds
+    manualIds,
+    pausedIds
   };
 
   if (!apply) {

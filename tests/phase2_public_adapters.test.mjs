@@ -92,7 +92,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE e TCE-CE ativas; auditados em disponivel_manualmente e Websupply em a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE e TCE-CE ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
   assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-ce', 'source-tce-pe']);
@@ -105,7 +105,10 @@ test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Aberto
     'source-licitanet',
     'source-licitar-digital',
     'source-licitacoes-e-bb',
-    'source-petronect'
+    'source-petronect',
+    'source-websupply',
+    'source-nimbi',
+    'source-oracle-supplier'
   ];
   for (const cid of auditedManualIds) {
     const src = seed.sources.find((s) => s.id === cid);
@@ -115,9 +118,12 @@ test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Aberto
     assert.ok(src.termsCheckedAt, `Evidência termsCheckedAt ausente para ${cid}`);
   }
 
-  const websupply = seed.sources.find((s) => s.id === 'source-websupply');
-  assert.equal(websupply.status, SOURCE_STATUS.A_VALIDAR);
-  assert.equal(websupply.isActive, false);
+  const bionexo = seed.sources.find((s) => s.id === 'source-bionexo');
+  assert.equal(bionexo.status, SOURCE_STATUS.PAUSADA);
+  assert.equal(bionexo.isActive, false);
+  assert.ok(bionexo.termsCheckedAt);
+
+  assert.equal(seed.sources.filter((s) => s.status === SOURCE_STATUS.A_VALIDAR).length, 0);
 });
 
 // ============================================================================

@@ -31,7 +31,10 @@ test('Política de Segurança V2 Seção 5: bloqueia toda automação restrita e
   for (const plat of CANONICAL_PRIVATE_PLATFORMS) {
     assert.equal(plat.automationAllowed, false, `Plataforma ${plat.id} não pode permitir automação`);
     assert.notEqual(plat.status, 'ativa');
+    assert.notEqual(plat.status, 'a_validar', `Plataforma ${plat.id} já foi auditada e não deve permanecer a_validar`);
   }
+  assert.equal(CANONICAL_PRIVATE_PLATFORMS.find((p) => p.id === 'plat-websupply')?.status, 'disponivel_manualmente');
+  assert.equal(CANONICAL_PRIVATE_PLATFORMS.find((p) => p.id === 'plat-bionexo')?.status, 'pausada');
 
   const svc = new PrivateProcurementService();
 

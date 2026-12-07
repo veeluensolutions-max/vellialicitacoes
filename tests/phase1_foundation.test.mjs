@@ -73,13 +73,24 @@ test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br,
     assert.equal(cand.isActive, false, `Candidato não validado não pode ter isActive=true: ${cand.id}`);
   }
 
-  // As 3 novas plataformas privadas B2B (Nimbi, Bionexo, Oracle) + Websupply permanecem estritamente 'a_validar'
-  for (const sid of ['source-websupply', 'source-nimbi', 'source-bionexo', 'source-oracle-supplier']) {
+  // As 4 plataformas privadas B2B auditadas em 07/12/2026: Websupply/Nimbi/Oracle em disponivel_manualmente, Bionexo pausada (0 fontes em a_validar)
+  for (const sid of ['source-websupply', 'source-nimbi', 'source-oracle-supplier']) {
     const found = CANONICAL_V2_SOURCES.find((s) => s.id === sid);
     assert.ok(found, `Plataforma B2B ausente: ${sid}`);
-    assert.equal(found.status, SOURCE_STATUS.A_VALIDAR, `Plataforma B2B não validada deve permanecer a_validar: ${sid}`);
+    assert.equal(found.status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE, `Plataforma B2B auditada deve ser disponivel_manualmente: ${sid}`);
     assert.equal(found.isActive, false, `Plataforma B2B deve permanecer inativa: ${sid}`);
+    assert.ok(found.termsCheckedAt, `Evidência termsCheckedAt ausente para ${sid}`);
   }
+  const bionexo = CANONICAL_V2_SOURCES.find((s) => s.id === 'source-bionexo');
+  assert.ok(bionexo, 'Plataforma B2B Bionexo ausente');
+  assert.equal(bionexo.status, SOURCE_STATUS.PAUSADA, 'Bionexo deve ficar pausada por baixa aderência ao core ambiental');
+  assert.equal(bionexo.isActive, false);
+  assert.ok(bionexo.termsCheckedAt);
+  assert.equal(
+    CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.A_VALIDAR).length,
+    0,
+    'Nenhuma fonte canônica deve permanecer sem auditoria (a_validar)'
+  );
 
   // As 14 fontes restantes da Onda 2 + Estaduais NE permanecem disponivel_manualmente com evidência
   const wave2AuditedSources = [
