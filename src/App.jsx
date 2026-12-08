@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
-import RadarConsolidatedView from './components/RadarConsolidatedView';
 import LoginView from './components/LoginView';
 import ChunkErrorBoundary from './components/ChunkErrorBoundary';
 
+const RadarConsolidatedView = lazy(() => import('./components/RadarConsolidatedView'));
 const OpportunitiesView = lazy(() => import('./components/OpportunitiesView'));
 const ExpiredOpportunitiesView = lazy(() => import('./components/ExpiredOpportunitiesView'));
 const ConnectedPortalsView = lazy(() => import('./components/ConnectedPortalsView'));
@@ -24,14 +24,6 @@ import { opportunityRepository } from './services/opportunityRepository';
 import { EventBus, VELLIA_EVENTS } from './services/eventBus';
 import { cloudSyncService } from './services/cloud/cloudSyncService';
 import { isFeatureEnabled } from './config/featureFlags';
-import { sourceCatalogService } from './services/v2/sourceCatalogService';
-import { buyerCatalogService } from './services/v2/buyerCatalogService';
-import { taxonomyService } from './services/v2/taxonomyService';
-import { reviewQueueService } from './services/v2/reviewQueueService';
-import { futureRadarService } from './services/v2/futureRadarService';
-import { privateProcurementService } from './services/v2/privateProcurementService';
-import { commercialPipelineService } from './services/v2/commercialPipelineService';
-import { alertCenterV2Service } from './services/v2/alertCenterV2Service';
 import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import './App.css';
 
@@ -145,26 +137,42 @@ export default function App() {
     cloudSyncService.start(300);
 
     if (isFeatureEnabled('v2SourceCatalog')) {
-      sourceCatalogService.syncWithCloud().catch(() => {});
-      buyerCatalogService.syncWithCloud().catch(() => {});
+      import('./services/v2/sourceCatalogService')
+        .then(({ sourceCatalogService }) => sourceCatalogService.syncWithCloud())
+        .catch(() => {});
+      import('./services/v2/buyerCatalogService')
+        .then(({ buyerCatalogService }) => buyerCatalogService.syncWithCloud())
+        .catch(() => {});
     }
 
     if (isFeatureEnabled('v2QualificationEngine')) {
-      taxonomyService.syncWithCloud().catch(() => {});
-      reviewQueueService.syncWithCloud().catch(() => {});
+      import('./services/v2/taxonomyService')
+        .then(({ taxonomyService }) => taxonomyService.syncWithCloud())
+        .catch(() => {});
+      import('./services/v2/reviewQueueService')
+        .then(({ reviewQueueService }) => reviewQueueService.syncWithCloud())
+        .catch(() => {});
     }
 
     if (isFeatureEnabled('v2FutureRadar')) {
-      futureRadarService.syncWithCloud().catch(() => {});
+      import('./services/v2/futureRadarService')
+        .then(({ futureRadarService }) => futureRadarService.syncWithCloud())
+        .catch(() => {});
     }
 
     if (isFeatureEnabled('v2PrivateProcurement')) {
-      privateProcurementService.syncWithCloud().catch(() => {});
+      import('./services/v2/privateProcurementService')
+        .then(({ privateProcurementService }) => privateProcurementService.syncWithCloud())
+        .catch(() => {});
     }
 
     if (isFeatureEnabled('v2CommercialPipeline')) {
-      commercialPipelineService.syncWithCloud().catch(() => {});
-      alertCenterV2Service.syncWithCloud(currentUser.id).catch(() => {});
+      import('./services/v2/commercialPipelineService')
+        .then(({ commercialPipelineService }) => commercialPipelineService.syncWithCloud())
+        .catch(() => {});
+      import('./services/v2/alertCenterV2Service')
+        .then(({ alertCenterV2Service }) => alertCenterV2Service.syncWithCloud(currentUser.id))
+        .catch(() => {});
     }
 
     const runBrowserWorkers = isFeatureEnabled('browserHeavyWorkers');
