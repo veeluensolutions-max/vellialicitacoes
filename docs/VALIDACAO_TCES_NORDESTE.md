@@ -114,4 +114,34 @@
 - **Requisitos de segurança e higiene ao integrar:**
   1. Normalizar o campo `href` retornado em `http://` para `https://sistemas.tce.pi.gov.br/...` (exigência HTTPS estrita).
   2. Em `MURALCON`, mascarar/omitir `docContratada` quando tiver 11 dígitos (CPF de pessoa física — conformidade LGPD), mantendo apenas CNPJ (14 dígitos).
-  3. Usar `status=divulgas` / `abertas` em `MURALIC` e `status=em_vigencia` + janela `vigencia` em `MURALCON` para coleta enxuta e baixo volume de *egress*.
+  3. Usar `status=divulgadas` em `MURALIC` *(o Swagger oficial grafa `divulgas`, mas a API real exige `divulgadas` — `divulgas` retorna `HTTP 400`, corrigido no adaptador `tcePiOfficialAdapter.js`)* e `status=em_vigencia` + `limit=50` + janela `14d` em `MURALCON` para coleta rápida e sem timeout.
+
+---
+
+## 5. Auditoria Complementar Onda 4 — `2026-12-08` (TCM-BA, TCE-MA, Transparência MA, RN, AL e TCE-BA)
+
+**Objetivo:** Prospectar ao vivo uma **7ª API pública oficial** no Nordeste cobrindo Bahia, Maranhão, Rio Grande do Norte e Alagoas com TLS estrito, respeito a `robots.txt`, zero bypass de autenticação/CAPTCHA e dados reais atualizados em dezembro/2026.
+
+### 5.1 Matriz Comparativa Onda 4
+
+| Fonte / Órgão | Base URL oficial | Spec / `robots.txt` / TLS | CORS | Latência | Frescor 2026 | Veredito |
+|---|---|---|---:|---:|---|---|
+| **🥇 TCM-BA (`portaltcm-api`, 417 municípios BA)** | `https://portaltcm-api.tcm.ba.gov.br` | **OpenAPI 3.1.0 oficial** (`/v3/api-docs`, `111` rotas, `sec=false`, TLS válido; `www.tcm.ba.gov.br/robots.txt` sem `Disallow`) | Não (`server_only`) | **`569–844 ms`** (`/api/licitacao/editais`) | **Tempo real** (`2026-12-02`, aberturas até `2026-12-23`; `161` editais em nov–dez/2026 nos 16 polos BA) | **🏆 Recomendada como 7ª API pública oficial ativa** (417 municípios + 10 entidades de saneamento/limpeza BA) |
+| **TCE-MA (`*.apps.tcema.tc.br`)** | `sinc-contrata-api` / `tce-api` / `sinc-fiscal-2026-api` | `sinc-contrata-api` `HTTP 401`; `tce-api` *timeout* `12 s`; `sinc-fiscal` OpenAPI 3.0.1 apenas remessa contábil | Variável | `220 ms` / timeout | Sem endpoint público de consulta de editais | **❌ Não ativar** (manter MA via PNCP + murais manuais) |
+| **Transparência MA / Dados MA** | `transparencia.ma.gov.br` / `dados.ma.gov.br` | `transparencia.ma` sem `/api/consulta-licitacoes` (`HTTP 404`, cobre apenas despesas/unidades); `dados.ma` TLS inválido (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`) | Sim (`*`) | `283–443 ms` | — | **❌ Não ativar** |
+| **Rio Grande do Norte (RN)** | `dados.rn.gov.br` / `transparencia.rn.gov.br` / `apidadosabertos.tce.rn.gov.br` | `dados.rn` declara **`Disallow: /api/`** (`0` datasets); `transparencia.rn` **`ERR_TLS_CERT_ALTNAME_INVALID`**; TCE-RN SIAI `HTTP 404`/instável | Variável | `332–763 ms` | `0` datasets | **❌ Não ativar** (manter RN via PNCP + Compras.gov.br) |
+| **Alagoas (AL)** | `dados.al.gov.br/catalogo` / `tceal.tc.br` | CKAN `HTTP 200` (`robots.txt` aberto), porém **`0` datasets de licitação** e `1` de indicador IDG; `tceal.tc.br` apenas consulta PHP web | Sim (`*`) | `118–200 ms` | Sem feed de editais/contratos | **❌ Não ativar** (manter AL via PNCP + Compras.gov.br) |
+| **TCE-BA / Dados BA / Salvador** | `dados.ba.gov.br` / `tce.ba.gov.br` / `dados.salvador.ba.gov.br` | `dados.ba.gov.br` mantém **`UNABLE_TO_VERIFY_LEAF_SIGNATURE`**; `dados.salvador` CKAN `HTTP 404`; `tce.ba` sem OpenAPI público | Não | `147–590 ms` | — | **❌ Coberto via TCM-BA** (municípios, incl. Salvador `id=334`) **+ PNCP** (Estado BA) |
+
+### 5.2 Detalhamento Técnico — 🏆 TCM-BA (`https://portaltcm-api.tcm.ba.gov.br`)
+- **Especificação OpenAPI 3.1.0 verificada ao vivo (`HTTP 200`, `809 ms`):** `https://portaltcm-api.tcm.ba.gov.br/v3/api-docs` (`111` rotas, `Portal TCM`, sem autenticação em todas as rotas de consulta pública `sec=false`).
+- **Endpoints validados ao vivo (`HTTP 200`, sem API Key, sem CAPTCHA):**
+  - `GET /api/referencia/entidades-por-municipio` (`750 ms`): **`1.105` unidades jurisdicionadas** nos **417 municípios da Bahia**, incluindo **10 entidades dedicadas de saneamento / limpeza urbana / meio ambiente** (`EMASA Itabuna` `967`, `LIMPURB Salvador` `928`, `SAAE Alagoinhas` `831`, `SAAE Juazeiro` `855`, `EMASA Mata de São João` `1095`, etc.) e os maiores polos industriais do Estado (**Salvador `334`**, **Camaçari `69`**, **Feira de Santana `129`**, **Vitória da Conquista `411`**, **Lauro de Freitas `230`**, **Simões Filho `375`**, **Dias d'Ávila `118`**, **Candeias `77`**, **Ilhéus `163`**, **Itabuna `176`**, **Juazeiro `217`**, **Barreiras `39`**, **Luís Eduardo Magalhães `991`**, **Alagoinhas `8`**).
+  - `GET /api/licitacao/modalidades` (`562 ms`): tabela oficial de modalidades.
+  - `GET /api/licitacao/editais?entidades=<id>&ano=<YYYY>&mes=<M>` (`569–844 ms`): retorna editais estruturados com `idEdital`, `cdUnidade`, `nuEdital`, `nuProcessoAdministrativo`, `nuProcessoLicitatorio`, `dtPublicacaoEdital`, `dtAberturaProposta`, `dtHorarioAbertura`, `dsObjeto`, `dsInformacoesComplementares`, `vlEstimadoLicitacao`, `stEditalSigiloso` (`0|1`), `de_Modalidade`.
+  - **Cobertura real medida em `6,09 s` (16 polos estratégicos BA, lotes de 4):** **`15` editais em dez/2026** (8 primeiros dias) + **`146` editais em nov/2026** (`161` no total), incluindo edital ambiental qualificado em Salvador (`TCMBA-291272`, `R$ 1.694.770,00`, coleta/transporte/tratamento de resíduos — `62,2 pts`, Excelência Ambiental).
+- **Requisitos técnicos e de higiene ao integrar:**
+  1. **Execução `server_only`:** API não envia cabeçalho `Access-Control-Allow-Origin`.
+  2. **1 entidade por chamada em `/api/licitacao/editais`:** listas separadas por vírgula ou repetidas retornam `HTTP 500`; varrer os 16–20 polos/SAAEs estratégicos em lotes concorrentes de 4 (`~6 s` no total). Evitar `/api/licitacao` sem `/editais` (lento / timeout em Salvador).
+  3. **Higiene & LGPD:** zero CPFs/e-mails retornados no payload; descartar `nmUsuarioSGBD` em `rawPayload`, respeitar `stEditalSigiloso === 1` (`VALUE_STATUS.SIGILOSO`) e normalizar artefatos de texto/HTML em `dsObjeto` (ex.: `H1 SPAN STYLEFONTSIZE...` observado no SAAE Alagoinhas).
+  4. **Filtro estrito V2:** aplicar `qualifyOpportunitySync` (score ≥ 40 + `matchedCompanies.length > 0`) no robô server-side para evitar ruído de saúde/educação/obras municipais.
