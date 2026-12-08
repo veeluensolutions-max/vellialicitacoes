@@ -35,7 +35,16 @@ import {
   computeCommercialIndicators,
   matchesSourceFilter
 } from '../src/services/v2/commercialPipelineService.js';
-import { PrivateProcurementService, PRIVATE_SUPPLIER_STATUS } from '../src/services/v2/privateProcurementService.js';
+import {
+  PrivateProcurementService,
+  PRIVATE_SUPPLIER_STATUS,
+  CANONICAL_PRIVATE_TARGETS
+} from '../src/services/v2/privateProcurementService.js';
+import {
+  CANONICAL_V2_SOURCES,
+  CANONICAL_V2_BUYERS,
+  buildIdempotentCatalogSeed
+} from '../src/services/v2/v2CatalogModels.js';
 import { FutureRadarService } from '../src/services/v2/futureRadarService.js';
 import { applyContractAmendment, FUTURE_ENTITY_TYPE } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import { AlertCenterV2Service } from '../src/services/v2/alertCenterV2Service.js';
@@ -385,7 +394,7 @@ test('Desempenho Real (SLA): qualificação de 120 exemplos, 8 indicadores sobre
   assert.ok(expMs < 500, `Exportação CSV+PDF (200 itens) excedeu 500ms (${expMs.toFixed(1)}ms)`);
 });
 
-test('Integridade de Migrações (001–011): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
+test('Integridade de Migrações (001–011 + 013): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
   const expectedPairs = [
     ['001_v2_foundation.sql', '001_v2_foundation_down.sql'],
     ['002_v2_validated_public_sources.sql', '002_v2_validated_public_sources_down.sql'],
@@ -397,7 +406,8 @@ test('Integridade de Migrações (001–011): cada migração aditiva possui rol
     ['008_v2_wave1_source_evidence.sql', '008_v2_wave1_source_evidence_down.sql'],
     ['009_v2_phase1_catalog_expansion.sql', '009_v2_phase1_catalog_expansion_down.sql'],
     ['010_v2_wave2_source_evidence.sql', '010_v2_wave2_source_evidence_down.sql'],
-    ['011_v2_phase5_private_procurement_enhancements.sql', '011_v2_phase5_private_procurement_enhancements_down.sql']
+    ['011_v2_phase5_private_procurement_enhancements.sql', '011_v2_phase5_private_procurement_enhancements_down.sql'],
+    ['013_v2_wave3_official_sources_and_b2b_audit.sql', '013_v2_wave3_official_sources_and_b2b_audit_down.sql']
   ];
 
   const legacyTables = ['opportunities', 'access_users', 'audit_logs', 'document_vault', 'internal_chat'];
@@ -992,4 +1002,56 @@ test('Provisionador Supabase Auth + RBAC: gera plano idempotente, bloqueia cutov
   // Readiness falha se houver apenas ANALISTA vinculado (sem ADMIN)
   const noAdminCheck = evaluateCutoverReadiness([buildRbacProfileRow(legacyUsers[1], 'bbbb-2222')], 0);
   assert.equal(noAdminCheck.readyForMigration012, false);
+});
+
+test('Paridade Catálogo V2 vs Pacote SQL 000 (Migração 013): todas as 35 fontes, 74 compradores, vínculos buyer_sources e portais privados auditados presentes no bundle de Go-Live', () => {
+  const bundleUp = fs.readFileSync(path.join(ROOT_DIR, 'migrations/000_all_v2_migrations_bundle.sql'), 'utf8');
+  const mig013 = fs.readFileSync(
+    path.join(ROOT_DIR, 'migrations/013_v2_wave3_official_sources_and_b2b_audit.sql'),
+    'utf8'
+  );
+  const seed = buildIdempotentCatalogSeed({ allToValidate: false });
+
+  // 1) Todas as 35 fontes canônicas presentes no bundle SQL consolidado
+  const missingSources = CANONICAL_V2_SOURCES.filter((s) => !bundleUp.includes(`'${s.id}'`));
+  assert.deepEqual(missingSources.map((s) => s.id), [], 'Todas as 35 fontes canônicas devem existir no bundle SQL');
+
+  // 2) Todos os 74 compradores presentes (e URLs oficiais preenchidas)
+  const missingBuyers = CANONICAL_V2_BUYERS.filter((b) => !bundleUp.includes(`'${b.id}'`));
+  assert.deepEqual(missingBuyers.map((b) => b.id), [], 'Todos os 74 compradores canônicos devem existir no bundle SQL');
+  const missingBuyerUrls = CANONICAL_V2_BUYERS.filter((b) => b.officialUrl && !bundleUp.includes(b.officialUrl));
+  assert.deepEqual(
+    missingBuyerUrls.map((b) => `${b.id}:${b.officialUrl}`),
+    [],
+    'Todas as URLs oficiais de compradores canônicos devem existir no bundle SQL'
+  );
+
+  // 3) Todos os vínculos buyer_sources presentes
+  const missingLinks = seed.buyerSources.filter(
+    (l) => !bundleUp.includes(`'${l.buyer_id}', '${l.source_id}'`)
+  );
+  assert.deepEqual(
+    missingLinks.map((l) => `${l.buyer_id}->${l.source_id}`),
+    [],
+    'Todos os vínculos oficiais buyer_sources devem existir no bundle SQL'
+  );
+
+  // 4) Todas as URLs auditadas de fornecedores em CANONICAL_PRIVATE_TARGETS presentes
+  const missingTargetUrls = CANONICAL_PRIVATE_TARGETS.filter(
+    (t) => t.officialSupplierUrl && !bundleUp.includes(t.officialSupplierUrl)
+  );
+  assert.deepEqual(
+    missingTargetUrls.map((t) => `${t.id}:${t.officialSupplierUrl}`),
+    [],
+    'Todos os portais oficiais auditados de alvos privados devem existir no bundle SQL'
+  );
+
+  // 5) Migração 013 promove PB/TCE-PE/TCE-CE/TCE-PI e encerra status a_validar das 4 plataformas B2B
+  for (const id of ['source-tce-pe', 'source-tce-ce', 'source-tce-pi', 'source-portal-estadual-pb']) {
+    assert.ok(mig013.includes(`'${id}'`), `Migração 013 deve configurar ${id}`);
+  }
+  assert.ok(mig013.includes("status = 'pausada'") && mig013.includes("WHERE id = 'source-bionexo'"));
+  assert.ok(mig013.includes("WHERE id = 'plat-bionexo'"));
+  assert.equal(mig013.includes('supplier_status ='), false, 'Migração 013 não deve sobrescrever homologações humanas');
+  assert.equal(bundleUp.includes('012_v2_auth_rbac_cutover.sql'), false, 'Migração 012 deve permanecer fora do bundle 000');
 });

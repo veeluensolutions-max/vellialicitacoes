@@ -26,10 +26,12 @@ const UP_FILES = [
   '008_v2_wave1_source_evidence.sql',
   '009_v2_phase1_catalog_expansion.sql',
   '010_v2_wave2_source_evidence.sql',
-  '011_v2_phase5_private_procurement_enhancements.sql'
+  '011_v2_phase5_private_procurement_enhancements.sql',
+  '013_v2_wave3_official_sources_and_b2b_audit.sql'
 ];
 
 const DOWN_FILES = [
+  '013_v2_wave3_official_sources_and_b2b_audit_down.sql',
   '011_v2_phase5_private_procurement_enhancements_down.sql',
   '010_v2_wave2_source_evidence_down.sql',
   '009_v2_phase1_catalog_expansion_down.sql',
@@ -109,7 +111,9 @@ WHERE o.id = r.id
 
 function buildUpBundle() {
   const header = `-- ============================================================================
--- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001 A 011)
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001–011 + 013)
+-- Nota: Migração 012 (cutover Auth/RBAC) permanece propositalmente separada
+--       para execução pós-provisionamento de usuários em auth.users.
 -- Empresas: Excelência Ambiental & Veeluen Solutions
 --
 -- COMO USAR NO SUPABASE SQL EDITOR:
@@ -164,8 +168,8 @@ SELECT
 
 function buildDownBundle() {
   const header = `-- ============================================================================
--- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 011 A 001)
--- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001 a 011).
+-- VELLIA LICITAÇÕES V2 — ROLLBACK CONSOLIDADO ÚNICO (ORDEM REVERSA: 013, 011–001)
+-- Remove EXCLUSIVAMENTE os objetos criados pelas migrações V2 (001–011 + 013).
 -- Preserva 100% intactas todas as tabelas e registros legados originais.
 -- ============================================================================
 

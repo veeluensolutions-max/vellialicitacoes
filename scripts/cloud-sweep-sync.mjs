@@ -1375,7 +1375,9 @@ export async function runCloudSweep() {
       try {
         const piContractsAdapter = createTcePiContractsAdapter();
         const piContractsMaxPages = Math.max(1, Math.min(3, Number(process.env.FUTURE_TCEPI_MAX_PAGES || 2)));
-        const piContractsLookback = Math.max(1, Number(process.env.FUTURE_TCEPI_LOOKBACK_DAYS || 30));
+        const piContractsLookback = Math.max(1, Number(process.env.FUTURE_TCEPI_LOOKBACK_DAYS || 14));
+        const piContractsLimit = Math.max(10, Math.min(100, Number(process.env.FUTURE_TCEPI_LIMIT || 50)));
+        const piContractsTimeoutMs = Math.max(8000, Number(process.env.FUTURE_TCEPI_TIMEOUT_MS || 20000));
         const seenPiContracts = new Set();
         let piCursor = null;
 
@@ -1387,8 +1389,8 @@ export async function runCloudSweep() {
               esfera: 'todas',
               onlyFutureVigencia: true,
               horizonDays: Number(process.env.FUTURE_TCEPI_HORIZON_DAYS || 365),
-              limit: 100,
-              signal: AbortSignal.timeout(12000)
+              limit: piContractsLimit,
+              signal: AbortSignal.timeout(piContractsTimeoutMs)
             });
             sourceStats.futureContracts.orgsChecked += 1;
             const rows = Array.isArray(res?.items) ? res.items : [];
