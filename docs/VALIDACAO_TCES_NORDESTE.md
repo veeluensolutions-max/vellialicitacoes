@@ -85,3 +85,33 @@
 2. **Integrar `TCE-PE` (`tcePeOfficialAdapter.js`, `server_only`, foco P1 em Pernambuco):**
    - Inspecionar primeiro a página HTML `/DadosAbertos/` (`23,6 KB`) para confirmar os parâmetros de filtro de `ContratoItemObjeto!json` e `LicitacoesDetalhes!json`, viabilizando monitoramento de **COMPESA, SUAPE, Copergás, Porto do Recife e polos industriais (Recife, Ipojuca, Cabo, Goiana, Petrolina, Caruaru)** — inclusive estatais Lei 13.303 fora do PNCP, com link direto para o PDF do edital no LICON.
 3. **Opcional (Fase seguinte): `TCE-CE SIM 1.0`** apenas no módulo **Radar Futuro (`public_contracts`)** para antecipar renovações de contratos de saneamento/meio ambiente nos principais municípios do Ceará (Fortaleza, Caucaia, São Gonçalo do Amarante/Pecém, Sobral, Juazeiro do Norte).
+
+---
+
+## 4. Auditoria Complementar Onda 3 — `2026-12-08` (TCE-PI, TCE-SE, Recife-PE e Fortaleza-CE)
+
+**Objetivo:** Prospectar ao vivo uma **6ª API pública oficial** no Nordeste com TLS estrito, respeito a `robots.txt` e dados reais atualizados em dezembro/2026.
+
+### 4.1 Matriz Comparativa Onda 3
+
+| Fonte / Órgão | Base URL oficial | Spec / `robots.txt` | CORS | Latência | Frescor 2026 | Veredito |
+|---|---|---|---:|---:|---|---|
+| **🥇 TCE-PI (MURALIC v3.0.0 + MURALCON v3.0.1)** | `https://sistemas.tce.pi.gov.br/muralic/api` e `/muralcon/api` | **Swagger 2.0 oficial** (`33–95 ms`), sem key; `robots.txt` bloqueia apenas `/licitacoesweb/` | **Sim (`*`)** | **`224–232 ms`** | **Tempo real** (`2026-12-08T10:00Z`, 476 licitações e 663 contratos em 7 dias) | **🏆 Recomendada como 6ª API oficial ativa** (Editais abertos + Radar Futuro) |
+| **TCE-SE (`visualizadorRelatorios`)** | `https://www.tce.se.gov.br/visualizadorRelatorios/api` | Swagger v1 (`63 ms`), `robots.txt` aberto | Não | `73 ms` | `2026-11-17` (apenas 101 contratos internos da sede do TCE-SE) | **❌ Baixo ROI** (não cobre Estado nem municípios de SE; manter SE via PNCP) |
+| **Dados Abertos Recife-PE (CKAN)** | `https://dados.recife.pe.gov.br/api/3/action` | CKAN Datastore (`89–191 ms`), porém **`robots.txt` declara `Disallow: /api/`** | Não | `89–316 ms` | **Defasado** (`last_modified: 2026-03-02`, 9 meses atrás) | **❌ Não ativar** (respeito estrito a `robots.txt`; Recife já coberto em tempo real via TCE-PE + PNCP) |
+| **Dados Abertos Fortaleza-CE (CKAN)** | `https://dados.fortaleza.ce.gov.br/api/3/action` | CKAN (`239 ms`) | Não | `239 ms` | **Congelado em 2023** (`2023-09-15`) | **❌ Não ativar** (usar PNCP + TCE-CE SIM 1.0) |
+
+### 4.2 Detalhamento Técnico — 🏆 TCE-PI (`sistemas.tce.pi.gov.br`)
+- **Swagger 2.0 oficiais verificados ao vivo (`HTTP 200`):**
+  - **MURALIC v3.0.0 (Licitações):** `https://sistemas.tce.pi.gov.br/muralic/api/swagger.json` (`33 ms`)
+    - `GET /muralic/api/licitacoes`: suporta `expand=true`, `status` (`todas|divulgas|abertas|em_homologacao|nao_finalizadas|finalizadas|canceladas|suspensas`), `esfera` (`todas|estadual|municipal`), `idug`, `codibge`, `dtAlteracao` (`YYYY-MM-DD`), `dtAbertura` (`YYYY-MM-DD`), `offset`, `limit`.
+    - `GET /muralic/api/licitacoes/{idlic}` e `GET /muralic/api/licitacoes/{idlic}/arquivos/{idarq}` (anexos oficiais).
+    - `GET /muralic/api/ugs`: `999` unidades gestoras estaduais e municipais do Piauí.
+    - **Amostra real (`dtAlteracao=2026-12-01`, `limit=100`, `224 ms`):** `476` licitações na semana (`95/100` em status `Divulgada`), incluindo **`8` editais abertos de consultoria ambiental / resíduos sólidos** com aberturas entre `2026-12-08` e `2026-12-21` (ex.: `LW-011809/26` PM Paulistana — engenharia e consultoria ambiental; `LW-011808/26` PM Betânia do Piauí — resíduos sólidos `R$ 226.430,76`; `LW-011817/26` PM Wall Ferraz — tratamento/disposição de resíduos `R$ 44.029,26`).
+  - **MURALCON v3.0.1 (Contratos — Radar Futuro):** `https://sistemas.tce.pi.gov.br/muralcon/api/swagger.json` (`95 ms`)
+    - `GET /muralcon/api/contratos`: suporta `expand=true`, `status` (`todos|aguarda_vigencia|em_vigencia|...`), `esfera`, `idug`, `codibge`, `vigencia` (`YYYY-MM-DD_YYYY-MM-DD`), `dtAlteracao`, `offset`, `limit` (máx `100`).
+    - **Amostra real (`dtAlteracao=2026-12-01`, `232 ms`):** `663` contratos alterados em 7 dias com `inicioVigenciaAtual`, `fimVigenciaAtual`, `valorContratado`, `objeto`, `nomeContratada`, `docContratada`.
+- **Requisitos de segurança e higiene ao integrar:**
+  1. Normalizar o campo `href` retornado em `http://` para `https://sistemas.tce.pi.gov.br/...` (exigência HTTPS estrita).
+  2. Em `MURALCON`, mascarar/omitir `docContratada` quando tiver 11 dígitos (CPF de pessoa física — conformidade LGPD), mantendo apenas CNPJ (14 dígitos).
+  3. Usar `status=divulgas` / `abertas` em `MURALIC` e `status=em_vigencia` + janela `vigencia` em `MURALCON` para coleta enxuta e baixo volume de *egress*.
