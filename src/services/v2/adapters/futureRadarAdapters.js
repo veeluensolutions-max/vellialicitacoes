@@ -2009,3 +2009,224 @@ export function createTceCeContractsAdapter(options = {}) {
     }
   };
 }
+
+/**
+ * Configuração oficial TCE-PI MURALCON v3.0.1 — validada ao vivo em 2026-12-08.
+ */
+export const TCE_PI_CONTRACTS_CONFIG = Object.freeze({
+  sourceId: 'source-tce-pi',
+  baseUrl: 'https://sistemas.tce.pi.gov.br/muralcon/api',
+  swaggerUrl: 'https://sistemas.tce.pi.gov.br/muralcon/api/swagger.json',
+  portalUrl: 'https://sistemas.tce.pi.gov.br/muralcon/',
+  contractsPath: '/contratos',
+  executionMode: 'server_only',
+  corsAllowed: true
+});
+
+function normalizeTcePiContractHref(rawHref) {
+  if (!rawHref) return TCE_PI_CONTRACTS_CONFIG.portalUrl;
+  try {
+    const parsed = new URL(String(rawHref).trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return TCE_PI_CONTRACTS_CONFIG.portalUrl;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'sistemas.tce.pi.gov.br' && !host.endsWith('.tce.pi.gov.br')) {
+      return TCE_PI_CONTRACTS_CONFIG.portalUrl;
+    }
+    parsed.protocol = 'https:';
+    return parsed.toString();
+  } catch {
+    return TCE_PI_CONTRACTS_CONFIG.portalUrl;
+  }
+}
+
+/**
+ * 12. ADAPTADOR OFICIAL TCE-PI — CONTRATOS VIGENTES (MURALCON v3.0.1, server-only)
+ * Validado 200 OK em 2026-12-08: GET /muralcon/api/contratos?expand=true&status=em_vigencia&dtAlteracao=...
+ * - Higiene LGPD: mantém docContratada somente quando for CNPJ (14 dígitos); descarta CPF (11 dígitos)
+ *   antes de montar o registro normalizado e o rawPayload.
+ */
+export function createTcePiContractsAdapter(options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const baseUrl = (options.baseUrl || TCE_PI_CONTRACTS_CONFIG.baseUrl).replace(/\/+$/, '');
+
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    const hrefMatch = String(raw.href || '').match(/\/contratos\/(\d+)/i);
+    const contractId = hrefMatch ? hrefMatch[1] : String(raw.id || '').trim();
+    const numProcTce = String(raw.numProcessoTce || '').trim();
+    const numContrato = String(raw.numContrato || numProcTce || contractId).trim();
+    const objectText = String(raw.objeto || '').trim();
+    if ((!contractId && !numProcTce) || !objectText) return null;
+
+    const buyerName = String(raw.orgao || 'Órgão Público (PI)').trim();
+    const city = String(raw.municipio || 'Teresina').trim();
+    const startCheck = sanitizeValidIsoDate(raw.inicioVigenciaAtual || raw.dataCriacao);
+    const endCheck = sanitizeValidIsoDate(raw.fimVigenciaAtual);
+    const currentVal = parsePositiveNumberOrNull(raw.valorContratado);
+
+    // Higiene LGPD: aceitar apenas CNPJ (14 dígitos); nunca persistir CPF (11 dígitos) em texto puro
+    const rawDocDigits = String(raw.docContratada || '').replace(/\D+/g, '');
+    const safeSupplierCnpj = rawDocDigits.length === 14 ? rawDocDigits : null;
+    const { docContratada: _rawDocContratada, ...safeRawBase } = raw;
+    const safeRaw = safeSupplierCnpj ? { ...safeRawBase, docContratada: safeSupplierCnpj } : safeRawBase;
+
+    const externalId = contractId ? `TCEPI-${contractId}` : `TCEPI-${numProcTce.replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+    const safeToken = externalId.replace(/[^a-zA-Z0-9_-]+/g, '-');
+
+    return {
+      id: `CTR-${safeToken}`,
+      entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+      sourceId: TCE_PI_CONTRACTS_CONFIG.sourceId,
+      externalId,
+      pncpPurchaseId: null,
+      pncpAtaId: null,
+      codigoOrgao: raw.idOrgaoOuUg ? String(raw.idOrgaoOuUg) : null,
+      buyerName,
+      buyerCnpj: null,
+      uf: 'PI',
+      city,
+      contractNumber: numContrato,
+      categoryName: raw.procedimentoOrigem ? String(raw.procedimentoOrigem).trim() : null,
+      object: objectText,
+      winnerSupplierName: raw.nomeContratada ? String(raw.nomeContratada).trim() : null,
+      winnerSupplierNi: safeSupplierCnpj,
+      startDate: startCheck.isoDate,
+      endDate: endCheck.isoDate,
+      originalEndDate: endCheck.isoDate,
+      initialValue: currentVal,
+      currentValue: currentVal,
+      accumulatedValue: currentVal,
+      knownValue: currentVal,
+      valueStatus: currentVal !== null ? VALUE_STATUS.CONTRATADO : VALUE_STATUS.NAO_INFORMADO,
+      amendmentsCount: 0,
+      amendmentsHistory: [],
+      lifecycleStatus: FUTURE_LIFECYCLE.PREVISTO,
+      officialUrl: normalizeTcePiContractHref(raw.href),
+      warnings: [startCheck.warning, endCheck.warning].filter(Boolean),
+      rawPayload: safeRaw
+    };
+  }
+
+  return {
+    id: 'adapter-tce-pi-contracts-v1',
+    sourceId: TCE_PI_CONTRACTS_CONFIG.sourceId,
+    entityType: FUTURE_ENTITY_TYPE.CONTRATO,
+    executionMode: 'server_only',
+    normalize,
+
+    async healthCheck(ctx = {}) {
+      const startedAt = Date.now();
+      const res = await fetchImpl(TCE_PI_CONTRACTS_CONFIG.swaggerUrl, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) {
+        throw buildHttpError(res.status, `TCE-PI MURALCON indisponível (${res.status})`, res);
+      }
+      const json = await res.json();
+      return {
+        ok: Boolean(json?.paths && Object.keys(json.paths).length > 0),
+        status: res.status,
+        latencyMs: Date.now() - startedAt,
+        version: json?.info?.version || '3.0.1'
+      };
+    },
+
+    async discover(cursorIn = null, ctx = {}) {
+      const parsed = cursorIn ? JSON.parse(String(cursorIn)) : {};
+      const now = ctx.now instanceof Date ? ctx.now : new Date();
+      const lookbackDays = Math.max(1, Number(ctx.lookbackDays ?? 30));
+      const defaultFrom = new Date(now.getTime() - lookbackDays * 86400000);
+      const dtAlteracao = formatIsoDateYmd(ctx.dtAlteracao || parsed.dtAlteracao || defaultFrom);
+      const status = String(ctx.status || parsed.status || 'em_vigencia').trim();
+      const esfera = String(ctx.esfera || parsed.esfera || 'todas').trim();
+      const offset = Math.max(0, Number(ctx.offset ?? parsed.offset ?? 0));
+      const limit = Math.min(100, Math.max(1, Number(ctx.limit ?? 100)));
+
+      const onlyFutureVigencia = ctx.onlyFutureVigencia !== false;
+      const horizonDays = Number(ctx.horizonDays ?? 365);
+      const todayIso = formatIsoDateYmd(now);
+      const horizonIso =
+        Number.isFinite(horizonDays) && horizonDays > 0
+          ? formatIsoDateYmd(new Date(now.getTime() + horizonDays * 86400000))
+          : null;
+
+      const params = new URLSearchParams({
+        expand: 'true',
+        status,
+        esfera,
+        dtAlteracao,
+        offset: String(offset),
+        limit: String(limit)
+      });
+      if (ctx.idug) params.set('idug', String(ctx.idug).trim());
+      if (ctx.codibge) params.set('codibge', String(ctx.codibge).trim());
+      if (ctx.vigencia) params.set('vigencia', String(ctx.vigencia).trim());
+
+      const url = `${baseUrl}${TCE_PI_CONTRACTS_CONFIG.contractsPath}?${params.toString()}`;
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        signal: ctx.signal,
+        headers: { Accept: 'application/json' }
+      });
+
+      if (res.status === 204) {
+        return {
+          items: [],
+          nextCursor: JSON.stringify({ dtAlteracao, status, esfera, offset, hasMore: false }),
+          warnings: ['HTTP 204 No Content: sem contratos TCE-PI para o período.'],
+          stats: { totalRead: 0, rejectedCount: 0 }
+        };
+      }
+      if (!res.ok) {
+        throw buildHttpError(res.status, `TCE-PI MURALCON retornou HTTP ${res.status}`, res);
+      }
+
+      const json = await res.json();
+      const rawItems = Array.isArray(json?.items) ? json.items : [];
+      const totalSize = Number(json?.size ?? rawItems.length);
+      const items = [];
+      let rejectedCount = 0;
+
+      for (const row of rawItems) {
+        const norm = normalize(row);
+        if (!norm) {
+          rejectedCount += 1;
+          continue;
+        }
+        if (onlyFutureVigencia) {
+          if (!norm.endDate || norm.endDate < todayIso) continue;
+          if (horizonIso && norm.endDate > horizonIso) continue;
+        }
+        items.push(norm);
+      }
+
+      const nextOffset = offset + rawItems.length;
+      const hasMore = rawItems.length > 0 && nextOffset < totalSize && Boolean(json?.next);
+
+      return {
+        items,
+        nextCursor: JSON.stringify({
+          dtAlteracao,
+          status,
+          esfera,
+          offset: hasMore ? nextOffset : 0,
+          hasMore
+        }),
+        warnings: items.flatMap((i) => i.warnings || []),
+        stats: { totalRead: rawItems.length, rejectedCount },
+        meta: { url, httpStatus: res.status, totalRegistros: totalSize }
+      };
+    },
+
+    async fetchDetails(externalId) {
+      return {
+        externalId,
+        sourceId: TCE_PI_CONTRACTS_CONFIG.sourceId,
+        entityType: FUTURE_ENTITY_TYPE.CONTRATO
+      };
+    }
+  };
+}

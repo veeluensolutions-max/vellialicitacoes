@@ -36,6 +36,10 @@ on:
         description: 'Consultar API oficial TCE-CE SIM 1.0 no Radar Futuro de contratos CE (true/false)'
         required: false
         default: 'true'
+      include_tce_pi:
+        description: 'Consultar API oficial TCE-PI MURALIC/MURALCON — editais e contratos PI (true/false)'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -46,7 +50,7 @@ concurrency:
 
 jobs:
   sync-portals-supabase:
-    name: Varredura Oficial V2 (PNCP + Compras.gov.br + PB + TCE-PE + TCE-CE) -> Supabase
+    name: Varredura Oficial V2 (PNCP + Compras.gov.br + PB + TCE-PE + TCE-CE + TCE-PI) -> Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -70,6 +74,7 @@ jobs:
           SWEEP_ENABLE_DADOS_PB: ${{ inputs.include_dados_pb || 'true' }}
           SWEEP_ENABLE_TCE_PE: ${{ inputs.include_tce_pe || 'true' }}
           SWEEP_ENABLE_TCE_CE: ${{ inputs.include_tce_ce || 'true' }}
+          SWEEP_ENABLE_TCE_PI: ${{ inputs.include_tce_pi || 'true' }}
           SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud

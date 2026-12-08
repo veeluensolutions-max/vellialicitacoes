@@ -31,6 +31,7 @@ import {
   createTcePeInstrumentsAdapter,
   createTceCeContractsAdapter,
   TCE_CE_STRATEGIC_MUNICIPALITIES,
+  createTcePiContractsAdapter,
   createPncpPcaAdapter
 } from '../src/services/v2/adapters/futureRadarAdapters.js';
 import { validateAdapterContract } from '../src/services/v2/ingestionRunnerContract.js';
@@ -677,4 +678,104 @@ test('TCE-CE SIM 1.0 Radar Futuro: descarta cpf_gestor (LGPD), detecta aditivo P
 
   assert.equal(matchesSourceFilter('TCE-CE', 'source-tce-ce'), true);
   assert.equal(matchesSourceFilter('PNCP', 'source-tce-ce'), false);
+});
+
+test('TCE-PI MURALCON v3.0.1 Radar Futuro: preserva CNPJ 14 dígitos, descarta CPF 11 dígitos (LGPD), promove href para HTTPS e filtra vigência futura', async () => {
+  let requestedUrl = '';
+  const adapter = createTcePiContractsAdapter({
+    fetchImpl: async (url) => {
+      requestedUrl = url;
+      if (url.includes('/swagger.json')) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => ({
+            swagger: '2.0',
+            info: { version: '3.0.1', title: 'MURALCON API' },
+            paths: { '/contratos': { get: {} } }
+          })
+        };
+      }
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          size: 3,
+          items: [
+            {
+              href: 'http://sistemas.tce.pi.gov.br/muralcon/api/contratos/790101',
+              orgao: 'AGESPISA - ÁGUAS E ESGOTOS DO PIAUÍ',
+              municipio: 'Teresina',
+              numContrato: '088/2026',
+              numProcessoTce: '009876/2026',
+              procedimentoOrigem: 'Pregão Eletrônico',
+              objeto: 'SERVIÇOS CONTINUADOS DE MONITORAMENTO DE EFLUENTES E OPERAÇÃO DE ETE',
+              nomeContratada: 'AMBIENTAL NORDESTE LTDA',
+              docContratada: '12.345.678/0001-99',
+              inicioVigenciaAtual: '2026-08-01',
+              fimVigenciaAtual: '2027-07-31',
+              valorContratado: 612400.75
+            },
+            {
+              href: 'http://sistemas.tce.pi.gov.br/muralcon/api/contratos/790102',
+              orgao: 'PREFEITURA MUNICIPAL DE PICOS',
+              municipio: 'Picos',
+              numContrato: '015/2026',
+              objeto: 'CONSULTORIA AMBIENTAL E LICENCIAMENTO DE ATERRO SANITÁRIO',
+              nomeContratada: 'PROFISSIONAL AUTÔNOMO PESSOA FÍSICA',
+              docContratada: '123.456.789-01',
+              inicioVigenciaAtual: '2026-09-01',
+              fimVigenciaAtual: '2027-03-30',
+              valorContratado: 88000
+            },
+            {
+              href: 'http://sistemas.tce.pi.gov.br/muralcon/api/contratos/790103',
+              orgao: 'PREFEITURA MUNICIPAL DE FLORIANO',
+              municipio: 'Floriano',
+              numContrato: '002/2025',
+              objeto: 'CONTRATO VENCIDO DE COLETA DE RESÍDUOS',
+              nomeContratada: 'EMPRESA ANTIGA LTDA',
+              docContratada: '98.765.432/0001-10',
+              inicioVigenciaAtual: '2025-01-10',
+              fimVigenciaAtual: '2026-05-15',
+              valorContratado: 150000
+            }
+          ]
+        })
+      };
+    }
+  });
+
+  assert.equal(validateAdapterContract(adapter).valid, true);
+  assert.equal(adapter.executionMode, 'server_only');
+
+  const health = await adapter.healthCheck();
+  assert.equal(health.ok, true);
+  assert.equal(health.version, '3.0.1');
+
+  const now = new Date('2026-12-08T12:00:00Z');
+  const res = await adapter.discover(null, { now, onlyFutureVigencia: true, horizonDays: 365 });
+  assert.ok(requestedUrl.includes('status=em_vigencia'));
+  assert.ok(requestedUrl.includes('expand=true'));
+  assert.equal(res.items.length, 2); // descartou contrato vencido em 2026-05-15
+
+  // Registro 1: empresa (CNPJ 14 dígitos preservado, HTTPS aplicado)
+  const pj = res.items[0];
+  assert.equal(pj.id, 'CTR-TCEPI-790101');
+  assert.equal(pj.sourceId, 'source-tce-pi');
+  assert.equal(pj.uf, 'PI');
+  assert.equal(pj.city, 'Teresina');
+  assert.equal(pj.winnerSupplierNi, '12345678000199');
+  assert.equal(pj.rawPayload.docContratada, '12345678000199');
+  assert.equal(pj.currentValue, 612400.75);
+  assert.equal(pj.officialUrl, 'https://sistemas.tce.pi.gov.br/muralcon/api/contratos/790101');
+
+  // Registro 2: pessoa física (CPF 11 dígitos descartado em winnerSupplierNi e rawPayload — LGPD)
+  const pf = res.items[1];
+  assert.equal(pf.id, 'CTR-TCEPI-790102');
+  assert.equal(pf.winnerSupplierNi, null);
+  assert.equal(pf.rawPayload.docContratada, undefined);
+
+  assert.equal(matchesSourceFilter('TCE-PI', 'source-tce-pi'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-tce-pi'), false);
 });

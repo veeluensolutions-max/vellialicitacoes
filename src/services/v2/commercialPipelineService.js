@@ -165,6 +165,12 @@ export function matchesSourceFilter(rawSource, filterSource) {
   ) {
     return true;
   }
+  if (
+    b === 'source-tce-pi' &&
+    (a.includes('tce-pi') || a.includes('tcepi') || a.includes('muralic') || a.includes('muralcon') || a.includes('tce.pi.gov'))
+  ) {
+    return true;
+  }
   return a.includes(b.replace(/^source-/, ''));
 }
 

@@ -46,6 +46,7 @@ import {
   TCE_PE_OFFICIAL_CONFIG,
   TCE_PE_STRATEGIC_UNITS
 } from '../src/services/v2/adapters/tcePeOfficialAdapter.js';
+import { createTcePiOfficialAdapter } from '../src/services/v2/adapters/tcePiOfficialAdapter.js';
 import {
   createComprasGovArpAdapter,
   createComprasGovContractsAdapter,
@@ -55,6 +56,7 @@ import {
   createDadosPbPcaAdapter,
   createTcePeInstrumentsAdapter,
   createTceCeContractsAdapter,
+  createTcePiContractsAdapter,
   FUTURE_ENTITY_TYPE,
   COMPRASGOV_STRATEGIC_CONTRACT_ORGS,
   COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS,
@@ -205,10 +207,11 @@ export async function runCloudSweep() {
   const includeDadosPb = String(process.env.SWEEP_ENABLE_DADOS_PB || 'true').toLowerCase() !== 'false';
   const includeTcePe = String(process.env.SWEEP_ENABLE_TCE_PE || 'true').toLowerCase() !== 'false';
   const includeTceCe = String(process.env.SWEEP_ENABLE_TCE_CE || 'true').toLowerCase() !== 'false';
+  const includeTcePi = String(process.env.SWEEP_ENABLE_TCE_PI || 'true').toLowerCase() !== 'false';
   configureSupabaseFromEnv();
 
   console.log(
-    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
+    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, tcePi=${includeTcePi}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
   );
   const conn = await supabaseClient.testConnection();
   let supabaseOfflineDryRun = false;
@@ -336,9 +339,14 @@ export async function runCloudSweep() {
       dailyRead: 0,
       status: includeTcePe ? 'OK' : 'SKIPPED'
     },
+    tcePi: {
+      scanned: 0,
+      officialApiRead: 0,
+      status: includeTcePi ? 'OK' : 'SKIPPED'
+    },
     pncpPetrobrasFilter: { scanned: 0, status: 'OK' },
     futureArp: { scanned: 0, relevant: 0, pbScanned: 0, peScanned: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' },
-    futureContracts: { scanned: 0, relevant: 0, orgsChecked: 0, pbScanned: 0, peScanned: 0, ceScanned: 0, status: includeFutureContracts ? 'OK' : 'SKIPPED' },
+    futureContracts: { scanned: 0, relevant: 0, orgsChecked: 0, pbScanned: 0, peScanned: 0, ceScanned: 0, piScanned: 0, status: includeFutureContracts ? 'OK' : 'SKIPPED' },
     futurePca: { scanned: 0, relevant: 0, groupsChecked: 0, pbScanned: 0, status: includeFuturePca ? 'OK' : 'SKIPPED' }
   };
   const skipLegacySearch = String(process.env.SWEEP_SKIP_LEGACY_SEARCH || '').toLowerCase() === 'true';
@@ -759,6 +767,74 @@ export async function runCloudSweep() {
     } catch (err) {
       sourceStats.tcePe.status = `AVISO_OFICIAL: ${err.message}`;
       console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial TCE-PE:', err.message);
+    }
+  }
+
+  // 3B-3. API Oficial TCE-PI MURALIC v3.0.0 (Editais abertos do Estado e 999 UGs do Piauí)
+  const tcePiOfficialRuns = [];
+  const tcePiProvenanceCandidates = [];
+  if (includeTcePi && isFeatureEnabled('v2DirectPublicAdapters')) {
+    try {
+      const tcePiAdapter = createTcePiOfficialAdapter();
+      const piLookbackDays = Math.max(1, Number(process.env.SWEEP_TCEPI_LOOKBACK_DAYS || 7));
+      const piMaxPages = Math.max(1, Math.min(4, Number(process.env.SWEEP_TCEPI_MAX_PAGES || 2)));
+      const piSeenIds = new Set();
+
+      const piPipe = await runPublicIngestionPipeline(
+        [
+          {
+            sourceId: 'source-tce-pi',
+            adapter: tcePiAdapter,
+            scopeKey: 'cloud_sweep_tcepi_muralic',
+            cursorIn: null,
+            maxPages: piMaxPages,
+            timeoutMs: 12000,
+            maxAttempts: 2,
+            context: {
+              lookbackDays: piLookbackDays,
+              status: 'divulgadas',
+              esfera: 'todas',
+              limit: 100
+            }
+          }
+        ],
+        {
+          persistToCloud: false,
+          triggerType: dryRun ? 'test' : 'scheduled'
+        }
+      );
+
+      for (const run of piPipe.runs || []) {
+        tcePiOfficialRuns.push({ ...run, scopeKey: 'cloud_sweep_tcepi_muralic' });
+        if (run.status === 'success' || run.status === 'partial') {
+          sourceStats.tcePi.officialApiRead += run.totalRead || 0;
+          sourceStats.tcePi.scanned += run.totalRead || 0;
+        } else {
+          sourceStats.tcePi.status = `AVISO_OFICIAL: ${run.errorMessage || run.errorCode || run.status}`;
+        }
+      }
+
+      for (const item of piPipe.opportunities || []) {
+        if (!item?.externalId || piSeenIds.has(item.externalId)) continue;
+        piSeenIds.add(item.externalId);
+        if (!item.isOpenStage) continue;
+        // Filtro estrito pelo motor V2 (100% F1) porque a listagem geral do MURALIC inclui obras/saúde/educação
+        const v2PreCheck = qualifyOpportunitySync(item);
+        const hasV2Match =
+          Array.isArray(v2PreCheck?.matchedCompanies) &&
+          v2PreCheck.matchedCompanies.length > 0 &&
+          Number(v2PreCheck?.primary?.score || 0) >= 40;
+        if (!hasV2Match) continue;
+        const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial TCE-PI (MURALIC v3.0)');
+        if (enriched) {
+          if (ingestCandidate(enriched)) {
+            tcePiProvenanceCandidates.push({ opp: enriched, raw: item });
+          }
+        }
+      }
+    } catch (err) {
+      sourceStats.tcePi.status = `AVISO_OFICIAL: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial TCE-PI:', err.message);
     }
   }
 
@@ -1294,6 +1370,92 @@ export async function runCloudSweep() {
         console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro Contratos (TCE-CE):', err.message);
       }
     }
+
+    if (includeTcePi) {
+      try {
+        const piContractsAdapter = createTcePiContractsAdapter();
+        const piContractsMaxPages = Math.max(1, Math.min(3, Number(process.env.FUTURE_TCEPI_MAX_PAGES || 2)));
+        const piContractsLookback = Math.max(1, Number(process.env.FUTURE_TCEPI_LOOKBACK_DAYS || 30));
+        const seenPiContracts = new Set();
+        let piCursor = null;
+
+        for (let pageIdx = 0; pageIdx < piContractsMaxPages; pageIdx += 1) {
+          try {
+            const res = await piContractsAdapter.discover(piCursor, {
+              lookbackDays: piContractsLookback,
+              status: 'em_vigencia',
+              esfera: 'todas',
+              onlyFutureVigencia: true,
+              horizonDays: Number(process.env.FUTURE_TCEPI_HORIZON_DAYS || 365),
+              limit: 100,
+              signal: AbortSignal.timeout(12000)
+            });
+            sourceStats.futureContracts.orgsChecked += 1;
+            const rows = Array.isArray(res?.items) ? res.items : [];
+            sourceStats.futureContracts.piScanned += rows.length;
+            sourceStats.futureContracts.scanned += rows.length;
+
+            for (const ctr of rows) {
+              if (!ctr?.externalId || seenPiContracts.has(ctr.externalId)) continue;
+              seenPiContracts.add(ctr.externalId);
+              const qual = qualifyOpportunitySync({
+                id: ctr.id,
+                object: ctr.object || '',
+                client: ctr.buyerName || '',
+                state: 'PI',
+                daysLeft: 90
+              });
+              const topScore = qual?.primary?.score || 0;
+              const ctrServiceIds = Array.from(
+                new Set([
+                  ...(qual?.byCompany?.['excelencia-ambiental']?.service_ids || []),
+                  ...(qual?.byCompany?.['veeluen-solutions']?.service_ids || [])
+                ])
+              );
+              if (topScore >= 45 && qual.matchedCompanies.length > 0) {
+                relevantContracts.push({
+                  id: ctr.id,
+                  source_id: 'source-tce-pi',
+                  external_id: ctr.externalId,
+                  pncp_purchase_id: null,
+                  buyer_name: ctr.buyerName || 'Órgão Público (PI)',
+                  buyer_cnpj: null,
+                  uf: 'PI',
+                  city: ctr.city || 'Teresina',
+                  contract_number: ctr.contractNumber || null,
+                  object: ctr.object || '',
+                  winner_supplier_name: ctr.winnerSupplierName || null,
+                  winner_supplier_ni: ctr.winnerSupplierNi || null,
+                  start_date: ctr.startDate || null,
+                  end_date: ctr.endDate || null,
+                  original_end_date: ctr.originalEndDate || ctr.endDate || null,
+                  initial_value: ctr.initialValue ?? null,
+                  current_value: ctr.currentValue ?? null,
+                  accumulated_value: ctr.accumulatedValue ?? null,
+                  amendments_count: Number(ctr.amendmentsCount) || 0,
+                  value_status: ctr.valueStatus || 'nao_informado',
+                  lifecycle_status: 'previsto',
+                  company_ids: qual.matchedCompanies,
+                  service_ids: ctrServiceIds,
+                  confidence: topScore >= 70 ? 'alta' : 'media',
+                  official_url: ctr.officialUrl || null
+                });
+              }
+            }
+
+            const nextParsed = res?.nextCursor ? JSON.parse(res.nextCursor) : null;
+            if (!nextParsed?.hasMore) break;
+            piCursor = res.nextCursor;
+          } catch (piPageErr) {
+            console.warn(`[Vellia Cloud Sweep V2] Aviso em Contratos TCE-PI pág ${pageIdx + 1}:`, piPageErr.message);
+            break;
+          }
+        }
+        sourceStats.futureContracts.relevant = relevantContracts.length;
+      } catch (err) {
+        console.warn('[Vellia Cloud Sweep V2] Aviso no Radar Futuro Contratos (TCE-PI):', err.message);
+      }
+    }
   }
 
   // 3F. Radar Futuro (Fase 4): PCA / PGC por grupo CATSER no Compras.gov.br (2_consultarPgcDetalheCatalogo)
@@ -1595,6 +1757,16 @@ export async function runCloudSweep() {
       });
       if (rec) provenanceRecords.push(rec);
     }
+    for (const entry of tcePiProvenanceCandidates.slice(0, 60)) {
+      const rec = await buildOpportunitySourceRecord(entry.opp, 'source-tce-pi', {
+        externalId: entry.raw?.externalId || entry.raw?.tcePiId || entry.opp.id,
+        officialUrl: entry.raw?.url || entry.opp.url,
+        publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
+        fetchedAt: nowIso,
+        rawPayload: entry.raw?.rawPayload || entry.raw
+      });
+      if (rec) provenanceRecords.push(rec);
+    }
 
     const provResult = await recordOpportunityProvenance(provenanceRecords, { client: supabaseClient });
 
@@ -1839,6 +2011,34 @@ export async function runCloudSweep() {
       }).catch(() => { });
     }
 
+    if (includeTcePi && (tcePiOfficialRuns.length > 0 || sourceStats.futureContracts.piScanned > 0)) {
+      const piContractsMatched = relevantContracts.filter((c) => c.source_id === 'source-tce-pi').length;
+      const piRunRow = {
+        run_key: `tce-pi-muralic:${startedAt}`,
+        source_id: 'source-tce-pi',
+        trigger_type: 'scheduled',
+        started_at: new Date(startedAt).toISOString(),
+        finished_at: new Date().toISOString(),
+        duration_ms: Date.now() - startedAt,
+        status: sourceStats.tcePi.status === 'OK' ? 'success' : 'partial',
+        total_read: sourceStats.tcePi.scanned + sourceStats.futureContracts.piScanned,
+        new_count: tcePiProvenanceCandidates.length + piContractsMatched,
+        updated_count: 0,
+        duplicate_count: 0,
+        rejected_count: 0,
+        error_code: null,
+        error_message: sourceStats.tcePi.status === 'OK' ? null : sourceStats.tcePi.status,
+        warnings: [],
+        metadata: { scopeKey: 'cloud_sweep_tcepi_muralic_muralcon' }
+      };
+      await postOptionalV2Table('source_runs', [piRunRow], { onConflict: 'run_key' }).catch(() => { });
+      await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-tce-pi`, {
+        method: 'PATCH',
+        headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({ last_success_at: nowIso, last_error_message: null })
+      }).catch(() => { });
+    }
+
     const runPayload = {
       run_key: `cloud-sweep:${startedAt}`,
       source_id: 'source-pncp',
@@ -1852,6 +2052,7 @@ export async function runCloudSweep() {
         sourceStats.comprasGov.scanned +
         sourceStats.dadosPb.scanned +
         sourceStats.tcePe.scanned +
+        sourceStats.tcePi.scanned +
         sourceStats.pncpPetrobrasFilter.scanned,
       new_count: newAdded,
       updated_count: updatedExisting,

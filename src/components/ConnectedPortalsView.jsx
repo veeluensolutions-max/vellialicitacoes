@@ -360,6 +360,14 @@ export default function ConnectedPortalsView({
           (o.url || '').toLowerCase().includes('tce.ce.gov.br')
       ).length;
     }
+    if (id === 'source-tce-pi') {
+      return opportunities.filter(
+        (o) =>
+          o.sourceId === 'source-tce-pi' ||
+          (o.portal || '').toLowerCase().includes('tce-pi') ||
+          (o.url || '').toLowerCase().includes('tce.pi.gov.br')
+      ).length;
+    }
     return 0;
   };
 

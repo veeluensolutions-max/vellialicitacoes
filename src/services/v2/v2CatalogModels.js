@@ -779,7 +779,30 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     scheduleIntervalMinutes: null,
     isActive: false,
     termsCheckedAt: '2026-12-01T14:11:00Z',
-    termsNotes: 'Auditado em 01/12/2026: https://centraldecompras.sead.pi.gov.br/ (HTTP 200, 1485ms, robots.txt 200, sem OpenAPI público). Monitorar via PNCP (UF=PI) + acesso manual.'
+    termsNotes: 'Auditado em 01/12/2026: https://centraldecompras.sead.pi.gov.br/ (HTTP 200, 1485ms, robots.txt 200, sem OpenAPI público). Monitorar via PNCP (UF=PI) + TCE-PI (MURALIC/MURALCON) + acesso manual.'
+  },
+  {
+    id: 'source-tce-pi',
+    slug: 'tce-pi',
+    name: 'TCE-PI — API Oficial MURALIC & MURALCON (Piauí)',
+    shortName: 'TCE-PI',
+    sourceType: 'public_api',
+    category: 'PORTAL_ESTADUAL',
+    baseUrl: 'https://sistemas.tce.pi.gov.br/muralic/api',
+    docsUrl: 'https://sistemas.tce.pi.gov.br/muralic/api/swagger.json',
+    method: 'API REST Oficial Swagger 2.0 (MURALIC v3.0.0 editais + MURALCON v3.0.1 contratos vigentes — robô server-side)',
+    status: SOURCE_STATUS.ATIVA,
+    priority: 'P2',
+    uf: 'PI',
+    esfera: 'ALL',
+    scheduleCron: '0 10,15,20 * * *',
+    scheduleIntervalMinutes: 300,
+    isActive: true,
+    executionMode: 'server_only',
+    corsAllowed: true,
+    openApiUrl: 'https://sistemas.tce.pi.gov.br/muralic/api/swagger.json',
+    termsCheckedAt: '2026-12-08T13:38:00Z',
+    termsNotes: 'Validado ao vivo em 08/12/2026 (https://sistemas.tce.pi.gov.br/muralic/api/swagger.json e /muralcon/api/swagger.json, HTTP 200, 224-232ms, CORS *, robots.txt libera /muralic/api e /muralcon/api): cobre 999 UGs estaduais e municipais do Piauí em tempo real (editais abertos com anexos + contratos vigentes no Radar Futuro), com normalização HTTPS estrita e remoção de CPF/contatos pessoais (LGPD).'
   },
   {
     id: 'source-portal-estadual-ma',
@@ -833,7 +856,7 @@ export const CANONICAL_V2_BUYERS = Object.freeze([
   { id: 'buyer-prefeituras-saaes', slug: 'prefeituras-saaes', legalName: 'Prefeituras Municipais & SAAEs (Cobertura PNCP)', tradeName: 'Prefeituras & SAAEs', groupName: 'Municípios Brasileiros', segment: 'PREFEITURA_SAAE', city: 'Nacional (5.570 municípios)', uf: 'BR', esfera: 'M', priority: 'P1', officialUrl: 'https://pncp.gov.br/app/editais', supplierStatus: 'nao_aplicavel', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-compras-publicas', 'source-bll-compras', 'source-bnc-compras', 'source-licitanet', 'source-licitar-digital'], notes: 'Municípios específicos podem ser cadastrados como compradores individuais vinculados ao PNCP e plataformas municipais.' },
 
   // --- SANEAMENTO PÚBLICO ADICIONAL (SEÇÃO 3) ---
-  { id: 'buyer-agespisa', slug: 'agespisa', legalName: 'Águas e Esgotos do Piauí S.A.', tradeName: 'AGESPISA', groupName: 'Estado do Piauí', segment: 'SANEAMENTO_PUBLICO', city: 'Teresina', uf: 'PI', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-pi'], notes: 'Seção 3 — validar entidade contratante vigente e concessões regionais no Piauí.' },
+  { id: 'buyer-agespisa', slug: 'agespisa', legalName: 'Águas e Esgotos do Piauí S.A.', tradeName: 'AGESPISA', groupName: 'Estado do Piauí', segment: 'SANEAMENTO_PUBLICO', city: 'Teresina', uf: 'PI', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-pi', 'source-tce-pi'], notes: 'Seção 3 — cobertura automatizada estadual/municipal no Piauí via TCE-PI MURALIC/MURALCON + PNCP.' },
   { id: 'buyer-caema', slug: 'caema', legalName: 'Companhia de Saneamento Ambiental do Maranhão', tradeName: 'CAEMA', groupName: 'Estado do Maranhão', segment: 'SANEAMENTO_PUBLICO', city: 'São Luís', uf: 'MA', esfera: 'E', priority: 'P2', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions', 'excelencia-ambiental'], linkedSourceIds: ['source-pncp', 'source-portal-estadual-ma'], notes: 'Seção 3 — validar canais oficiais de licitação e contratos de ETE/ETA.' },
   { id: 'buyer-sanesul', slug: 'sanesul', legalName: 'Empresa de Saneamento de Mato Grosso do Sul S.A.', tradeName: 'SANESUL', groupName: 'Estado de Mato Grosso do Sul', segment: 'SANEAMENTO_PUBLICO', city: 'Campo Grande', uf: 'MS', esfera: 'E', priority: 'P3', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions'], linkedSourceIds: ['source-pncp'], notes: 'Seção 3 — identificar plataforma efetiva e área de atendimento.' },
   { id: 'buyer-cosanpa', slug: 'cosanpa', legalName: 'Companhia de Saneamento do Pará', tradeName: 'COSANPA', groupName: 'Estado do Pará', segment: 'SANEAMENTO_PUBLICO', city: 'Belém', uf: 'PA', esfera: 'E', priority: 'P3', officialUrl: '', supplierStatus: 'alvo_identificado', companyAffinity: ['veeluen-solutions'], linkedSourceIds: ['source-pncp'], notes: 'Seção 3 — validar canal de licitações e contratos de maior porte.' },
@@ -900,7 +923,8 @@ export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
   'source-comprasgov',
   'source-portal-estadual-pb',
   'source-tce-pe',
-  'source-tce-ce'
+  'source-tce-ce',
+  'source-tce-pi'
 ]);
 
 /**

@@ -39,6 +39,12 @@ import {
   decodeTcePeResponseText,
   TCE_PE_STRATEGIC_UNITS
 } from '../src/services/v2/adapters/tcePeOfficialAdapter.js';
+import {
+  createTcePiOfficialAdapter,
+  normalizeTcePiHttpsUrl,
+  stripTcePiPii,
+  isOpenTcePiStatus
+} from '../src/services/v2/adapters/tcePiOfficialAdapter.js';
 import { matchesSourceFilter } from '../src/services/v2/commercialPipelineService.js';
 import {
   runPublicIngestionPipeline,
@@ -83,7 +89,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   const seedB = buildIdempotentCatalogSeed({ allToValidate: true });
 
   assert.deepEqual(seedA, seedB, 'Seed deve ser 100% determinístico e idempotente');
-  assert.equal(seedA.sources.length, 34);
+  assert.equal(seedA.sources.length, 35);
   assert.equal(seedA.buyers.length, 74);
   assert.equal(
     seedA.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA || s.isActive).length,
@@ -92,10 +98,17 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE e TCE-CE ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE e TCE-PI ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
-  assert.deepEqual(active, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-ce', 'source-tce-pe']);
+  assert.deepEqual(active, [
+    'source-comprasgov',
+    'source-pncp',
+    'source-portal-estadual-pb',
+    'source-tce-ce',
+    'source-tce-pe',
+    'source-tce-pi'
+  ]);
 
   const auditedManualIds = [
     'source-pe-integrado',
@@ -854,4 +867,186 @@ test('TCE-PE (RemessaTCEPE): contrato V2, decodificação ISO-8859-1, COMPESA/SU
   assert.equal(matchesSourceFilter('TCE-PE', 'source-tce-pe'), true);
   assert.equal(matchesSourceFilter('API Oficial TCE-PE Dados Abertos (RemessaTCEPE)', 'source-tce-pe'), true);
   assert.equal(matchesSourceFilter('PNCP', 'source-tce-pe'), false);
+});
+
+test('TCE-PI (MURALIC v3.0): contrato V2, HTTPS estrito, paginação offset/limit, filtro de status aberto, fetchDetails com anexos e higiene LGPD', async () => {
+  // 1. Validação de helpers HTTPS (bloqueia domínios externos/javascript: e promove http:// TCE-PI -> https://)
+  assert.equal(
+    normalizeTcePiHttpsUrl('http://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104'),
+    'https://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104'
+  );
+  assert.equal(normalizeTcePiHttpsUrl('https://evil.example.com/phish'), null);
+  assert.equal(normalizeTcePiHttpsUrl('javascript:alert(1)'), null);
+
+  // 2. Validação de status aberto vs encerrado/suspenso
+  assert.equal(isOpenTcePiStatus('Divulgada'), true);
+  assert.equal(isOpenTcePiStatus('Aberta'), true);
+  assert.equal(isOpenTcePiStatus('Finalizada'), false);
+  assert.equal(isOpenTcePiStatus('Suspensa'), false);
+  assert.equal(isOpenTcePiStatus('Cancelada'), false);
+
+  // 3. Higiene LGPD stripTcePiPii
+  const sanitized = stripTcePiPii({
+    orgao: 'AGESPISA',
+    cpfResponsavelProcesso: '12345678901',
+    cpfResponsavelInformacao: '98765432100',
+    emailResponsavelProcesso: 'pregoeiro@pi.gov.br',
+    telefone: '(86) 99999-0000',
+    responsaveis: [{ cpf: '12345678901' }]
+  });
+  assert.equal(sanitized.orgao, 'AGESPISA');
+  assert.equal(sanitized.cpfResponsavelProcesso, undefined);
+  assert.equal(sanitized.cpfResponsavelInformacao, undefined);
+  assert.equal(sanitized.emailResponsavelProcesso, undefined);
+  assert.equal(sanitized.telefone, undefined);
+  assert.equal(sanitized.responsaveis, undefined);
+
+  let lastUrl = '';
+  const fetchImpl = async (url) => {
+    lastUrl = url;
+    if (url.includes('/swagger.json')) {
+      return createMockResponse({
+        status: 200,
+        jsonBody: {
+          swagger: '2.0',
+          info: { version: '3.0.0', title: 'MURALIC API' },
+          paths: { '/licitacoes': { get: {} } }
+        }
+      });
+    }
+    if (url.endsWith('/licitacoes/511104')) {
+      return createMockResponse({
+        status: 200,
+        jsonBody: {
+          href: 'http://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104',
+          orgao: 'PREFEITURA MUNICIPAL DE TERESINA - SEMAM',
+          municipio: 'Teresina',
+          esfera: 'Municipal',
+          modalidade: 'Pregão Eletrônico',
+          numProcedimento: '045/2026',
+          numProcessoTce: '012345/2026',
+          descricaoObjeto: 'CONTRATAÇÃO DE SERVIÇOS DE MONITORAMENTO DE EFLUENTES E ESTAÇÃO DE TRATAMENTO DE ESGOTO (ETE)',
+          valorTotalPrevisto: 845200.5,
+          status: 'Divulgada',
+          dataCriacao: '2026-12-05T10:00:00Z',
+          dataHoraAbertura: '2026-12-22T09:00:00Z',
+          cpfResponsavelProcesso: '11122233344',
+          emailResponsavelProcesso: 'servidor@teresina.pi.gov.br',
+          telefone: '8632150000',
+          arquivos: [
+            {
+              id: 901,
+              nome: 'Edital_045_2026_ETE.pdf',
+              tipo: 'Edital',
+              href: 'http://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104/arquivos/901'
+            },
+            {
+              id: 902,
+              nome: 'Invasor.html',
+              tipo: 'Outro',
+              href: 'https://malicioso.invalid/x.html'
+            }
+          ],
+          itens: [{ item: 1, descricao: 'Análise físico-química de efluentes' }]
+        }
+      });
+    }
+    return createMockResponse({
+      status: 200,
+      jsonBody: {
+        size: 125,
+        next: 'http://sistemas.tce.pi.gov.br/muralic/api/licitacoes?offset=2&limit=2',
+        items: [
+          {
+            href: 'http://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104',
+            orgao: 'AGESPISA - ÁGUAS E ESGOTOS DO PIAUÍ',
+            municipio: 'Teresina',
+            esfera: 'Estadual',
+            modalidade: 'Pregão Eletrônico',
+            numProcedimento: '045/2026',
+            numProcessoTce: '012345/2026',
+            descricaoObjeto: 'OPERAÇÃO E MONITORAMENTO DE ESTAÇÃO DE TRATAMENTO DE ESGOTO (ETE)',
+            valorTotalPrevisto: 845200.5,
+            registroPreco: true,
+            status: 'Divulgada',
+            dataCriacao: '2026-12-05T10:00:00Z',
+            dataHoraAbertura: '2026-12-22T09:00:00Z',
+            cpfResponsavelProcesso: '11122233344'
+          },
+          {
+            href: 'http://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511105',
+            orgao: 'PREFEITURA MUNICIPAL DE PARNAÍBA',
+            municipio: 'Parnaíba',
+            esfera: 'Municipal',
+            modalidade: 'Dispensa de Licitação',
+            numProcedimento: '019/2026',
+            descricaoObjeto: 'DISPENSA PARA COLETA E TRANSPORTE DE RESÍDUOS SÓLIDOS',
+            valorTotalPrevisto: 0,
+            status: 'Suspensa',
+            dataCriacao: '2026-12-04T08:00:00Z',
+            dataHoraAbertura: '2026-12-20T09:00:00Z'
+          }
+        ]
+      }
+    });
+  };
+
+  const adapter = createTcePiOfficialAdapter({ fetchImpl });
+  assert.equal(validateAdapterContract(adapter).valid, true);
+  assert.equal(adapter.executionMode, 'server_only');
+
+  const health = await adapter.healthCheck();
+  assert.equal(health.ok, true);
+  assert.equal(health.version, '3.0.0');
+
+  const now = new Date('2026-12-08T12:00:00Z');
+  const res = await adapter.discover(null, { now, lookbackDays: 7, limit: 2 });
+  assert.ok(lastUrl.includes('expand=true'));
+  assert.ok(lastUrl.includes('status=divulgadas'));
+  assert.ok(lastUrl.includes('dtAlteracao=2026-12-01'));
+  assert.equal(res.items.length, 2);
+
+  const first = res.items[0];
+  assert.equal(first.id, 'TCEPI-511104');
+  assert.equal(first.sourceId, 'source-tce-pi');
+  assert.equal(first.state, 'PI');
+  assert.equal(first.esfera, 'E');
+  assert.equal(first.kind, 'EDITAL');
+  assert.equal(first.isOpenStage, true);
+  assert.equal(first.srp, true);
+  assert.equal(first.valueStatus, VALUE_STATUS.ESTIMADO);
+  assert.equal(first.estimatedValueNumber, 845200.5);
+  assert.equal(first.url, 'https://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104');
+  assert.equal(first.rawPayload.cpfResponsavelProcesso, undefined);
+
+  const second = res.items[1];
+  assert.equal(second.kind, 'DISPENSA');
+  assert.equal(second.isOpenStage, false); // Suspensa
+  assert.equal(second.valueStatus, VALUE_STATUS.NAO_INFORMADO);
+
+  const nextCursor = JSON.parse(res.nextCursor);
+  assert.equal(nextCursor.hasMore, true);
+  assert.equal(nextCursor.offset, 2);
+
+  // fetchDetails: normaliza anexos para https://, bloqueia domínio externo e remove PII
+  const detail = await adapter.fetchDetails('511104');
+  assert.equal(detail.id, 'TCEPI-511104');
+  assert.equal(detail.rawPayload.cpfResponsavelProcesso, undefined);
+  assert.equal(detail.rawPayload.emailResponsavelProcesso, undefined);
+  assert.equal(detail.rawPayload.telefone, undefined);
+  assert.equal(detail.attachments.length, 2);
+  assert.equal(
+    detail.editalUrl,
+    'https://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104/arquivos/901'
+  );
+  // Anexo com domínio malicioso faz fallback seguro para endpoint oficial /arquivos/902
+  assert.equal(
+    detail.attachments[1].url,
+    'https://sistemas.tce.pi.gov.br/muralic/api/licitacoes/511104/arquivos/902'
+  );
+  assert.equal(detail.items.length, 1);
+
+  assert.equal(matchesSourceFilter('TCE-PI (MURALIC)', 'source-tce-pi'), true);
+  assert.equal(matchesSourceFilter('API Oficial TCE-PI (MURALIC v3.0)', 'source-tce-pi'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-tce-pi'), false);
 });

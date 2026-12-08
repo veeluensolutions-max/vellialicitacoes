@@ -51,10 +51,17 @@ import { BuyerCatalogService } from '../src/services/v2/buyerCatalogService.js';
 // 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
 // ============================================================================
 
-test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE e TCE-CE) estão ativas; nenhum candidato é marcado ativo', () => {
+test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE e TCE-PI) estão ativas; nenhum candidato é marcado ativo', () => {
   const activeSources = CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.ATIVA);
   const activeIds = activeSources.map((s) => s.id).sort();
-  assert.deepEqual(activeIds, ['source-comprasgov', 'source-pncp', 'source-portal-estadual-pb', 'source-tce-ce', 'source-tce-pe']);
+  assert.deepEqual(activeIds, [
+    'source-comprasgov',
+    'source-pncp',
+    'source-portal-estadual-pb',
+    'source-tce-ce',
+    'source-tce-pe',
+    'source-tce-pi'
+  ]);
 
   // Todos os candidatos (Onda 1 auditados, Onda 2, demais Estaduais NE e Plataformas Privadas B2B)
   // devem permanecer a_validar ou disponivel_manualmente com isActive === false
@@ -64,9 +71,10 @@ test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br,
       s.id !== 'source-comprasgov' &&
       s.id !== 'source-portal-estadual-pb' &&
       s.id !== 'source-tce-pe' &&
-      s.id !== 'source-tce-ce'
+      s.id !== 'source-tce-ce' &&
+      s.id !== 'source-tce-pi'
   );
-  assert.equal(CANONICAL_V2_SOURCES.length, 34);
+  assert.equal(CANONICAL_V2_SOURCES.length, 35);
   assert.equal(nonValidated.length, 29);
   for (const cand of nonValidated) {
     assert.notEqual(cand.status, SOURCE_STATUS.ATIVA, `Candidato não validado não pode ser ativo: ${cand.id}`);
@@ -517,9 +525,10 @@ test('Regressão: Regra de descarte em OpportunityRepository preserva decisões 
   assert.equal(OpportunityRepository.isDiscardedItem({ status: 'Nova', decision: null }), false);
 });
 
-test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A validar 4) para catálogo auditado (5 ativas, 0 a_validar, 28 manuais, 1 pausada) preservando override manual', () => {
+test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A validar 4 / sem TCE-PI) para catálogo auditado (6 ativas, 0 a_validar, 28 manuais, 1 pausada) preservando override manual', () => {
   const svc = new SourceCatalogService();
-  const staleCache = CANONICAL_V2_SOURCES.map((s) => {
+  // Simula cache antigo pré-Onda 3 (ainda sem source-tce-pi)
+  const staleCache = CANONICAL_V2_SOURCES.filter((s) => s.id !== 'source-tce-pi').map((s) => {
     if (s.id === 'source-tce-ce') {
       return {
         ...s,
@@ -556,18 +565,20 @@ test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A vali
   assert.equal(byId.get('source-tce-ce').status, SOURCE_STATUS.ATIVA);
   assert.equal(byId.get('source-tce-ce').isActive, true);
   assert.equal(byId.get('source-tce-ce').lastSuccessAt, '2026-12-06T12:00:00Z', 'Deve preservar histórico operacional');
+  assert.equal(byId.get('source-tce-pi').status, SOURCE_STATUS.ATIVA, 'Nova fonte oficial TCE-PI deve ser adicionada automaticamente como ativa');
+  assert.equal(byId.get('source-tce-pi').isActive, true);
   assert.equal(byId.get('source-nimbi').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
   assert.equal(byId.get('source-websupply').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
   assert.equal(byId.get('source-oracle-supplier').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
   assert.equal(byId.get('source-bionexo').status, SOURCE_STATUS.PAUSADA);
   assert.equal(byId.get('source-ariba').status, SOURCE_STATUS.PAUSADA, 'Override manual posterior à auditoria deve ser preservado');
 
-  // Em cache antigo sem overrides manuais, contadores fecham exatamente em 5 / 0 / 28 / 1
+  // Em cache antigo sem overrides manuais, contadores fecham exatamente em 6 / 0 / 28 / 1
   const cleanStale = staleCache.filter((s) => s.id !== 'source-ariba');
   svc.sources = svc.mergeWithCanonicalSeed(cleanStale);
   const cov = svc.getCoverageMetrics();
-  assert.equal(cov.total, 34);
-  assert.equal(cov.active, 5);
+  assert.equal(cov.total, 35);
+  assert.equal(cov.active, 6);
   assert.equal(cov.toValidate, 0);
   assert.equal(cov.manual, 28);
   assert.equal(cov.paused, 1);
