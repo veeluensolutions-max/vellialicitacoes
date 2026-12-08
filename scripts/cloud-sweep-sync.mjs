@@ -88,6 +88,38 @@ export function buildNumberClientKey(item) {
   return `${num}::${cli}`;
 }
 
+export function createConsecutiveFailureBreaker(maxConsecutiveFailures = 3) {
+  const limit = Math.max(1, Number(maxConsecutiveFailures) || 3);
+  let consecutiveFailures = 0;
+  let totalFailures = 0;
+  let opened = false;
+
+  return {
+    recordSuccess() {
+      consecutiveFailures = 0;
+    },
+    recordFailure() {
+      consecutiveFailures += 1;
+      totalFailures += 1;
+      if (consecutiveFailures >= limit) {
+        opened = true;
+      }
+      return opened;
+    },
+    isOpen() {
+      return opened;
+    },
+    getStats() {
+      return {
+        consecutiveFailures,
+        totalFailures,
+        maxConsecutiveFailures: limit,
+        opened
+      };
+    }
+  };
+}
+
 export function mergePreservingHumanWork(existing, incoming) {
   if (!existing) return incoming;
 
@@ -379,7 +411,10 @@ export async function runCloudSweep() {
       const maxPerQuery = Number(process.env.SWEEP_MAX_PER_QUERY || 8);
       const rawPncpItems = await PncpService.sweepCompanyServicesRealTime({
         queries: REALTIME_SERVICE_SEARCH_QUERIES,
-        maxPerQuery
+        maxPerQuery,
+        maxConsecutiveErrors: Number(process.env.SWEEP_PNCP_MAX_CONSECUTIVE_ERRORS || 4),
+        maxAttempts: Number(process.env.SWEEP_PNCP_MAX_ATTEMPTS || 2),
+        timeoutMs: Number(process.env.SWEEP_PNCP_TIMEOUT_MS || 10000)
       });
       sourceStats.pncp.scanned += rawPncpItems.length;
       for (const raw of rawPncpItems) {
@@ -892,8 +927,18 @@ export async function runCloudSweep() {
         : COMPRASGOV_STRATEGIC_CONTRACT_ORGS.filter((o) => o.priority === 'P1').map((o) => o.codigoOrgao);
       const horizonDays = Number(process.env.FUTURE_CONTRACTS_HORIZON_DAYS || 180);
       const seenContractKeys = new Set();
+      const contractsBreaker = createConsecutiveFailureBreaker(
+        Number(process.env.FUTURE_CONTRACTS_MAX_CONSECUTIVE_FAILURES || 3)
+      );
 
       for (const codigoOrgao of targetOrgs) {
+        if (contractsBreaker.isOpen()) {
+          sourceStats.futureContracts.cgovCircuitBreakerOpened = true;
+          console.warn(
+            `[Vellia Cloud Sweep V2] Circuit breaker acionado em Contratos Compras.gov.br após ${contractsBreaker.getStats().consecutiveFailures} falhas/timeouts consecutivos; pulando órgãos federais restantes.`
+          );
+          break;
+        }
         try {
           const res = await contractsAdapter.discover(null, {
             codigoOrgao,
@@ -902,6 +947,7 @@ export async function runCloudSweep() {
             tamanhoPagina: 50,
             signal: AbortSignal.timeout(12000)
           });
+          contractsBreaker.recordSuccess();
           sourceStats.futureContracts.orgsChecked += 1;
           const rows = Array.isArray(res?.items) ? res.items : [];
           sourceStats.futureContracts.scanned += rows.length;
@@ -954,6 +1000,7 @@ export async function runCloudSweep() {
             }
           }
         } catch (orgErr) {
+          contractsBreaker.recordFailure();
           console.warn(`[Vellia Cloud Sweep V2] Aviso em Contratos órgão ${codigoOrgao}:`, orgErr.message);
         }
       }
@@ -1263,8 +1310,18 @@ export async function runCloudSweep() {
         : COMPRASGOV_PCA_ENVIRONMENTAL_CATSER_GROUPS.filter((g) => g.priority === 'P1').map((g) => g.code);
       const pcaYear = Number(process.env.FUTURE_PCA_YEAR || new Date().getUTCFullYear());
       const seenPcaKeys = new Set();
+      const pcaBreaker = createConsecutiveFailureBreaker(
+        Number(process.env.FUTURE_PCA_MAX_CONSECUTIVE_FAILURES || 3)
+      );
 
       for (const groupCode of targetGroups) {
+        if (pcaBreaker.isOpen()) {
+          sourceStats.futurePca.cgovCircuitBreakerOpened = true;
+          console.warn(
+            `[Vellia Cloud Sweep V2] Circuit breaker acionado em PGC/PCA Compras.gov.br após ${pcaBreaker.getStats().consecutiveFailures} falhas/timeouts consecutivos; pulando grupos restantes.`
+          );
+          break;
+        }
         try {
           const res = await pgcAdapter.discover(null, {
             mode: 'catalog',
@@ -1275,6 +1332,7 @@ export async function runCloudSweep() {
             tamanhoPagina: 50,
             signal: AbortSignal.timeout(12000)
           });
+          pcaBreaker.recordSuccess();
           sourceStats.futurePca.groupsChecked += 1;
           const rows = Array.isArray(res?.items) ? res.items : [];
           sourceStats.futurePca.scanned += rows.length;
@@ -1321,6 +1379,7 @@ export async function runCloudSweep() {
             }
           }
         } catch (grpErr) {
+          pcaBreaker.recordFailure();
           console.warn(`[Vellia Cloud Sweep V2] Aviso em PGC/PCA grupo CATSER ${groupCode}:`, grpErr.message);
         }
       }

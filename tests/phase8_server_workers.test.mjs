@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url';
 import {
   mergePreservingHumanWork,
   attachV2QualificationMetadata,
-  buildNumberClientKey
+  buildNumberClientKey,
+  createConsecutiveFailureBreaker
 } from '../scripts/cloud-sweep-sync.mjs';
 import { sendViaWebhook } from '../scripts/morning-digest-dispatch.mjs';
+import { PncpService } from '../src/services/pncp/pncpService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -129,4 +131,88 @@ test('GitHub Actions CI Quality Gate: trava oxlint --deny-warnings, npm test, bu
   assert.ok(ciYaml.includes('npm test'), 'ci-quality-gate.yml deve executar npm test');
   assert.ok(ciYaml.includes('npm run build'), 'ci-quality-gate.yml deve executar npm run build');
   assert.equal(ciYaml.includes('sb_secret_'), false, 'ci-quality-gate.yml nunca pode conter segredo hardcoded');
+});
+
+test('PncpService: searchRealOpenEditaisByQuery respeita maxAttempts=2 padrão e não faz retry em HTTP 404', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let calls500 = 0;
+    globalThis.fetch = async () => {
+      calls500 += 1;
+      return { ok: false, status: 503, statusText: 'Service Unavailable' };
+    };
+    await assert.rejects(
+      () => PncpService.searchRealOpenEditaisByQuery('tratamento de efluentes', { backoffBaseMs: 0 }),
+      /503/
+    );
+    assert.equal(calls500, 2, 'Erro transitório 5xx deve limitar-se a 2 tentativas por padrão');
+
+    let calls404 = 0;
+    globalThis.fetch = async () => {
+      calls404 += 1;
+      return { ok: false, status: 404, statusText: 'Not Found' };
+    };
+    await assert.rejects(
+      () => PncpService.searchRealOpenEditaisByQuery('termo inexistente', { backoffBaseMs: 0 }),
+      /404/
+    );
+    assert.equal(calls404, 1, 'HTTP 404 não deve sofrer retry');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PncpService: sweepCompanyServicesRealTime abre circuit breaker após falhas consecutivas e reseta em sucesso', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const calledQueries = [];
+    globalThis.fetch = async (url) => {
+      const q = new URL(url).searchParams.get('q');
+      calledQueries.push(q);
+      // 1ª falha, 2ª sucesso (zera contador), 3ª/4ª/5ª falham consecutivamente -> abre breaker antes da 6ª
+      if (q === 'q2') {
+        return { ok: true, status: 200, json: async () => ({ items: [] }) };
+      }
+      throw new Error('fetch failed');
+    };
+
+    const items = await PncpService.sweepCompanyServicesRealTime({
+      queries: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7'],
+      maxPerQuery: 4,
+      maxConsecutiveErrors: 3,
+      maxAttempts: 1,
+      backoffBaseMs: 0,
+      delayBetweenMs: 0
+    });
+
+    assert.deepEqual(items, []);
+    assert.deepEqual(
+      calledQueries,
+      ['q1', 'q2', 'q3', 'q4', 'q5'],
+      'Sucesso em q2 deve zerar falhas consecutivas e breaker deve abrir após 3 falhas seguidas (q3..q5), poupando q6 e q7'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloud Sweep V2: createConsecutiveFailureBreaker abre no limite, reseta em sucesso e workflows fixam timeout-minutes: 15', () => {
+  const breaker = createConsecutiveFailureBreaker(3);
+  assert.equal(breaker.isOpen(), false);
+  assert.equal(breaker.recordFailure(), false);
+  assert.equal(breaker.recordFailure(), false);
+  breaker.recordSuccess();
+  assert.equal(breaker.getStats().consecutiveFailures, 0);
+  assert.equal(breaker.isOpen(), false);
+
+  assert.equal(breaker.recordFailure(), false);
+  assert.equal(breaker.recordFailure(), false);
+  assert.equal(breaker.recordFailure(), true);
+  assert.equal(breaker.isOpen(), true);
+  assert.equal(breaker.getStats().totalFailures, 5);
+
+  for (const wf of ['cloud-sync-portals.yml', 'morning-digest.yml']) {
+    const content = fs.readFileSync(path.join(ROOT, '.github/workflows', wf), 'utf8');
+    assert.ok(content.includes('timeout-minutes: 15'), `${wf} deve configurar timeout-minutes: 15`);
+  }
 });

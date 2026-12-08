@@ -48,7 +48,7 @@ jobs:
   sync-portals-supabase:
     name: Varredura Oficial V2 (PNCP + Compras.gov.br + PB + TCE-PE + TCE-CE) -> Supabase
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout do repositório

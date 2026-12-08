@@ -99,7 +99,17 @@ export class PncpService {
    * Busca editais reais abertos diretamente no motor de busca oficial do PNCP (CORS liberado *)
    * GET https://pncp.gov.br/api/search/?q=...&tipos_documento=edital&ordenacao=-data&pagina=1&tam_pagina=10&status=recebendo_proposta
    */
-  static async searchRealOpenEditaisByQuery(query, { pagina = 1, tamPagina = 10, status = 'recebendo_proposta' } = {}) {
+  static async searchRealOpenEditaisByQuery(
+    query,
+    {
+      pagina = 1,
+      tamPagina = 10,
+      status = 'recebendo_proposta',
+      maxAttempts = 2,
+      timeoutMs = 10000,
+      backoffBaseMs = 500
+    } = {}
+  ) {
     const params = new URLSearchParams({
       q: query,
       tipos_documento: 'edital',
@@ -112,11 +122,14 @@ export class PncpService {
     }
 
     const url = `${PNCP_SEARCH_API}?${params.toString()}`;
+    const attempts = Math.max(1, Number(maxAttempts) || 2);
+    const reqTimeoutMs = Math.max(1000, Number(timeoutMs) || 10000);
+    const baseDelayMs = Math.max(0, Number(backoffBaseMs) || 0);
 
     let lastErr = null;
-    for (let attempt = 1; attempt <= 5; attempt++) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const timeout = setTimeout(() => controller.abort(), reqTimeoutMs);
       try {
         const response = await fetch(url, {
           method: 'GET',
@@ -126,7 +139,11 @@ export class PncpService {
         clearTimeout(timeout);
 
         if (!response.ok) {
-          throw new Error(`Erro na API de Busca PNCP (${response.status})`);
+          const httpErr = new Error(`Erro na API de Busca PNCP (${response.status})`);
+          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            httpErr.noRetry = true;
+          }
+          throw httpErr;
         }
 
         const json = await response.json();
@@ -134,7 +151,10 @@ export class PncpService {
       } catch (err) {
         clearTimeout(timeout);
         lastErr = err;
-        await new Promise(r => setTimeout(r, 600 * attempt));
+        if (err?.noRetry || attempt >= attempts) break;
+        if (baseDelayMs > 0) {
+          await new Promise(r => setTimeout(r, baseDelayMs * attempt));
+        }
       }
     }
     throw lastErr || new Error('Falha na consulta ao PNCP');
@@ -337,13 +357,19 @@ export class PncpService {
       ? serviceTerms.map(t => `${cityOrFilter} ${t}`)
       : REALTIME_SERVICE_SEARCH_QUERIES;
 
+    let consecutiveErrors = 0;
+    const maxConsecutiveErrors = 4;
+
     for (const q of queries) {
       try {
         const items = await this.searchRealOpenEditaisByQuery(q, {
           pagina: 1,
           tamPagina: 8,
-          status: 'recebendo_proposta'
+          status: 'recebendo_proposta',
+          maxAttempts: 2,
+          timeoutMs: 10000
         });
+        consecutiveErrors = 0;
 
         for (const rawItem of items) {
           const mapped = this.mapSearchItemToRawOpportunity(rawItem);
@@ -375,7 +401,14 @@ export class PncpService {
         }
         await new Promise(r => setTimeout(r, 350));
       } catch (err) {
+        consecutiveErrors += 1;
         console.warn(`[PncpService] Aviso ao sincronizar portal "${portalConfig?.name}":`, err.message);
+        if (consecutiveErrors >= maxConsecutiveErrors) {
+          console.warn(
+            `[PncpService] Circuit breaker acionado em "${portalConfig?.name}" após ${consecutiveErrors} falhas consecutivas na busca PNCP.`
+          );
+          break;
+        }
       }
     }
 
@@ -403,17 +436,30 @@ export class PncpService {
   /**
    * Varre em tempo real os editais abertos alinhados aos serviços da Veeluen Solutions e Excelência Ambiental
    */
-  static async sweepCompanyServicesRealTime({ queries = REALTIME_SERVICE_SEARCH_QUERIES, maxPerQuery = 6 } = {}) {
+  static async sweepCompanyServicesRealTime({
+    queries = REALTIME_SERVICE_SEARCH_QUERIES,
+    maxPerQuery = 6,
+    maxConsecutiveErrors = 4,
+    maxAttempts = 2,
+    timeoutMs = 10000,
+    backoffBaseMs = 500,
+    delayBetweenMs = 450
+  } = {}) {
     const seenIds = new Set();
     const matchedEditais = [];
+    let consecutiveErrors = 0;
 
     for (const q of queries) {
       try {
         const items = await this.searchRealOpenEditaisByQuery(q, {
           pagina: 1,
           tamPagina: maxPerQuery,
-          status: 'recebendo_proposta'
+          status: 'recebendo_proposta',
+          maxAttempts,
+          timeoutMs,
+          backoffBaseMs
         });
+        consecutiveErrors = 0;
 
         for (const rawItem of items) {
           const mapped = this.mapSearchItemToRawOpportunity(rawItem);
@@ -438,10 +484,19 @@ export class PncpService {
           }
         }
 
-        // Pausa de 450ms entre buscas para evitar reset de conexão (ECONNRESET) do balanceador do PNCP
-        await new Promise(r => setTimeout(r, 450));
+        // Pausa entre buscas para evitar reset de conexão (ECONNRESET) do balanceador do PNCP
+        if (delayBetweenMs > 0) {
+          await new Promise(r => setTimeout(r, delayBetweenMs));
+        }
       } catch (err) {
+        consecutiveErrors += 1;
         console.warn(`[PncpService] Aviso ao buscar termo "${q}":`, err.message);
+        if (maxConsecutiveErrors > 0 && consecutiveErrors >= maxConsecutiveErrors) {
+          console.warn(
+            `[PncpService] Circuit breaker acionado após ${consecutiveErrors} falhas consecutivas na busca PNCP; interrompendo termos restantes.`
+          );
+          break;
+        }
       }
     }
 
