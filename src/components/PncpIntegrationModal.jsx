@@ -3,7 +3,6 @@ import {
   X, 
   Globe2, 
   Search, 
-  FileText, 
   Clock, 
   Building2, 
   CheckCircle2, 

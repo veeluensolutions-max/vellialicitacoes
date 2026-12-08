@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Plus, Sparkles, Building2, MapPin, Calendar, DollarSign, Globe, FileText, CheckCircle2 } from 'lucide-react';
+import { X, Plus, Sparkles, CheckCircle2 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import './NewOpportunityModal.css';
 
