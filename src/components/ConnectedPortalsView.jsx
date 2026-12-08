@@ -368,6 +368,14 @@ export default function ConnectedPortalsView({
           (o.url || '').toLowerCase().includes('tce.pi.gov.br')
       ).length;
     }
+    if (id === 'source-tcm-ba') {
+      return opportunities.filter(
+        (o) =>
+          o.sourceId === 'source-tcm-ba' ||
+          (o.portal || '').toLowerCase().includes('tcm-ba') ||
+          (o.url || '').toLowerCase().includes('tcm.ba.gov.br')
+      ).length;
+    }
     return 0;
   };
 

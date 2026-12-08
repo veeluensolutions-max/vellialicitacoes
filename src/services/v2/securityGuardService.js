@@ -63,7 +63,9 @@ export const OFFICIAL_FETCH_DOMAIN_ALLOWLIST = Object.freeze([
   'embasa.ba.gov.br',
   'cagece.com.br',
   'petronect.com.br',
-  'sistemas.tce.pi.gov.br'
+  'sistemas.tce.pi.gov.br',
+  'portaltcm-api.tcm.ba.gov.br',
+  'tcm.ba.gov.br'
 ]);
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB

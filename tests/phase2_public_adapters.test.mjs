@@ -45,6 +45,12 @@ import {
   stripTcePiPii,
   isOpenTcePiStatus
 } from '../src/services/v2/adapters/tcePiOfficialAdapter.js';
+import {
+  createTcmBaOfficialAdapter,
+  cleanTcmBaObjectText,
+  stripTcmBaInternalFields,
+  TCM_BA_STRATEGIC_UNITS
+} from '../src/services/v2/adapters/tcmBaOfficialAdapter.js';
 import { matchesSourceFilter } from '../src/services/v2/commercialPipelineService.js';
 import {
   runPublicIngestionPipeline,
@@ -89,7 +95,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   const seedB = buildIdempotentCatalogSeed({ allToValidate: true });
 
   assert.deepEqual(seedA, seedB, 'Seed deve ser 100% determinístico e idempotente');
-  assert.equal(seedA.sources.length, 35);
+  assert.equal(seedA.sources.length, 36);
   assert.equal(seedA.buyers.length, 74);
   assert.equal(
     seedA.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA || s.isActive).length,
@@ -98,7 +104,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE e TCE-PI ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI e TCM-BA ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
   assert.deepEqual(active, [
@@ -107,7 +113,8 @@ test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Aberto
     'source-portal-estadual-pb',
     'source-tce-ce',
     'source-tce-pe',
-    'source-tce-pi'
+    'source-tce-pi',
+    'source-tcm-ba'
   ]);
 
   const auditedManualIds = [
@@ -1049,4 +1056,118 @@ test('TCE-PI (MURALIC v3.0): contrato V2, HTTPS estrito, paginação offset/limi
   assert.equal(matchesSourceFilter('TCE-PI (MURALIC)', 'source-tce-pi'), true);
   assert.equal(matchesSourceFilter('API Oficial TCE-PI (MURALIC v3.0)', 'source-tce-pi'), true);
   assert.equal(matchesSourceFilter('PNCP', 'source-tce-pi'), false);
+});
+
+test('TCM-BA (Portal TCM OpenAPI 3.1): contrato V2, limpeza HTML/CSS em dsObjeto, orçamento sigiloso, higiene nmUsuarioSGBD e validação de entidade única', async () => {
+  // 1. Limpeza de artefatos HTML/CSS e entidades
+  const cleaned = cleanTcmBaObjectText(
+    'H1 SPAN STYLEFONTSIZE: 12PXAQUISICAO DE ENERGIA ELETRICA DA AUTARQUIASPANH1'
+  );
+  assert.ok(cleaned.startsWith('AQUISICAO') && cleaned.endsWith('AUTARQUIA'));
+  assert.equal(cleanTcmBaObjectText('INEXIGIBILIDADE &#8211; SERVIÇO'), 'INEXIGIBILIDADE – SERVIÇO');
+
+  // 2. Higiene de campos internos/PII
+  const stripped = stripTcmBaInternalFields({ nmUsuarioSGBD: 'login_carga', dsObjeto: 'Coleta de resíduos' });
+  assert.equal('nmUsuarioSGBD' in stripped, false);
+  assert.equal(stripped.dsObjeto, 'Coleta de resíduos');
+
+  // 3. Unidades estratégicas incluem Salvador (334)
+  assert.ok(TCM_BA_STRATEGIC_UNITS.some((u) => u.id === '334'));
+
+  let lastUrl = '';
+  const fetchImpl = async (url) => {
+    lastUrl = url;
+    if (url.includes('/api/licitacao/modalidades')) {
+      return createMockResponse({
+        status: 200,
+        jsonBody: [
+          { cd_Modalidade: 33, de_Modalidade: '(Lei 14133/21) Pregão Eletrônico' },
+          { cd_Modalidade: 31, de_Modalidade: '(Lei 14133/21) Inexigibilidade' }
+        ]
+      });
+    }
+    return createMockResponse({
+      status: 200,
+      jsonBody: [
+        {
+          idEdital: 291272,
+          cdUnidade: 334,
+          nuEdital: 'PE-088/2026',
+          nuProcessoAdministrativo: '256184/2026',
+          dtPublicacaoEdital: '2026-12-02T00:00:00.000-03:00',
+          dtAberturaProposta: '2026-12-23T00:00:00.000-03:00',
+          dtHorarioAbertura: '1970-01-01T09:00:00.000-03:00',
+          dtAnoMes: 202612,
+          dsObjeto: 'Contratação de empresa especializada para coleta, transporte e tratamento de resíduos sólidos',
+          vlEstimadoLicitacao: 1694770,
+          stEditalSigiloso: 0,
+          de_Modalidade: '(Lei 14133/21) Pregão Eletrônico',
+          nmUsuarioSGBD: 'login_carga'
+        },
+        {
+          idEdital: 291273,
+          cdUnidade: 334,
+          nuEdital: 'PE-089/2026',
+          dtPublicacaoEdital: '2026-12-03T00:00:00.000-03:00',
+          dtAberturaProposta: '2026-12-20T00:00:00.000-03:00',
+          dtAnoMes: 202612,
+          dsObjeto: 'Operação e monitoramento de estação de tratamento de efluentes',
+          vlEstimadoLicitacao: 950000,
+          stEditalSigiloso: 1,
+          de_Modalidade: '(Lei 14133/21) Pregão Eletrônico',
+          nmUsuarioSGBD: 'TCM\\user_Agent'
+        },
+        {
+          idEdital: 290100,
+          cdUnidade: 334,
+          nuEdital: 'INEX-010/2026',
+          dtPublicacaoEdital: '2026-10-20T00:00:00.000-03:00',
+          dtAberturaProposta: '2026-11-01T00:00:00.000-03:00',
+          dtAnoMes: 202611,
+          dsObjeto: 'Consultoria ambiental especializada encerrada',
+          vlEstimadoLicitacao: 0,
+          stEditalSigiloso: 0,
+          de_Modalidade: '(Lei 14133/21) Inexigibilidade'
+        }
+      ]
+    });
+  };
+
+  const adapter = createTcmBaOfficialAdapter({ fetchImpl });
+  assert.equal(validateAdapterContract(adapter).valid, true);
+  assert.equal(adapter.executionMode, 'server_only');
+
+  const hc = await adapter.healthCheck();
+  assert.equal(hc.ok, true);
+
+  const now = new Date('2026-12-08T12:00:00Z');
+  const res = await adapter.discover(null, { entidadeId: '334', ano: 2026, mes: 12, now });
+  assert.ok(lastUrl.includes('entidades=334&ano=2026&mes=12'));
+  assert.equal(res.items.length, 3);
+
+  const item0 = res.items[0];
+  assert.equal(item0.id, 'TCMBA-291272');
+  assert.equal(item0.state, 'BA');
+  assert.equal(item0.city, 'Salvador');
+  assert.equal(item0.sourceId, 'source-tcm-ba');
+  assert.equal(item0.valueStatus, VALUE_STATUS.ESTIMADO);
+  assert.equal(item0.estimatedValueNumber, 1694770);
+  assert.equal(item0.isOpenStage, true);
+  assert.ok(String(item0.deadlineAt).startsWith('2026-12-23'));
+  assert.equal(item0.rawPayload.nmUsuarioSGBD, undefined);
+
+  const item1 = res.items[1];
+  assert.equal(item1.valueStatus, VALUE_STATUS.SIGILOSO);
+  assert.equal(item1.estimatedValue, 'Orçamento Sigiloso');
+  assert.equal(item1.estimatedValueNumber, null);
+
+  const item2 = res.items[2];
+  assert.equal(item2.kind, 'DISPENSA');
+  assert.equal(item2.isOpenStage, false);
+
+  await assert.rejects(() => adapter.discover(null, { entidadeId: '334,69' }));
+
+  assert.equal(matchesSourceFilter('TCM-BA', 'source-tcm-ba'), true);
+  assert.equal(matchesSourceFilter('API Oficial TCM-BA (Portal TCM OpenAPI 3.1)', 'source-tcm-ba'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-tcm-ba'), false);
 });

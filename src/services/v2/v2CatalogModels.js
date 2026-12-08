@@ -805,6 +805,29 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     termsNotes: 'Validado ao vivo em 08/12/2026 (https://sistemas.tce.pi.gov.br/muralic/api/swagger.json e /muralcon/api/swagger.json, HTTP 200, 224-232ms, CORS *, robots.txt libera /muralic/api e /muralcon/api): cobre 999 UGs estaduais e municipais do Piauí em tempo real (editais abertos com anexos + contratos vigentes no Radar Futuro), com normalização HTTPS estrita e remoção de CPF/contatos pessoais (LGPD).'
   },
   {
+    id: 'source-tcm-ba',
+    slug: 'tcm-ba',
+    name: 'TCM-BA — API Oficial Portal TCM (Municípios da Bahia)',
+    shortName: 'TCM-BA',
+    sourceType: 'public_api',
+    category: 'PORTAL_ESTADUAL',
+    baseUrl: 'https://portaltcm-api.tcm.ba.gov.br',
+    docsUrl: 'https://portaltcm-api.tcm.ba.gov.br/v3/api-docs',
+    method: 'API REST Oficial OpenAPI 3.1.0 (Portal TCM — editais municipais de 417 municípios BA, sem API Key, robô server-side)',
+    status: SOURCE_STATUS.ATIVA,
+    priority: 'P1',
+    uf: 'BA',
+    esfera: 'M',
+    scheduleCron: '0 10,15,20 * * *',
+    scheduleIntervalMinutes: 300,
+    isActive: true,
+    executionMode: 'server_only',
+    corsAllowed: false,
+    openApiUrl: 'https://portaltcm-api.tcm.ba.gov.br/v3/api-docs',
+    termsCheckedAt: '2026-12-08T14:43:00Z',
+    termsNotes: 'Validado ao vivo em 08/12/2026 (OpenAPI 3.1.0, 111 rotas, sec=false, HTTP 200, 569-844ms, robots.txt sem Disallow): /api/licitacao/editais cobre 1.105 unidades jurisdicionadas dos 417 municípios BA (Salvador 334, Camaçari 69, Feira de Santana 129, LIMPURB 928, EMASA Itabuna 967, SAAE Juazeiro 855, SAAE Alagoinhas 831); 161 editais nov-dez/2026 nos 16 polos. Uma entidade por chamada; sem CORS (server-only); respeita stEditalSigiloso e remove nmUsuarioSGBD.'
+  },
+  {
     id: 'source-portal-estadual-ma',
     slug: 'portal-estadual-ma',
     name: 'Portal Estadual de Compras — Maranhão (MA)',
@@ -924,7 +947,8 @@ export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
   'source-portal-estadual-pb',
   'source-tce-pe',
   'source-tce-ce',
-  'source-tce-pi'
+  'source-tce-pi',
+  'source-tcm-ba'
 ]);
 
 /**

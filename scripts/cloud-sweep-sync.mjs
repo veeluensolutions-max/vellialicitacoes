@@ -48,6 +48,10 @@ import {
 } from '../src/services/v2/adapters/tcePeOfficialAdapter.js';
 import { createTcePiOfficialAdapter } from '../src/services/v2/adapters/tcePiOfficialAdapter.js';
 import {
+  createTcmBaOfficialAdapter,
+  TCM_BA_STRATEGIC_UNITS
+} from '../src/services/v2/adapters/tcmBaOfficialAdapter.js';
+import {
   createComprasGovArpAdapter,
   createComprasGovContractsAdapter,
   createComprasGovPgcAdapter,
@@ -208,10 +212,11 @@ export async function runCloudSweep() {
   const includeTcePe = String(process.env.SWEEP_ENABLE_TCE_PE || 'true').toLowerCase() !== 'false';
   const includeTceCe = String(process.env.SWEEP_ENABLE_TCE_CE || 'true').toLowerCase() !== 'false';
   const includeTcePi = String(process.env.SWEEP_ENABLE_TCE_PI || 'true').toLowerCase() !== 'false';
+  const includeTcmBa = String(process.env.SWEEP_ENABLE_TCM_BA || 'true').toLowerCase() !== 'false';
   configureSupabaseFromEnv();
 
   console.log(
-    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, tcePi=${includeTcePi}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
+    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, tcePi=${includeTcePi}, tcmBa=${includeTcmBa}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
   );
   const conn = await supabaseClient.testConnection();
   let supabaseOfflineDryRun = false;
@@ -343,6 +348,12 @@ export async function runCloudSweep() {
       scanned: 0,
       officialApiRead: 0,
       status: includeTcePi ? 'OK' : 'SKIPPED'
+    },
+    tcmBa: {
+      scanned: 0,
+      officialApiRead: 0,
+      unitsChecked: 0,
+      status: includeTcmBa ? 'OK' : 'SKIPPED'
     },
     pncpPetrobrasFilter: { scanned: 0, status: 'OK' },
     futureArp: { scanned: 0, relevant: 0, pbScanned: 0, peScanned: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' },
@@ -835,6 +846,107 @@ export async function runCloudSweep() {
     } catch (err) {
       sourceStats.tcePi.status = `AVISO_OFICIAL: ${err.message}`;
       console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial TCE-PI:', err.message);
+    }
+  }
+
+  // 3B-4. API Oficial TCM-BA Portal TCM OpenAPI 3.1.0 (Editais municipais dos polos/SAAEs da Bahia)
+  const tcmBaProvenanceCandidates = [];
+  if (includeTcmBa && isFeatureEnabled('v2DirectPublicAdapters')) {
+    try {
+      const tcmBaAdapter = createTcmBaOfficialAdapter();
+      let tcmBaHealthy = true;
+      try {
+        const hc = await tcmBaAdapter.healthCheck({ signal: AbortSignal.timeout(10000) });
+        if (!hc?.ok) {
+          tcmBaHealthy = false;
+          sourceStats.tcmBa.status = 'AVISO_OFICIAL: healthCheck_falhou';
+        }
+      } catch (hcErr) {
+        tcmBaHealthy = false;
+        sourceStats.tcmBa.status = `AVISO_OFICIAL: host_indisponivel (${hcErr.message})`;
+        console.warn('[Vellia Cloud Sweep V2] TCM-BA indisponível no pre-flight healthCheck:', hcErr.message);
+      }
+
+      if (tcmBaHealthy) {
+        const nowUtc = new Date();
+        const currYear = nowUtc.getUTCFullYear();
+        const currMonth = nowUtc.getUTCMonth() + 1;
+        const prevMonth = currMonth === 1 ? 12 : currMonth - 1;
+        const prevYear = currMonth === 1 ? currYear - 1 : currYear;
+        const monthsToCheck = [
+          { ano: currYear, mes: currMonth },
+          { ano: prevYear, mes: prevMonth }
+        ];
+
+        const baSeenIds = new Set();
+        const baBreaker = createConsecutiveFailureBreaker(4);
+        const tasks = [];
+        for (const unit of TCM_BA_STRATEGIC_UNITS) {
+          for (const period of monthsToCheck) {
+            tasks.push({ unit, ...period });
+          }
+        }
+
+        for (let idx = 0; idx < tasks.length; idx += 4) {
+          if (baBreaker.isOpen()) {
+            sourceStats.tcmBa.status = 'AVISO_OFICIAL: circuit_breaker_aberto';
+            break;
+          }
+          const batch = tasks.slice(idx, idx + 4);
+          const batchResults = await Promise.all(
+            batch.map(async (task) => {
+              try {
+                const res = await tcmBaAdapter.discover(null, {
+                  entidadeId: task.unit.id,
+                  unidadeName: task.unit.name,
+                  city: task.unit.city,
+                  ano: task.ano,
+                  mes: task.mes,
+                  signal: AbortSignal.timeout(12000)
+                });
+                return { ok: true, items: Array.isArray(res?.items) ? res.items : [] };
+              } catch (callErr) {
+                return { ok: false, error: callErr };
+              }
+            })
+          );
+
+          for (const result of batchResults) {
+            if (!result.ok) {
+              if (baBreaker.recordFailure()) {
+                console.warn('[Vellia Cloud Sweep V2] Circuit breaker acionado em TCM-BA após 4 falhas consecutivas.');
+              }
+              continue;
+            }
+            baBreaker.recordSuccess();
+            sourceStats.tcmBa.unitsChecked += 1;
+            sourceStats.tcmBa.officialApiRead += result.items.length;
+            sourceStats.tcmBa.scanned += result.items.length;
+
+            for (const item of result.items) {
+              if (!item?.externalId || baSeenIds.has(item.externalId)) continue;
+              baSeenIds.add(item.externalId);
+              if (!item.isOpenStage) continue;
+              const v2PreCheck = qualifyOpportunitySync(item);
+              const hasV2Match =
+                Array.isArray(v2PreCheck?.matchedCompanies) &&
+                v2PreCheck.matchedCompanies.length > 0 &&
+                Number(v2PreCheck?.primary?.score || 0) >= 40;
+              if (!hasV2Match) continue;
+              const enriched = OpportunityService.enrichOpportunity(
+                item,
+                'API Oficial TCM-BA (Portal TCM OpenAPI 3.1)'
+              );
+              if (enriched && ingestCandidate(enriched)) {
+                tcmBaProvenanceCandidates.push({ opp: enriched, raw: item });
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      sourceStats.tcmBa.status = `AVISO_OFICIAL: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial TCM-BA:', err.message);
     }
   }
 
@@ -1769,6 +1881,16 @@ export async function runCloudSweep() {
       });
       if (rec) provenanceRecords.push(rec);
     }
+    for (const entry of tcmBaProvenanceCandidates.slice(0, 60)) {
+      const rec = await buildOpportunitySourceRecord(entry.opp, 'source-tcm-ba', {
+        externalId: entry.raw?.externalId || entry.raw?.tcmBaId || entry.opp.id,
+        officialUrl: entry.raw?.url || entry.opp.url,
+        publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
+        fetchedAt: nowIso,
+        rawPayload: entry.raw?.rawPayload || entry.raw
+      });
+      if (rec) provenanceRecords.push(rec);
+    }
 
     const provResult = await recordOpportunityProvenance(provenanceRecords, { client: supabaseClient });
 
@@ -2041,6 +2163,36 @@ export async function runCloudSweep() {
       }).catch(() => { });
     }
 
+    if (includeTcmBa && sourceStats.tcmBa.unitsChecked > 0) {
+      const baRunRow = {
+        run_key: `tcm-ba-portal:${startedAt}`,
+        source_id: 'source-tcm-ba',
+        trigger_type: 'scheduled',
+        started_at: new Date(startedAt).toISOString(),
+        finished_at: new Date().toISOString(),
+        duration_ms: Date.now() - startedAt,
+        status: sourceStats.tcmBa.status === 'OK' ? 'success' : 'partial',
+        total_read: sourceStats.tcmBa.scanned,
+        new_count: tcmBaProvenanceCandidates.length,
+        updated_count: 0,
+        duplicate_count: 0,
+        rejected_count: 0,
+        error_code: null,
+        error_message: sourceStats.tcmBa.status === 'OK' ? null : sourceStats.tcmBa.status,
+        warnings: [],
+        metadata: {
+          scopeKey: 'cloud_sweep_tcmba_editais',
+          unitsChecked: sourceStats.tcmBa.unitsChecked
+        }
+      };
+      await postOptionalV2Table('source_runs', [baRunRow], { onConflict: 'run_key' }).catch(() => { });
+      await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-tcm-ba`, {
+        method: 'PATCH',
+        headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({ last_success_at: nowIso, last_error_message: null })
+      }).catch(() => { });
+    }
+
     const runPayload = {
       run_key: `cloud-sweep:${startedAt}`,
       source_id: 'source-pncp',
@@ -2055,6 +2207,7 @@ export async function runCloudSweep() {
         sourceStats.dadosPb.scanned +
         sourceStats.tcePe.scanned +
         sourceStats.tcePi.scanned +
+        sourceStats.tcmBa.scanned +
         sourceStats.pncpPetrobrasFilter.scanned,
       new_count: newAdded,
       updated_count: updatedExisting,

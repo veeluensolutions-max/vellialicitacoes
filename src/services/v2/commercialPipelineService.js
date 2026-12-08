@@ -171,6 +171,12 @@ export function matchesSourceFilter(rawSource, filterSource) {
   ) {
     return true;
   }
+  if (
+    b === 'source-tcm-ba' &&
+    (a.includes('tcm-ba') || a.includes('tcmba') || a.includes('portal tcm') || a.includes('tcm.ba.gov'))
+  ) {
+    return true;
+  }
   return a.includes(b.replace(/^source-/, ''));
 }
 
