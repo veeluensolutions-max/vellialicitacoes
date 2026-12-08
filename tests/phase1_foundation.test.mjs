@@ -572,3 +572,59 @@ test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A vali
   assert.equal(cov.manual, 28);
   assert.equal(cov.paused, 1);
 });
+
+test('Migração localStorage Compradores V2: enriquece URLs, vínculos de fontes e notas auditadas preservando homologação e edições humanas', () => {
+  const svc = new BuyerCatalogService();
+  const staleBuyers = CANONICAL_V2_BUYERS.map((b) => {
+    if (b.id === 'buyer-petribu') {
+      return {
+        ...b,
+        officialUrl: '',
+        supplierPortalUrl: '',
+        notes: 'Nota antiga pré-auditoria',
+        supplierStatus: 'homologado',
+        supplierStatusByCompany: {
+          'excelencia-ambiental': 'homologado',
+          'veeluen-solutions': 'documentos_enviados'
+        },
+        commercialOwner: 'Carlos Comercial',
+        contactHistory: [{ id: 'c1', summary: 'Contato inicial feito' }]
+      };
+    }
+    if (b.id === 'buyer-porto-pecem') {
+      return {
+        ...b,
+        linkedSourceIds: ['source-pncp']
+      };
+    }
+    if (b.id === 'buyer-raizen') {
+      return {
+        ...b,
+        officialUrl: 'https://portal-custom.raizen.com.br/',
+        supplierPortalUrl: 'https://portal-custom.raizen.com.br/',
+        notes: 'Nota manual da equipe comercial',
+        metadata: { userEditedPortalUrl: true, userEditedNotes: true }
+      };
+    }
+    return { ...b };
+  });
+
+  const migrated = svc.mergeWithSeed(staleBuyers);
+  const byId = new Map(migrated.map((b) => [b.id, b]));
+
+  const petribu = byId.get('buyer-petribu');
+  assert.equal(petribu.officialUrl, 'https://www.petribu.com.br/sejaumfornecedor');
+  assert.equal(petribu.supplierPortalUrl, 'https://www.petribu.com.br/sejaumfornecedor');
+  assert.match(petribu.notes, /Auditado em/i);
+  assert.equal(petribu.supplierStatusByCompany['excelencia-ambiental'], 'homologado');
+  assert.equal(petribu.commercialOwner, 'Carlos Comercial');
+  assert.equal(petribu.contactHistory.length, 1);
+
+  const pecem = byId.get('buyer-porto-pecem');
+  assert.ok(pecem.linkedSourceIds.includes('source-tce-ce'), 'Deve incluir novos vínculos oficiais de fonte (TCE-CE)');
+  assert.ok(pecem.linkedSourceIds.includes('source-pncp'), 'Deve preservar vínculos anteriores');
+
+  const raizen = byId.get('buyer-raizen');
+  assert.equal(raizen.supplierPortalUrl, 'https://portal-custom.raizen.com.br/', 'Deve preservar URL editada manualmente');
+  assert.equal(raizen.notes, 'Nota manual da equipe comercial', 'Deve preservar nota editada manualmente');
+});

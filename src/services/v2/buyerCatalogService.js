@@ -140,7 +140,14 @@ export class BuyerCatalogService {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return this.mergeWithSeed(parsed);
+            const merged = this.mergeWithSeed(parsed);
+            const serialized = JSON.stringify(merged);
+            if (serialized !== raw) {
+              try {
+                window.localStorage.setItem(BUYERS_STORAGE_KEY, serialized);
+              } catch {}
+            }
+            return merged;
           }
         }
       }
@@ -160,14 +167,36 @@ export class BuyerCatalogService {
           serviceIds: Array.isArray(b.serviceIds) ? b.serviceIds : [],
           commercialOwner: b.commercialOwner || '',
           nextAction: b.nextAction || '',
-          contactHistory: Array.isArray(b.contactHistory) ? b.contactHistory : []
+          contactHistory: Array.isArray(b.contactHistory) ? b.contactHistory : [],
+          linkedSourceIds: Array.isArray(b.linkedSourceIds) ? b.linkedSourceIds : [],
+          metadata: b.metadata && typeof b.metadata === 'object' ? b.metadata : {}
         }
       ])
     );
+    const auditPattern = /(?:auditado\s+(?:ao\s+vivo\s+)?em|HTTP\s+200)/i;
     for (const seed of cloneSeedBuyers()) {
       if (!byId.has(seed.id)) {
         byId.set(seed.id, seed);
+        continue;
       }
+      const cur = byId.get(seed.id);
+      const seedAudited = auditPattern.test(String(seed.notes || ''));
+      const curAudited = auditPattern.test(String(cur.notes || ''));
+      const nextOfficialUrl = cur.officialUrl || seed.officialUrl || '';
+      const nextSupplierPortalUrl =
+        !cur.metadata?.userEditedPortalUrl && !cur.supplierPortalUrl
+          ? (seed.supplierPortalUrl || seed.officialUrl || '')
+          : (cur.supplierPortalUrl || nextOfficialUrl);
+      const mergedLinks = Array.from(
+        new Set([...(cur.linkedSourceIds || []), ...(seed.linkedSourceIds || [])])
+      );
+      byId.set(seed.id, {
+        ...cur,
+        officialUrl: nextOfficialUrl,
+        supplierPortalUrl: nextSupplierPortalUrl,
+        linkedSourceIds: mergedLinks,
+        notes: !cur.metadata?.userEditedNotes && seedAudited && !curAudited ? seed.notes : (cur.notes || '')
+      });
     }
     return Array.from(byId.values());
   }
@@ -469,6 +498,12 @@ export class BuyerCatalogService {
         patch.supplierPortalUrl !== undefined ? String(patch.supplierPortalUrl).trim() : before.supplierPortalUrl || '',
       units: Array.isArray(patch.units) ? patch.units.map((u) => String(u).trim()).filter(Boolean) : before.units || [],
       notes: patch.notes !== undefined ? String(patch.notes).trim() : before.notes || '',
+      metadata: {
+        ...(before.metadata || {}),
+        userEditedPortalUrl:
+          patch.supplierPortalUrl !== undefined ? true : Boolean(before.metadata?.userEditedPortalUrl),
+        userEditedNotes: patch.notes !== undefined ? true : Boolean(before.metadata?.userEditedNotes)
+      },
       updatedAt: new Date().toISOString()
     };
 
