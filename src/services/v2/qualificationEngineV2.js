@@ -406,6 +406,13 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
   const isPurePurchase = PURE_PURCHASE_REGEX.test(originalCombined) && !hasServiceVerb;
   const isGenericNrClause = GENERIC_NR_CLAUSE_REGEX.test(originalCombined);
   const isLeisurePoolWater = /\bpiscina(?:s)?\b/i.test(originalCombined) && !/\b(ete|eta|efluente|esgoto)\b/i.test(originalCombined);
+  const isBoilerEmissionsOnly =
+    /\b(chamine(?:s)?|gases?\s+de\s+combustao|emiss(?:ao|oes)\s+atmosferica(?:s)?|material\s+particulado|amostragem\s+isocinetica|duto\s+de\s+exaustao)\b/i.test(
+      normalizedText
+    ) &&
+    !/\b(nr[-\s]?13|vaso(?:s)?\s+de\s+pressao|inspec(?:ao|oes)\s+(?:de\s+|periodica\s+de\s+)?caldeira(?:s)?|integridade\s+(?:de\s+|estrutural)|teste\s+hidrostatico|ultrassom|valvula(?:s)?\s+de\s+seguranca|prontuario\s+nr[-\s]?13|manutencao\s+de\s+caldeira(?:s)?)\b/i.test(
+      normalizedText
+    );
 
   for (const neg of GLOBAL_CONTEXTUAL_NEGATIVES) {
     if (findTermMatch(normalizedText, originalCombined, neg)) {
@@ -485,6 +492,12 @@ function evaluateSingleCompany(opp, companyId, services, weights) {
     const totalLexicalHits = srvPrimary + srvSyn + srvCat;
     const blockedByGenericNr = (srv.id === 'srv-nr13' || srv.id === 'srv-nr20') && isGenericNrClause;
     const blockedByLeisure = srv.id === 'srv-saneamento' && isLeisurePoolWater;
+    const blockedByBoilerEmissionsOnly =
+      srv.id === 'srv-nr13' && isBoilerEmissionsOnly && srvPrimary === 0 && srvCat === 0;
+
+    if (blockedByBoilerEmissionsOnly) {
+      continue;
+    }
 
     // Camada Semântica complementar (quando lexical não encontrou termo exato, mas similaridade de cosseno é forte)
     if (totalLexicalHits === 0) {

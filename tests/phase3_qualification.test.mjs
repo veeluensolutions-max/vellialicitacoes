@@ -417,3 +417,35 @@ test('Benchmark rotulado (120 exemplos em fixture): Precisão >= 85%, Recall >= 
   assert.ok(vee.recall >= 80, `Recall Veeluen abaixo de 80%: ${vee.recall}% (FNs: ${JSON.stringify(vee.falseNegatives)})`);
   assert.ok(vee.f1 >= 82, `F1 Veeluen abaixo de 82%: ${vee.f1}%`);
 });
+
+test('Qualificação V2: "chaminés de caldeiras" em emissões não dispara falso positivo NR-13, mas inspeção NR-13 + emissões qualifica ambas', () => {
+  const onlyEmissions = qualifyOpportunitySync(
+    {
+      id: 'ctx-boiler-emissions-only',
+      state: 'BA',
+      daysLeft: 12,
+      estimatedValue: 'R$ 180.000,00',
+      object: 'Serviços de análise de gases de combustão e material particulado em chaminés de caldeiras conforme resolução CONAMA.'
+    },
+    { bypassCache: true }
+  );
+
+  assert.equal(onlyEmissions.byCompany['excelencia-ambiental'].score >= 45, true);
+  assert.equal(onlyEmissions.byCompany['veeluen-solutions'].score < 45, true);
+  assert.equal(onlyEmissions.byCompany['veeluen-solutions'].service_ids.includes('srv-nr13'), false);
+
+  const mixedNr13AndEmissions = qualifyOpportunitySync(
+    {
+      id: 'ctx-boiler-nr13-mixed',
+      state: 'BA',
+      daysLeft: 14,
+      estimatedValue: 'R$ 360.000,00',
+      object: 'Serviço de inspeção de caldeira conforme NR-13 e medição de gases de combustão em unidade industrial.'
+    },
+    { bypassCache: true }
+  );
+
+  assert.equal(mixedNr13AndEmissions.byCompany['excelencia-ambiental'].score >= 45, true);
+  assert.equal(mixedNr13AndEmissions.byCompany['veeluen-solutions'].score >= 45, true);
+  assert.equal(mixedNr13AndEmissions.byCompany['veeluen-solutions'].service_ids.includes('srv-nr13'), true);
+});
