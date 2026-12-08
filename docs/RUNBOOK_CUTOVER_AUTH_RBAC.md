@@ -2,7 +2,7 @@
 
 Guia passo a passo para migrar o **Vellia Licitações V2** (`Excelência Ambiental` e `Veeluen Solutions`) do login transitório (`public.access_users` + `anon`) para **Supabase Auth JWT + isolamento RBAC no PostgreSQL**, com **zero downtime**, **proteção anti-lockout** e **rollback em 3 camadas**.
 
-> **IMPORTANTE:** A Migração `012_v2_auth_rbac_cutover.sql` **NÃO** faz parte do pacote inicial `000_all_v2_migrations_bundle.sql` (`001–011`) de propósito. Ela só deve ser executada **depois** de provisionar os usuários em `auth.users` + `public.user_profiles_rbac`. Caso contrário, sua trava *pre-flight* aborta a transação automaticamente para impedir bloqueio (*lockout*).
+> **IMPORTANTE:** A Migração `012_v2_auth_rbac_cutover.sql` **NÃO** faz parte do pacote inicial `000_all_v2_migrations_bundle.sql` (`001–011 + 013–014`) de propósito. Ela só deve ser executada **depois** de provisionar os usuários em `auth.users` + `public.user_profiles_rbac`. Caso contrário, sua trava *pre-flight* aborta a transação automaticamente para impedir bloqueio (*lockout*).
 
 ---
 
@@ -10,7 +10,7 @@ Guia passo a passo para migrar o **Vellia Licitações V2** (`Excelência Ambien
 
 1. **Billing/Quota Supabase regularizado:** confirmar no painel do projeto (`https://supabase.com/dashboard/project/ffgidusykmmvbhtyzmlf/settings/billing/usage`) que o status não retorna mais `HTTP 402 (exceed_egress_quota)`.
 2. **Backup confirmado:** gerar/validar snapshot em *Database → Backups* no Supabase.
-3. **Esquema V2 (`001–011`) aplicado:** executar `migrations/000_all_v2_migrations_bundle.sql` no SQL Editor do Supabase (100% aditivo e idempotente) e sincronizar o catálogo com `node scripts/seed-v2-catalog.mjs --apply`.
+3. **Esquema V2 (`001–011 + 013–014`) aplicado:** executar `migrations/000_all_v2_migrations_bundle.sql` (`2.661` linhas, 100% aditivo e idempotente — `36` fontes, `7` APIs públicas oficiais ativas, `0` a validar, `74` compradores, `67` vínculos) no SQL Editor do Supabase e sincronizar o catálogo com `node scripts/seed-v2-catalog.mjs --apply`.
 4. **Segredos server-side configurados:**
    - **GitHub Actions Secrets:** `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` (chave secreta server-side; **NUNCA** usar prefixo `VITE_`).
    - **Vercel (Frontend):** manter apenas `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` (chave publishable `sb_publishable_*`).
