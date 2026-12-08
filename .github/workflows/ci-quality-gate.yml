@@ -1,0 +1,63 @@
+name: Vellia Licitações — Quality Gate CI (Lint, Testes e Build)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vellia-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    name: Lint (0 avisos) + Testes + Build (<500 kB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar dependências (lockfile estrito)
+        run: npm ci
+
+      - name: Lint estrito (oxlint --deny-warnings)
+        run: npm run lint
+
+      - name: Executar suíte completa de testes
+        run: npm test
+
+      - name: Build de produção (Vite 8)
+        run: npm run build
+
+      - name: Validar orçamento de chunks JS (<500 kB)
+        run: |
+          node -e "
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const dir = path.resolve('dist/assets');
+          const limitBytes = 500 * 1024;
+          const oversized = fs.readdirSync(dir)
+            .filter((f) => f.endsWith('.js'))
+            .map((f) => ({ f, bytes: fs.statSync(path.join(dir, f)).size }))
+            .filter((x) => x.bytes > limitBytes);
+          if (oversized.length > 0) {
+            console.error('Chunks acima de 500 kB:', oversized);
+            process.exit(1);
+          }
+          console.log('OK: todos os chunks JS estão abaixo de 500 kB.');
+          "

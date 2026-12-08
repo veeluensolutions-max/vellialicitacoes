@@ -112,3 +112,21 @@ test('GitHub Actions Workflows: permissões mínimas, concorrência, DRY_RUN e z
     assert.equal(/\bre_[A-Za-z0-9]{16,}\b/.test(content), false, `${wf} nunca pode conter API key Resend hardcoded`);
   }
 });
+
+test('GitHub Actions CI Quality Gate: trava oxlint --deny-warnings, npm test, build e orçamento <500 kB', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.ok(
+    String(pkg.scripts?.lint || '').includes('oxlint') && String(pkg.scripts?.lint || '').includes('--deny-warnings'),
+    'package.json deve configurar npm run lint com oxlint --deny-warnings'
+  );
+
+  const ciYaml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci-quality-gate.yml'), 'utf8');
+  assert.ok(ciYaml.includes('contents: read'), 'ci-quality-gate.yml deve limitar permissions a contents: read');
+  assert.ok(ciYaml.includes('concurrency:'), 'ci-quality-gate.yml deve configurar concurrency');
+  assert.ok(ciYaml.includes("node-version: '22'"), 'ci-quality-gate.yml deve fixar Node 22');
+  assert.ok(ciYaml.includes('npm ci'), 'ci-quality-gate.yml deve usar npm ci');
+  assert.ok(ciYaml.includes('npm run lint'), 'ci-quality-gate.yml deve executar npm run lint');
+  assert.ok(ciYaml.includes('npm test'), 'ci-quality-gate.yml deve executar npm test');
+  assert.ok(ciYaml.includes('npm run build'), 'ci-quality-gate.yml deve executar npm run build');
+  assert.equal(ciYaml.includes('sb_secret_'), false, 'ci-quality-gate.yml nunca pode conter segredo hardcoded');
+});
