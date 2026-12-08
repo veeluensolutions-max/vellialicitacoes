@@ -129,7 +129,16 @@ test('Inicialização limpa: 45 alvos estratégicos (Seções 3 e 4) marcados co
     ['tgt-tecon-suape', 'https://www.teconsuape.com/portalservicos/'],
     ['tgt-aena', 'https://centralhub.aenabrasil.com.br/'],
     ['tgt-petribu', 'https://www.petribu.com.br/sejaumfornecedor'],
-    ['tgt-usina-sao-jose', 'https://www.saojoseagroindustrial.com.br/portal-do-fornecedor']
+    ['tgt-usina-sao-jose', 'https://www.saojoseagroindustrial.com.br/portal-do-fornecedor'],
+    ['tgt-gs-inima', 'https://www.gsinimabrasil.com.br/portal-do-fornecedor'],
+    ['tgt-axia-energia', 'https://axia.com.br/negocios/fornecedores'],
+    ['tgt-nts', 'https://www.ntsbrasil.com/seja-nossoa-fornecedora/'],
+    ['tgt-tbg', 'https://www.tbg.com.br/regras-de-contratacao-para-fornecedores'],
+    ['tgt-equatorial', 'https://equatorial.supplylabs.com.br/SEJA-FORNECEDOR'],
+    ['tgt-energisa', 'https://www.energisa.com.br/fornecedores'],
+    ['tgt-suzano', 'https://www.suzano.com.br/fornecedores'],
+    ['tgt-dexco', 'https://www.dex.co/fornecedores/'],
+    ['tgt-raizen', 'https://www.raizen.com.br/sobre-a-raizen/portal-dos-fornecedores']
   ];
   for (const [id, expectedUrl] of verifiedSupplierTargets) {
     const acc = accounts.find((a) => a.id === id);
@@ -138,7 +147,7 @@ test('Inicialização limpa: 45 alvos estratégicos (Seções 3 e 4) marcados co
   }
 
   // Alvos sem portal aberto de autocadastro ou protegidos por WAF mantêm officialSupplierUrl = null (zero URLs inventadas)
-  for (const nullId of ['tgt-pepsico', 'tgt-verde-alagoas', 'tgt-heineken', 'tgt-coruripe']) {
+  for (const nullId of ['tgt-pepsico', 'tgt-verde-alagoas', 'tgt-heineken', 'tgt-coruripe', 'tgt-votorantim-cimentos', 'tgt-wilson-sons']) {
     const acc = accounts.find((a) => a.id === nullId);
     assert.ok(acc);
     assert.equal(acc.officialSupplierUrl, null, `${nullId} deve manter officialSupplierUrl=null sem portal público confirmado`);
