@@ -15,12 +15,10 @@
  * - Controle operacional: Iniciar, Pausar, Forçar Execução Imediata e Alterar Frequência
  */
 
-import { PetronectConnector } from './petronectConnector.js';
 import { PetronectAdapter } from './petronectAdapter.js';
 import { PetronectLiveCollectorService } from './petronectLiveCollectorService.js';
 import { OpportunityChangeHistoryService } from './opportunityChangeHistory.js';
 import { opportunityRepository, OpportunityRepository } from '../opportunityRepository.js';
-import { OpportunityService } from '../opportunityService.js';
 import { sourceRepository } from '../sourceRepository.js';
 import { AlertService, AlertType, AlertLevel } from '../agent/alertService.js';
 import { logService, LogType } from '../logService.js';

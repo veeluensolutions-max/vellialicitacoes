@@ -17,11 +17,7 @@ import { CrossSourceDeduplicationService } from './crossSourceDeduplicationServi
 import { opportunityRepository } from '../opportunityRepository.js';
 import { OpportunityService } from '../opportunityService.js';
 import { GeneralAuditService } from '../admin/generalAuditService.js';
-import { PETRONECT_CONFIG } from '../petronect/petronectConfig.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
-
-const STORAGE_KEY_SOURCE_METRICS = 'vellia_source_metrics_v15';
-const STORAGE_KEY_SYNC_HISTORY = 'vellia_source_sync_history_v15';
 
 // Locks independentes em memória (Item 28)
 const sourceLocks = {
@@ -106,7 +102,6 @@ export class MultiSourceSyncManager {
   static async syncPNCP({ periodDays = 7, uf = 'ALL' } = {}) {
     this.acquireLock('PNCP_SYNC');
     const startTime = Date.now();
-    let isSuccess = false;
 
     try {
       inMemoryMetrics.PNCP.status = 'SYNCING';
@@ -159,7 +154,6 @@ export class MultiSourceSyncManager {
       inMemoryMetrics.PNCP.newCount = newCount;
       inMemoryMetrics.PNCP.updatedCount = updatedCount;
       inMemoryMetrics.PNCP.relevantCount = relevantCount;
-      isSuccess = true;
 
       // Registra na trilha de auditoria
       GeneralAuditService.logAction({

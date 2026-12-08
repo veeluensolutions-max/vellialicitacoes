@@ -18,8 +18,8 @@
  */
 
 import { TextNormalizationService } from './textNormalizationService.js';
-import { technicalVocabularyService, TermWeight } from './technicalVocabularyService.js';
-import { ServiceIntentClassifier, ServiceIntent } from './serviceIntentClassifier.js';
+import { technicalVocabularyService } from './technicalVocabularyService.js';
+import { ServiceIntentClassifier } from './serviceIntentClassifier.js';
 import { EntityExtractor } from './entityExtractor.js';
 import { CompanyMatchingService } from './companyMatchingService.js';
 
@@ -78,8 +78,6 @@ export class ContextualMatchingEngine {
     description = '',
     location = 'PE',
     daysLeft = 15,
-    estimatedValue = null,
-    forcedPortal = 'Petronect',
     runShadow = false
   }) {
     const rawInputText = `${title} ${object} ${description}`.trim();
@@ -423,7 +421,7 @@ export class ContextualMatchingEngine {
   /**
    * Executa comparação em modo Shadow sem expor ao usuário final (Item 64 e 65)
    */
-  _executeShadowModeComparison({ title, object, description, location, daysLeft, productionScore }) {
+  _executeShadowModeComparison({ productionScore }) {
     // Simula motor experimental com calibragem neural/semântica estrita (v3.0)
     const shadowResult = {
       shadowVersion: EngineVersion.SHADOW,

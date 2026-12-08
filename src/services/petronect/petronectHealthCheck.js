@@ -3,7 +3,7 @@
  * Diagnóstico de acessibilidade pública, tempos de resposta e proteção contra alterações na fonte.
  */
 
-import { PETRONECT_CONFIG, SourceHealthStatus } from './petronectConfig.js';
+import { SourceHealthStatus } from './petronectConfig.js';
 import { logService, LogType } from '../logService.js';
 import { PetronectLiveCollectorService } from './petronectLiveCollectorService.js';
 

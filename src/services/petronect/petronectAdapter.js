@@ -5,7 +5,6 @@
 
 import { PetronectParser } from './petronectParser.js';
 import { OpportunityService } from '../opportunityService.js';
-import { TagService } from '../tagService.js';
 import { PETRONECT_CONFIG } from './petronectConfig.js';
 
 export class PetronectAdapter {

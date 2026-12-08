@@ -11,7 +11,6 @@
  *    - Integração SMTP / AWS SES / SendGrid para disparo em lote
  */
 
-import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { logService, LogType } from '../logService.js';
 
 const STORAGE_CONFIG_KEY = 'vellia_external_alert_config_v1';

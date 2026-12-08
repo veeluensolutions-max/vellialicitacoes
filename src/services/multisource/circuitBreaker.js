@@ -57,7 +57,7 @@ export class SourceCircuitBreaker {
     }
   }
 
-  recordFailure(error) {
+  recordFailure(_error) {
     this.totalRequests++;
     this.failureCount++;
     this.lastFailureTime = Date.now();

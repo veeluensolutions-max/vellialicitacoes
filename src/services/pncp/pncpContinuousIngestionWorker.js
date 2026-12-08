@@ -14,8 +14,6 @@
  */
 
 import { PncpService } from './pncpService.js';
-import { PNCPConnector } from '../multisource/pncpConnector.js';
-import { PNCPAdapter } from '../multisource/pncpAdapter.js';
 import { opportunityRepository } from '../opportunityRepository.js';
 import { OpportunityService } from '../opportunityService.js';
 import { CrossSourceDeduplicationService } from '../multisource/crossSourceDeduplicationService.js';

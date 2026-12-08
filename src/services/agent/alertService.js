@@ -232,10 +232,14 @@ export class AlertService {
   /**
    * Analisa uma oportunidade e gera alertas automáticos com base nas regras configuradas
    */
-  static evaluateOpportunity(opp, isNew = false, isUpdated = false) {
+  static evaluateOpportunity(opp, isNew = false, _isUpdated = false) {
     const rules = this.getRules();
     const adherence = Number(opp.score) || 0;
-    const daysLeft = Number(opp.daysLeft) !== undefined ? Number(opp.daysLeft) : 10;
+    const parsedDaysLeft =
+      opp.daysLeft !== undefined && opp.daysLeft !== null && opp.daysLeft !== ''
+        ? Number(opp.daysLeft)
+        : Number.NaN;
+    const daysLeft = Number.isFinite(parsedDaysLeft) ? parsedDaysLeft : 10;
     const oppNumber = String(opp.number || opp.id);
     const generated = [];
 

@@ -38,7 +38,7 @@ const OCR_NOISE_REPLACEMENTS = [
   { regex: /\bN\s*O\s*x\b/gi, replacement: 'NOx' },
   { regex: /\bS\s*O\s*x\b/gi, replacement: 'SOx' },
   { regex: /\bP\s*M\s*[-–—]?\s*1\s*0\b/gi, replacement: 'PM10' },
-  { regex: /\bP\s*M\s*[-–—]?\s*2\s*[\.,]\s*5\b/gi, replacement: 'PM2.5' },
+  { regex: /\bP\s*M\s*[-–—]?\s*2\s*[.,]\s*5\b/gi, replacement: 'PM2.5' },
   
   // Variações e erros de digitação comuns
   { regex: /\bisocineti[ck]a\b/gi, replacement: 'isocinética' },

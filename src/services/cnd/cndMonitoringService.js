@@ -5,10 +5,9 @@
  * 2. EXCELÊNCIA AMBIENTAL LTDA (CNPJ 38.987.654/0001-22)
  */
 
-import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
+import { EventBus } from '../eventBus.js';
 import { logService, LogType } from '../logService.js';
 import { alertService } from '../agent/alertService.js';
-import { externalAlertDispatcher } from '../notifications/externalAlertDispatcher.js';
 
 const STORAGE_KEY_CNDS = 'vellia_cnd_monitoring_v1';
 

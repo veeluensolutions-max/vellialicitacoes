@@ -1199,7 +1199,6 @@ export class DocumentVaultService {
     const attestations = this.listAttestations();
     const arts = this.listARTs();
     const equipment = this.listEquipment();
-    const personnel = this.listPersonnel();
 
     // 1. Atestado de isocinética / emissões
     if (/\b(isocin[eé]tica|chamin[eé]|emiss[aã]o|emiss[oõ]es)\b/i.test(q)) {

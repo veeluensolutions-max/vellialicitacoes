@@ -203,6 +203,20 @@ export class GeneralAuditService {
       logs = logs.filter(l => l.result === result);
     }
 
+    if (startDate) {
+      const startTs = new Date(startDate).getTime();
+      if (!Number.isNaN(startTs)) {
+        logs = logs.filter(l => new Date(l.timestamp || 0).getTime() >= startTs);
+      }
+    }
+
+    if (endDate) {
+      const endTs = new Date(endDate).getTime();
+      if (!Number.isNaN(endTs)) {
+        logs = logs.filter(l => new Date(l.timestamp || 0).getTime() <= endTs);
+      }
+    }
+
     if (search && search.trim() !== '') {
       const q = search.toLowerCase();
       logs = logs.filter(l => 
