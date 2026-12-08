@@ -32,6 +32,13 @@ export default function MorningDigestModal({
   const [statusFeedback, setStatusFeedback] = useState(null);
   const [isSendingWebhook, setIsSendingWebhook] = useState(false);
   const [vaultDocs, setVaultDocs] = useState(() => documentVaultCloudService.getAll());
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setVaultDocs(documentVaultCloudService.getAll());
+    }
+  }
 
   useEffect(() => {
     const unsub = EventBus.subscribe('vellia-vault-updated', (payload) => {
@@ -44,7 +51,6 @@ export default function MorningDigestModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setVaultDocs(documentVaultCloudService.getAll());
     const handleEsc = (e) => {
       if (e.key === 'Escape' && onClose) onClose();
     };

@@ -74,13 +74,26 @@ export default function OpportunityDetailModal({
   const [showDocAnalyzer, setShowDocAnalyzer] = useState(false);
   const [funnelSentFeedback, setFunnelSentFeedback] = useState(false);
 
-  // Estado dos anexos oficiais (PDF/TR) e itens do PNCP
-  const [officialDetails, setOfficialDetails] = useState(null);
-  const [loadingOfficial, setLoadingOfficial] = useState(false);
-  const [officialError, setOfficialError] = useState('');
+  // Estado dos anexos oficiais (PDF/TR) e itens do PNCP (indexado por opp.id)
+  const [officialCache, setOfficialCache] = useState({
+    oppId: null,
+    data: null,
+    error: '',
+    manualLoading: false
+  });
   const [showAllItems, setShowAllItems] = useState(false);
 
-  useEffect(() => {
+  const [prevModalSync, setPrevModalSync] = useState({
+    isOpen: false,
+    opportunityId: null,
+    opportunity: null
+  });
+  if (
+    prevModalSync.isOpen !== isOpen ||
+    prevModalSync.opportunityId !== opportunityId ||
+    prevModalSync.opportunity !== opportunity
+  ) {
+    setPrevModalSync({ isOpen, opportunityId, opportunity });
     if (isOpen) {
       const found = opportunity || (opportunityId ? OpportunityService.getById(opportunityId) : null);
       setOpp(found || null);
@@ -102,69 +115,92 @@ export default function OpportunityDetailModal({
         setShowDocAnalyzer(false);
       }
     }
-  }, [isOpen, opportunityId, opportunity]);
+  }
+
+  const hasPncpCoords = Boolean(opp && PncpService.parsePncpCoordinates(opp));
+  const isOfficialForCurrent = Boolean(opp && officialCache.oppId === opp.id);
+  const officialDetails = !opp
+    ? null
+    : !hasPncpCoords
+      ? { available: false, attachments: [], items: [], officialMeta: null }
+      : isOfficialForCurrent
+        ? officialCache.data
+        : null;
+  const officialError = !opp || !hasPncpCoords ? '' : isOfficialForCurrent ? officialCache.error : '';
+  const loadingOfficial = Boolean(
+    isOpen && opp && hasPncpCoords && (officialCache.manualLoading || !isOfficialForCurrent)
+  );
 
   const loadOfficialData = async (targetOpp, forceRefresh = false) => {
     if (!targetOpp) return;
     const hasCoords = Boolean(PncpService.parsePncpCoordinates(targetOpp));
     if (!hasCoords) {
-      setOfficialDetails({ available: false, attachments: [], items: [], officialMeta: null });
-      setLoadingOfficial(false);
-      setOfficialError('');
+      setOfficialCache({
+        oppId: targetOpp.id,
+        data: { available: false, attachments: [], items: [], officialMeta: null },
+        error: '',
+        manualLoading: false
+      });
       return;
     }
 
-    setLoadingOfficial(true);
-    setOfficialError('');
+    setOfficialCache((prev) => ({
+      oppId: targetOpp.id,
+      data: prev.oppId === targetOpp.id ? prev.data : null,
+      error: '',
+      manualLoading: true
+    }));
     try {
       const data = await PncpService.fetchOpportunityOfficialDetails(targetOpp, { forceRefresh });
-      setOfficialDetails(data);
-      if (data.allFailed) {
-        setOfficialError('O servidor do PNCP demorou para responder. Tente atualizar novamente.');
-      }
+      setOfficialCache({
+        oppId: targetOpp.id,
+        data,
+        error: data.allFailed
+          ? 'O servidor do PNCP demorou para responder. Tente atualizar novamente.'
+          : '',
+        manualLoading: false
+      });
     } catch (err) {
-      setOfficialError(err.message || 'Não foi possível carregar os anexos do PNCP.');
-    } finally {
-      setLoadingOfficial(false);
+      setOfficialCache({
+        oppId: targetOpp.id,
+        data: null,
+        error: err.message || 'Não foi possível carregar os anexos do PNCP.',
+        manualLoading: false
+      });
     }
   };
 
   useEffect(() => {
+    if (!isOpen || !opp || !hasPncpCoords) return;
     let cancelled = false;
-    if (!isOpen || !opp) return;
-
-    const hasCoords = Boolean(PncpService.parsePncpCoordinates(opp));
-    if (!hasCoords) {
-      setOfficialDetails({ available: false, attachments: [], items: [], officialMeta: null });
-      setLoadingOfficial(false);
-      setOfficialError('');
-      return;
-    }
-
-    setOfficialDetails(null);
-    setLoadingOfficial(true);
-    setOfficialError('');
+    const targetId = opp.id;
 
     PncpService.fetchOpportunityOfficialDetails(opp)
       .then((data) => {
         if (cancelled) return;
-        setOfficialDetails(data);
-        if (data.allFailed) {
-          setOfficialError('O servidor do PNCP demorou para responder. Tente atualizar novamente.');
-        }
+        setOfficialCache({
+          oppId: targetId,
+          data,
+          error: data.allFailed
+            ? 'O servidor do PNCP demorou para responder. Tente atualizar novamente.'
+            : '',
+          manualLoading: false
+        });
       })
       .catch((err) => {
         if (cancelled) return;
-        setOfficialError(err.message || 'Não foi possível carregar os anexos do PNCP.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingOfficial(false);
+        setOfficialCache({
+          oppId: targetId,
+          data: null,
+          error: err.message || 'Não foi possível carregar os anexos do PNCP.',
+          manualLoading: false
+        });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [isOpen, opp?.id]);
+  }, [isOpen, opp, hasPncpCoords]);
 
   useEffect(() => {
     if (!isOpen) return;

@@ -3,13 +3,10 @@ import { X, Plus, Sparkles, CheckCircle2 } from 'lucide-react';
 import { OpportunityService } from '../services/opportunityService';
 import './NewOpportunityModal.css';
 
-export default function NewOpportunityModal({ isOpen, onClose, onSuccess }) {
-  const getDefaultEndDate = () => {
-    const d = new Date(Date.now() + 15 * 86400000);
-    return d.toLocaleDateString('pt-BR');
-  };
-
-  const [formData, setFormData] = useState({
+function createInitialFormData() {
+  const now = new Date();
+  const end = new Date(now.getTime() + 15 * 86400000);
+  return {
     portal: 'PNCP',
     number: '',
     client: '',
@@ -18,12 +15,16 @@ export default function NewOpportunityModal({ isOpen, onClose, onSuccess }) {
     description: '',
     state: 'PE',
     city: 'Recife',
-    publishDate: new Date().toLocaleDateString('pt-BR'),
-    endDate: getDefaultEndDate(),
+    publishDate: now.toLocaleDateString('pt-BR'),
+    endDate: end.toLocaleDateString('pt-BR'),
     estimatedValue: '',
     modality: 'Pregão Eletrônico',
     url: 'https://pncp.gov.br/app/editais'
-  });
+  };
+}
+
+export default function NewOpportunityModal({ isOpen, onClose, onSuccess }) {
+  const [formData, setFormData] = useState(createInitialFormData);
 
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);

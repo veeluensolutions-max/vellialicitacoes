@@ -81,6 +81,90 @@ function formatDateTimeBr(isoStr) {
   }
 }
 
+async function executeActiveSourceSync(source, actorName) {
+  const startedAtMs = Date.now();
+  try {
+    const res = await PncpService.syncPortalOrPrefeituraRealTime({
+      id: source.id,
+      name: source.name,
+      shortName: source.shortName,
+      uf: source.uf,
+      city: 'Nacional',
+      searchFilter: ''
+    });
+
+    const finishedIso = new Date().toISOString();
+    await sourceCatalogService.recordSourceRun({
+      runKey: `manual:${source.id}:${startedAtMs}`,
+      sourceId: source.id,
+      triggerType: 'manual',
+      startedAt: new Date(startedAtMs).toISOString(),
+      finishedAt: finishedIso,
+      durationMs: Date.now() - startedAtMs,
+      status: 'success',
+      totalRead: Number(res?.scanned) || 0,
+      newCount: Number(res?.added) || 0,
+      updatedCount: 0,
+      duplicateCount: Math.max(0, (Number(res?.scanned) || 0) - (Number(res?.added) || 0)),
+      rejectedCount: 0,
+      metadata: { actor: actorName || 'Operador' }
+    });
+    return { ok: true, res };
+  } catch (err) {
+    await sourceCatalogService.recordSourceRun({
+      runKey: `manual-err:${source.id}:${startedAtMs}`,
+      sourceId: source.id,
+      triggerType: 'manual',
+      startedAt: new Date(startedAtMs).toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: Date.now() - startedAtMs,
+      status: 'failed',
+      errorCode: 'MANUAL_SYNC_ERROR',
+      errorMessage: err.message
+    });
+    return { ok: false, error: err };
+  }
+}
+
+async function executeBuyerPncpSync(buyer) {
+  const startedAtMs = Date.now();
+  const res = await PncpService.syncPortalOrPrefeituraRealTime({
+    id: buyer.id,
+    name: buyer.tradeName,
+    shortName: buyer.tradeName,
+    uf: buyer.uf,
+    city: buyer.city,
+    searchFilter: buyer.cnpj || buyer.tradeName
+  });
+
+  await sourceCatalogService.recordSourceRun({
+    runKey: `manual-buyer:${buyer.id}:${startedAtMs}`,
+    sourceId: 'source-pncp',
+    triggerType: 'manual',
+    startedAt: new Date(startedAtMs).toISOString(),
+    finishedAt: new Date().toISOString(),
+    durationMs: Date.now() - startedAtMs,
+    status: 'success',
+    totalRead: Number(res?.scanned) || 0,
+    newCount: Number(res?.added) || 0,
+    duplicateCount: Math.max(0, (Number(res?.scanned) || 0) - (Number(res?.added) || 0)),
+    metadata: { buyerId: buyer.id, buyerName: buyer.tradeName }
+  });
+  return res;
+}
+
+async function executeLegacyPortalSync(portal) {
+  const res = await PncpService.syncPortalOrPrefeituraRealTime(portal);
+  const nowStr = `Hoje às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+  sourceRepository.update(portal.id, {
+    status: 'Conectado',
+    isActive: true,
+    lastSync: nowStr,
+    lastSuccess: new Date().toISOString()
+  });
+  return res;
+}
+
 export default function ConnectedPortalsView({
   onNavigateToOpportunities,
   onRefreshAll,
@@ -328,55 +412,19 @@ export default function ConnectedPortalsView({
     }
 
     setSyncingId(source.id);
-    const startedAtMs = Date.now();
     showFeedback('info', `Sincronizando conector ativo "${source.shortName}"...`);
 
     try {
-      const res = await PncpService.syncPortalOrPrefeituraRealTime({
-        id: source.id,
-        name: source.name,
-        shortName: source.shortName,
-        uf: source.uf,
-        city: 'Nacional',
-        searchFilter: ''
-      });
-
-      const finishedIso = new Date().toISOString();
-      await sourceCatalogService.recordSourceRun({
-        runKey: `manual:${source.id}:${startedAtMs}`,
-        sourceId: source.id,
-        triggerType: 'manual',
-        startedAt: new Date(startedAtMs).toISOString(),
-        finishedAt: finishedIso,
-        durationMs: Date.now() - startedAtMs,
-        status: 'success',
-        totalRead: Number(res?.scanned) || 0,
-        newCount: Number(res?.added) || 0,
-        updatedCount: 0,
-        duplicateCount: Math.max(0, (Number(res?.scanned) || 0) - (Number(res?.added) || 0)),
-        rejectedCount: 0,
-        metadata: { actor: currentUser?.name || 'Operador' }
-      });
-
+      const outcome = await executeActiveSourceSync(source, currentUser?.name);
       reloadAll();
-      showFeedback(
-        'success',
-        `Conector "${source.shortName}" sincronizado: ${res.scanned} verificados (${res.added} novos).`
-      );
-    } catch (err) {
-      await sourceCatalogService.recordSourceRun({
-        runKey: `manual-err:${source.id}:${startedAtMs}`,
-        sourceId: source.id,
-        triggerType: 'manual',
-        startedAt: new Date(startedAtMs).toISOString(),
-        finishedAt: new Date().toISOString(),
-        durationMs: Date.now() - startedAtMs,
-        status: 'failed',
-        errorCode: 'MANUAL_SYNC_ERROR',
-        errorMessage: err.message
-      });
-      reloadAll();
-      showFeedback('error', `Falha ao sincronizar "${source.shortName}": ${err.message}`);
+      if (outcome.ok) {
+        showFeedback(
+          'success',
+          `Conector "${source.shortName}" sincronizado: ${outcome.res.scanned} verificados (${outcome.res.added} novos).`
+        );
+      } else {
+        showFeedback('error', `Falha ao sincronizar "${source.shortName}": ${outcome.error.message}`);
+      }
     } finally {
       setSyncingId(null);
     }
@@ -385,33 +433,10 @@ export default function ConnectedPortalsView({
   const handleSyncBuyerViaPncp = async (buyer) => {
     if (syncingId) return;
     setSyncingId(buyer.id);
-    const startedAtMs = Date.now();
     showFeedback('info', `Buscando editais abertos de "${buyer.tradeName}" via PNCP oficial...`);
 
     try {
-      const res = await PncpService.syncPortalOrPrefeituraRealTime({
-        id: buyer.id,
-        name: buyer.tradeName,
-        shortName: buyer.tradeName,
-        uf: buyer.uf,
-        city: buyer.city,
-        searchFilter: buyer.cnpj || buyer.tradeName
-      });
-
-      await sourceCatalogService.recordSourceRun({
-        runKey: `manual-buyer:${buyer.id}:${startedAtMs}`,
-        sourceId: 'source-pncp',
-        triggerType: 'manual',
-        startedAt: new Date(startedAtMs).toISOString(),
-        finishedAt: new Date().toISOString(),
-        durationMs: Date.now() - startedAtMs,
-        status: 'success',
-        totalRead: Number(res?.scanned) || 0,
-        newCount: Number(res?.added) || 0,
-        duplicateCount: Math.max(0, (Number(res?.scanned) || 0) - (Number(res?.added) || 0)),
-        metadata: { buyerId: buyer.id, buyerName: buyer.tradeName }
-      });
-
+      const res = await executeBuyerPncpSync(buyer);
       reloadAll();
       showFeedback(
         'success',
@@ -668,14 +693,7 @@ export default function ConnectedPortalsView({
       setSyncingId(portal.id);
       showFeedback('info', `Sincronizando editais abertos em "${portal.name}"...`);
       try {
-        const res = await PncpService.syncPortalOrPrefeituraRealTime(portal);
-        const nowStr = `Hoje às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
-        sourceRepository.update(portal.id, {
-          status: 'Conectado',
-          isActive: true,
-          lastSync: nowStr,
-          lastSuccess: new Date().toISOString()
-        });
+        const res = await executeLegacyPortalSync(portal);
         reloadAll();
         showFeedback(
           'success',

@@ -69,11 +69,38 @@ export default function AuditLogsView() {
     [mode]
   );
 
-  useEffect(() => {
+  const handleSelectMode = (nextMode) => {
+    setMode(nextMode);
     setModuleFilter('ALL');
     setUserFilter('ALL');
-    loadAudit(mode);
-  }, [mode, loadAudit]);
+    setIsLoading(true);
+    setErrorMsg('');
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAuditTrail({ mode, limit: 250 })
+      .then((res) => {
+        if (cancelled) return;
+        setLogs(res.rows || []);
+        setStats({
+          humanCount: res.humanCount || 0,
+          workerCount: res.workerCount || 0,
+          lastWorkerTimestamp: res.lastWorkerTimestamp || null
+        });
+        setErrorMsg('');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setErrorMsg(err.message || 'Não foi possível carregar os registros de auditoria.');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   const availableModules = useMemo(() => {
     const set = new Set(logs.map((l) => l.module).filter(Boolean));
@@ -297,7 +324,7 @@ export default function AuditLogsView() {
             role="tab"
             aria-selected={mode === 'human'}
             className={`v-segmented-btn ${mode === 'human' ? 'active' : ''}`}
-            onClick={() => setMode('human')}
+            onClick={() => handleSelectMode('human')}
           >
             <span className="audit-tab-inner">
               <Users size={13} />
@@ -309,7 +336,7 @@ export default function AuditLogsView() {
             role="tab"
             aria-selected={mode === 'workers'}
             className={`v-segmented-btn ${mode === 'workers' ? 'active' : ''}`}
-            onClick={() => setMode('workers')}
+            onClick={() => handleSelectMode('workers')}
           >
             <span className="audit-tab-inner">
               <Bot size={13} />
@@ -321,7 +348,7 @@ export default function AuditLogsView() {
             role="tab"
             aria-selected={mode === 'all'}
             className={`v-segmented-btn ${mode === 'all' ? 'active' : ''}`}
-            onClick={() => setMode('all')}
+            onClick={() => handleSelectMode('all')}
           >
             <span className="audit-tab-inner">
               <Layers size={13} />

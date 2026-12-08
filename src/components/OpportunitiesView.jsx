@@ -71,15 +71,17 @@ export default function OpportunitiesView({
   const canDecide = permissions ? permissions.canDecideOpportunities !== false : true;
   const canCreate = permissions ? permissions.canCreateOpportunity !== false : true;
 
+  const effectiveCompanyScope = lockedScope || selectedCompanyScope;
+  const resolveCompanyFilterLabel = (scope) => {
+    if (scope === 'veeluen-solutions') return 'Veeluen Solutions';
+    if (scope === 'excelencia-ambiental') return 'Excelência Ambiental';
+    return 'ALL';
+  };
+
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
   const [filterPortal, setFilterPortal] = useState('ALL');
   const [filterState, setFilterState] = useState('ALL');
-  const [filterCompany, setFilterCompany] = useState(() => {
-    const eff = lockedScope || selectedCompanyScope;
-    if (eff === 'veeluen-solutions') return 'Veeluen Solutions';
-    if (eff === 'excelencia-ambiental') return 'Excelência Ambiental';
-    return 'ALL';
-  });
+  const [filterCompany, setFilterCompany] = useState(() => resolveCompanyFilterLabel(effectiveCompanyScope));
   const [decisionFilter, setDecisionFilter] = useState('ALL');
   const [filterService, setFilterService] = useState('ALL');
   const [filterScoreBand, setFilterScoreBand] = useState('ALL');
@@ -90,22 +92,19 @@ export default function OpportunitiesView({
   const [dateTo, setDateTo] = useState('');
   const [lastDiscarded, setLastDiscarded] = useState(null);
 
-  useEffect(() => {
+  const [prevExternalSearch, setPrevExternalSearch] = useState(externalSearchQuery);
+  if (externalSearchQuery !== prevExternalSearch) {
+    setPrevExternalSearch(externalSearchQuery);
     if (externalSearchQuery !== undefined) {
       setSearchQuery(externalSearchQuery);
     }
-  }, [externalSearchQuery]);
+  }
 
-  useEffect(() => {
-    const eff = lockedScope || selectedCompanyScope;
-    if (!eff || eff === 'ALL') {
-      setFilterCompany('ALL');
-    } else if (eff === 'veeluen-solutions') {
-      setFilterCompany('Veeluen Solutions');
-    } else if (eff === 'excelencia-ambiental') {
-      setFilterCompany('Excelência Ambiental');
-    }
-  }, [selectedCompanyScope, lockedScope]);
+  const [prevCompanyScope, setPrevCompanyScope] = useState(effectiveCompanyScope);
+  if (effectiveCompanyScope !== prevCompanyScope) {
+    setPrevCompanyScope(effectiveCompanyScope);
+    setFilterCompany(resolveCompanyFilterLabel(effectiveCompanyScope));
+  }
 
   useEffect(() => {
     const handleFilterFromRadar = (data) => {
