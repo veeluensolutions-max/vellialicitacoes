@@ -191,7 +191,9 @@ export class SourceCatalogService {
         (
           (seedCheckedTs > 0 && seedCheckedTs > curCheckedTs) ||
           (cur.status === SOURCE_STATUS.A_VALIDAR && seed.status !== SOURCE_STATUS.A_VALIDAR) ||
-          (seed.status === SOURCE_STATUS.ATIVA && cur.status !== SOURCE_STATUS.ATIVA && !hasUserOverride)
+          (seed.status === SOURCE_STATUS.ATIVA && cur.status !== SOURCE_STATUS.ATIVA && !hasUserOverride) ||
+          cur.sourceType !== seed.sourceType ||
+          cur.category !== seed.category
         );
 
       if (shouldPromoteCanonical) {
@@ -199,6 +201,8 @@ export class SourceCatalogService {
           ...cur,
           name: seed.name,
           shortName: seed.shortName,
+          sourceType: seed.sourceType || cur.sourceType,
+          category: seed.category || cur.category,
           baseUrl: seed.baseUrl || cur.baseUrl,
           docsUrl: seed.docsUrl ?? cur.docsUrl ?? null,
           method: seed.method || cur.method,

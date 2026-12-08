@@ -533,6 +533,13 @@ test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A vali
   const staleCache = CANONICAL_V2_SOURCES.filter(
     (s) => !['source-tce-pi', 'source-tcm-ba'].includes(s.id)
   ).map((s) => {
+    if (s.id === 'source-portal-estadual-pb') {
+      // Simula navegador que já tinha promovido status/termsCheckedAt mas manteve sourceType antigo ('public_portal')
+      return {
+        ...s,
+        sourceType: 'public_portal'
+      };
+    }
     if (s.id === 'source-tce-ce') {
       return {
         ...s,
@@ -566,6 +573,7 @@ test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A vali
   const migrated = svc.mergeWithCanonicalSeed(staleCache);
   const byId = new Map(migrated.map((s) => [s.id, s]));
 
+  assert.equal(byId.get('source-portal-estadual-pb').sourceType, 'public_api', 'Deve corrigir badge de Compras PB para API Pública Oficial');
   assert.equal(byId.get('source-tce-ce').status, SOURCE_STATUS.ATIVA);
   assert.equal(byId.get('source-tce-ce').isActive, true);
   assert.equal(byId.get('source-tce-ce').lastSuccessAt, '2026-12-06T12:00:00Z', 'Deve preservar histórico operacional');

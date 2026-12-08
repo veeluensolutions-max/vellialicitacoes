@@ -196,9 +196,11 @@ export function createPncpOfficialAdapter(options = {}) {
 
     async healthCheck(ctx = {}) {
       const startedAt = Date.now();
+      const signal =
+        ctx.signal || (fetchImpl === globalThis.fetch ? AbortSignal.timeout(ctx.timeoutMs || 20000) : undefined);
       const response = await fetchImpl(openApiUrl, {
         method: 'GET',
-        signal: ctx.signal,
+        signal,
         headers: { Accept: 'application/json' }
       });
       if (!response.ok) {
@@ -249,9 +251,11 @@ export function createPncpOfficialAdapter(options = {}) {
 
       const route = endpointMode === 'proposta' ? 'contratacoes/proposta' : 'contratacoes/publicacao';
       const url = `${consultaBaseUrl}/${route}?${params.toString()}`;
+      const signal =
+        ctx.signal || (fetchImpl === globalThis.fetch ? AbortSignal.timeout(ctx.timeoutMs || 20000) : undefined);
       const response = await fetchImpl(url, {
         method: 'GET',
-        signal: ctx.signal,
+        signal,
         headers: { Accept: 'application/json' }
       });
 

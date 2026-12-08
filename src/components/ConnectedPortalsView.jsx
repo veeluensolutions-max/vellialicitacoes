@@ -409,6 +409,18 @@ export default function ConnectedPortalsView({
     }).length;
   };
 
+  const handleSyncAllActive = async () => {
+    if (isGlobalSyncing || syncingId) return;
+    if (onRefreshAll) {
+      await onRefreshAll();
+      reloadAll();
+      showFeedback(
+        'success',
+        'Sincronização executada e registrada em Execuções & Logs (APIs server-side PB, TCE-PE, TCE-CE, TCE-PI e TCM-BA rodam automaticamente no robô 24/7).'
+      );
+    }
+  };
+
   const handleSyncActiveSource = async (source) => {
     if (syncingId) return;
     if (source.status !== SOURCE_STATUS.ATIVA) {
@@ -998,7 +1010,7 @@ export default function ConnectedPortalsView({
             <button
               type="button"
               className="v-btn v-btn-secondary"
-              onClick={() => onRefreshAll && onRefreshAll()}
+              onClick={handleSyncAllActive}
               disabled={isGlobalSyncing}
             >
               <RefreshCw size={14} strokeWidth={1.8} className={isGlobalSyncing ? 'spinning' : ''} />

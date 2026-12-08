@@ -61,7 +61,7 @@ export class PncpService {
       : `${PNCP_DIRECT_BASE}${endpointPath}`;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 20000);
 
     try {
       const response = await fetch(primaryUrl, {
@@ -849,7 +849,7 @@ export class PncpService {
       return cached.data;
     }
 
-    const fetchJsonWithTimeout = async (url, timeoutMs = 12000) => {
+    const fetchJsonWithTimeout = async (url, timeoutMs = 20000) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {

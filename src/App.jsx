@@ -257,19 +257,50 @@ export default function App() {
 
   // Sincronização e Varredura Multi-fonte (carrega o gerenciador sob demanda para manter o bundle inicial leve)
   const handleRefresh = async (options = {}) => {
-    if (isSyncing) return;
+    if (isSyncing) return null;
     setIsSyncing(true);
+    const startedAtMs = Date.now();
     const isReset = options?.reset === true;
     setSyncToast({
       type: 'info',
-      message: 'Buscando editais nas fontes públicas ativas (PNCP & Compras.gov.br)...'
+      message: 'Sincronizando editais nas fontes públicas ativas...'
     });
 
     try {
-      const { MultiSourceSyncManager } = await import('./services/multisource/multiSourceSyncManager');
+      const [{ MultiSourceSyncManager }, { sourceCatalogService }] = await Promise.all([
+        import('./services/multisource/multiSourceSyncManager'),
+        import('./services/v2/sourceCatalogService')
+      ]);
       const summary = isReset
         ? await MultiSourceSyncManager.resetAndActivateRealData()
         : await MultiSourceSyncManager.runFullMultiSourceSweep();
+
+      const pncpPart = summary?.sources?.PNCP || null;
+      const pncpFailed = pncpPart?.status === 'FAILED';
+      const scannedCount =
+        Number(pncpPart?.totalIngested ?? summary?.totalOpportunities ?? summary?.totalNew ?? 0) || 0;
+      const addedCount = Number(pncpPart?.newCount ?? summary?.totalNew ?? 0) || 0;
+      const updatedCount = Number(pncpPart?.updatedCount ?? summary?.totalUpdated ?? 0) || 0;
+
+      await sourceCatalogService.recordSourceRun({
+        runKey: `browser-sync:source-pncp:${startedAtMs}`,
+        sourceId: 'source-pncp',
+        triggerType: 'manual',
+        startedAt: new Date(startedAtMs).toISOString(),
+        finishedAt: new Date().toISOString(),
+        durationMs: Date.now() - startedAtMs,
+        status: pncpFailed ? 'partial' : 'success',
+        totalRead: scannedCount,
+        newCount: addedCount,
+        updatedCount,
+        duplicateCount: Math.max(0, scannedCount - addedCount),
+        rejectedCount: 0,
+        errorMessage: pncpFailed ? pncpPart.error : null,
+        metadata: {
+          actor: currentUser?.name || 'Operador',
+          origin: isReset ? 'reset_real_data' : 'global_sync'
+        }
+      });
 
       const now = new Date();
       const timeStr = `Hoje às ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -282,13 +313,32 @@ export default function App() {
         message: `Busca concluída! ${totalNew} editais sincronizados para as duas empresas.`
       });
       setTimeout(() => setSyncToast(null), 4000);
+      return summary;
     } catch (err) {
       console.error('Erro na sincronização multi-fonte:', err);
+      try {
+        const { sourceCatalogService } = await import('./services/v2/sourceCatalogService');
+        await sourceCatalogService.recordSourceRun({
+          runKey: `browser-sync-err:source-pncp:${startedAtMs}`,
+          sourceId: 'source-pncp',
+          triggerType: 'manual',
+          startedAt: new Date(startedAtMs).toISOString(),
+          finishedAt: new Date().toISOString(),
+          durationMs: Date.now() - startedAtMs,
+          status: 'failed',
+          errorCode: 'BROWSER_SYNC_ERROR',
+          errorMessage: err.message || 'Falha de conexão externa',
+          metadata: { actor: currentUser?.name || 'Operador', origin: 'global_sync' }
+        });
+      } catch {
+        // fallback silencioso
+      }
       setSyncToast({
         type: 'error',
         message: `Aviso na busca: ${err.message || 'Falha de conexão externa'}. Dados mantidos.`
       });
       setTimeout(() => setSyncToast(null), 4000);
+      return null;
     } finally {
       setIsSyncing(false);
     }
