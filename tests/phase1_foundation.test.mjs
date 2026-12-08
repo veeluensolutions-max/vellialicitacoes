@@ -516,3 +516,59 @@ test('Regressão: Regra de descarte em OpportunityRepository preserva decisões 
   assert.equal(OpportunityRepository.isDiscardedItem({ canonicalStatus: 'CANCELLED' }), true);
   assert.equal(OpportunityRepository.isDiscardedItem({ status: 'Nova', decision: null }), false);
 });
+
+test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A validar 4) para catálogo auditado (5 ativas, 0 a_validar, 28 manuais, 1 pausada) preservando override manual', () => {
+  const svc = new SourceCatalogService();
+  const staleCache = CANONICAL_V2_SOURCES.map((s) => {
+    if (s.id === 'source-tce-ce') {
+      return {
+        ...s,
+        status: SOURCE_STATUS.DISPONIVEL_MANUALMENTE,
+        isActive: false,
+        termsCheckedAt: null,
+        lastSuccessAt: '2026-12-06T12:00:00Z'
+      };
+    }
+    if (['source-nimbi', 'source-websupply', 'source-bionexo', 'source-oracle-supplier'].includes(s.id)) {
+      return {
+        ...s,
+        status: SOURCE_STATUS.A_VALIDAR,
+        isActive: false,
+        termsCheckedAt: null
+      };
+    }
+    if (s.id === 'source-ariba') {
+      // Simula override manual do gestor DEPOIS da auditoria
+      return {
+        ...s,
+        status: SOURCE_STATUS.PAUSADA,
+        isActive: false,
+        updatedAt: '2026-12-20T10:00:00Z',
+        metadata: { userStatusOverride: true }
+      };
+    }
+    return { ...s };
+  });
+
+  const migrated = svc.mergeWithCanonicalSeed(staleCache);
+  const byId = new Map(migrated.map((s) => [s.id, s]));
+
+  assert.equal(byId.get('source-tce-ce').status, SOURCE_STATUS.ATIVA);
+  assert.equal(byId.get('source-tce-ce').isActive, true);
+  assert.equal(byId.get('source-tce-ce').lastSuccessAt, '2026-12-06T12:00:00Z', 'Deve preservar histórico operacional');
+  assert.equal(byId.get('source-nimbi').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
+  assert.equal(byId.get('source-websupply').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
+  assert.equal(byId.get('source-oracle-supplier').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
+  assert.equal(byId.get('source-bionexo').status, SOURCE_STATUS.PAUSADA);
+  assert.equal(byId.get('source-ariba').status, SOURCE_STATUS.PAUSADA, 'Override manual posterior à auditoria deve ser preservado');
+
+  // Em cache antigo sem overrides manuais, contadores fecham exatamente em 5 / 0 / 28 / 1
+  const cleanStale = staleCache.filter((s) => s.id !== 'source-ariba');
+  svc.sources = svc.mergeWithCanonicalSeed(cleanStale);
+  const cov = svc.getCoverageMetrics();
+  assert.equal(cov.total, 34);
+  assert.equal(cov.active, 5);
+  assert.equal(cov.toValidate, 0);
+  assert.equal(cov.manual, 28);
+  assert.equal(cov.paused, 1);
+});

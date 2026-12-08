@@ -744,6 +744,51 @@ export class PrivateProcurementService {
     }
   }
 
+  mergePlatformsWithSeed(existing) {
+    const byId = new Map(
+      existing.map((p) => [
+        p.id,
+        {
+          ...p,
+          automationAllowed: false,
+          status: p.status in PRIVATE_PLATFORM_STATUS_META ? p.status : 'a_validar'
+        }
+      ])
+    );
+
+    for (const seed of cloneDefaultPlatforms()) {
+      if (!byId.has(seed.id)) {
+        byId.set(seed.id, seed);
+        continue;
+      }
+      const cur = byId.get(seed.id);
+      const seedAudited = String(seed.treatmentNotes || '').includes('Auditado ');
+      const curAudited = String(cur.treatmentNotes || '').includes('Auditado ');
+      const shouldPromote =
+        !cur.userStatusOverride &&
+        (
+          (cur.status === 'a_validar' && seed.status !== 'a_validar') ||
+          (seedAudited && !curAudited)
+        );
+      if (shouldPromote) {
+        byId.set(seed.id, {
+          ...cur,
+          name: seed.name,
+          entryDomain: seed.entryDomain || cur.entryDomain,
+          priority: seed.priority || cur.priority,
+          status: seed.status,
+          automationAllowed: false,
+          treatmentNotes: seed.treatmentNotes || cur.treatmentNotes,
+          buyerReferences: Array.isArray(seed.buyerReferences) && seed.buyerReferences.length > 0
+            ? [...seed.buyerReferences]
+            : cur.buyerReferences || []
+        });
+      }
+    }
+
+    return Array.from(byId.values());
+  }
+
   loadLocalPlatforms() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -751,20 +796,14 @@ export class PrivateProcurementService {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            const byId = new Map(
-              parsed.map((p) => [
-                p.id,
-                {
-                  ...p,
-                  automationAllowed: false,
-                  status: p.status in PRIVATE_PLATFORM_STATUS_META ? p.status : 'a_validar'
-                }
-              ])
-            );
-            for (const seed of cloneDefaultPlatforms()) {
-              if (!byId.has(seed.id)) byId.set(seed.id, seed);
+            const merged = this.mergePlatformsWithSeed(parsed);
+            const serialized = JSON.stringify(merged);
+            if (serialized !== raw) {
+              try {
+                window.localStorage.setItem(PLATFORMS_STORAGE_KEY, serialized);
+              } catch { }
             }
-            return Array.from(byId.values());
+            return merged;
           }
         }
       }
@@ -805,7 +844,19 @@ export class PrivateProcurementService {
     for (const seed of cloneDefaultTargets()) {
       if (!byId.has(seed.id)) {
         byId.set(seed.id, seed);
+        continue;
       }
+      const cur = byId.get(seed.id);
+      const seedAudited = String(seed.notes || '').includes('Auditado em');
+      const curAudited = String(cur.notes || '').includes('Auditado em');
+      byId.set(seed.id, {
+        ...cur,
+        officialSupplierUrl: cur.officialSupplierUrl || seed.officialSupplierUrl || null,
+        officialSiteUrl: cur.officialSiteUrl || seed.officialSiteUrl || null,
+        platformId: cur.platformId || seed.platformId || null,
+        channelConfirmed: Boolean(cur.channelConfirmed || seed.channelConfirmed),
+        notes: !cur.userNotesEdited && seedAudited && !curAudited ? seed.notes : cur.notes
+      });
     }
     return Array.from(byId.values());
   }
@@ -817,7 +868,14 @@ export class PrivateProcurementService {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return this.mergeAccountsWithSeed(parsed);
+            const merged = this.mergeAccountsWithSeed(parsed);
+            const serialized = JSON.stringify(merged);
+            if (serialized !== raw) {
+              try {
+                window.localStorage.setItem(ACCOUNTS_STORAGE_KEY, serialized);
+              } catch { }
+            }
+            return merged;
           }
         }
       }
@@ -1018,6 +1076,7 @@ export class PrivateProcurementService {
       ...before,
       status,
       automationAllowed: false,
+      userStatusOverride: true,
       treatmentNotes: treatmentNotes !== undefined ? String(treatmentNotes).trim() : before.treatmentNotes
     };
 
@@ -1145,6 +1204,7 @@ export class PrivateProcurementService {
       commercialOwner: patch.commercialOwner !== undefined ? String(patch.commercialOwner).trim() : before.commercialOwner,
       nextAction: patch.nextAction !== undefined ? String(patch.nextAction).trim() : before.nextAction,
       notes: patch.notes !== undefined ? String(patch.notes).trim() : before.notes,
+      userNotesEdited: patch.notes !== undefined ? true : Boolean(before.userNotesEdited),
       supplierStatusByCompany: nextByCompany,
       supplierStatus: deriveConsolidatedPrivateStatus(nextByCompany, before.supplierStatus),
       isTargetOnly: true,

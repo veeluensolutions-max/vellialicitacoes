@@ -910,6 +910,7 @@ export default function ConnectedPortalsView({
     if (categoryFilter === 'ACTIVE' && s.status !== SOURCE_STATUS.ATIVA) return false;
     if (categoryFilter === 'TO_VALIDATE' && s.status !== SOURCE_STATUS.A_VALIDAR) return false;
     if (categoryFilter === 'MANUAL' && s.status !== SOURCE_STATUS.DISPONIVEL_MANUALMENTE) return false;
+    if (categoryFilter === 'PAUSED' && s.status !== SOURCE_STATUS.PAUSADA) return false;
     if (categoryFilter === 'PRIVATE' && s.sourceType !== 'private_platform') return false;
     if (categoryFilter === 'ESTADUAL_NE' && s.category !== 'PORTAL_ESTADUAL') return false;
     if (searchText.trim()) {
@@ -1109,6 +1110,7 @@ export default function ConnectedPortalsView({
               { id: 'ACTIVE', label: `Ativos (${coverage.active})` },
               { id: 'TO_VALIDATE', label: `A validar (${coverage.toValidate})` },
               { id: 'MANUAL', label: `Fluxo manual (${coverage.manual})` },
+              ...(coverage.paused > 0 ? [{ id: 'PAUSED', label: `Pausadas (${coverage.paused})` }] : []),
               { id: 'PRIVATE', label: `Privados B2B (${v2Sources.filter((s) => s.sourceType === 'private_platform').length})` },
               { id: 'ESTADUAL_NE', label: `Estaduais (${v2Sources.filter((s) => s.category === 'PORTAL_ESTADUAL').length})` }
             ].map((f) => (

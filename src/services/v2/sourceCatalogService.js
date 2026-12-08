@@ -156,7 +156,14 @@ export class SourceCatalogService {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return this.mergeWithCanonicalSeed(parsed);
+            const merged = this.mergeWithCanonicalSeed(parsed);
+            const serialized = JSON.stringify(merged);
+            if (serialized !== raw) {
+              try {
+                window.localStorage.setItem(SOURCES_STORAGE_KEY, serialized);
+              } catch { }
+            }
+            return merged;
           }
         }
       }
@@ -169,6 +176,56 @@ export class SourceCatalogService {
     for (const seed of cloneSeedSources()) {
       if (!byId.has(seed.id)) {
         byId.set(seed.id, seed);
+        continue;
+      }
+
+      const cur = byId.get(seed.id);
+      const seedCheckedTs = seed.termsCheckedAt ? Date.parse(seed.termsCheckedAt) : 0;
+      const curCheckedTs = cur.termsCheckedAt ? Date.parse(cur.termsCheckedAt) : 0;
+      const curUpdatedTs = cur.updatedAt ? Date.parse(cur.updatedAt) : 0;
+      const hasUserOverride = Boolean(cur.metadata?.userStatusOverride);
+      const userOverrodeAfterAudit = hasUserOverride && curUpdatedTs > seedCheckedTs;
+
+      const shouldPromoteCanonical =
+        !userOverrodeAfterAudit &&
+        (
+          (seedCheckedTs > 0 && seedCheckedTs > curCheckedTs) ||
+          (cur.status === SOURCE_STATUS.A_VALIDAR && seed.status !== SOURCE_STATUS.A_VALIDAR) ||
+          (seed.status === SOURCE_STATUS.ATIVA && cur.status !== SOURCE_STATUS.ATIVA && !hasUserOverride)
+        );
+
+      if (shouldPromoteCanonical) {
+        byId.set(seed.id, {
+          ...cur,
+          name: seed.name,
+          shortName: seed.shortName,
+          baseUrl: seed.baseUrl || cur.baseUrl,
+          docsUrl: seed.docsUrl ?? cur.docsUrl ?? null,
+          method: seed.method || cur.method,
+          status: seed.status,
+          isActive: seed.status === SOURCE_STATUS.ATIVA && seed.isActive !== false,
+          priority: seed.priority || cur.priority,
+          scheduleCron: seed.scheduleCron ?? cur.scheduleCron ?? null,
+          scheduleIntervalMinutes: seed.scheduleIntervalMinutes ?? cur.scheduleIntervalMinutes ?? null,
+          termsCheckedAt: seed.termsCheckedAt || cur.termsCheckedAt || null,
+          termsNotes: seed.termsNotes || cur.termsNotes || '',
+          executionMode: seed.executionMode ?? cur.executionMode ?? null,
+          corsAllowed: seed.corsAllowed ?? cur.corsAllowed ?? null,
+          openApiUrl: seed.openApiUrl ?? cur.openApiUrl ?? null,
+          lastSuccessAt: cur.lastSuccessAt || null,
+          lastErrorAt: cur.lastErrorAt || null,
+          lastErrorMessage: cur.lastErrorMessage || null,
+          credentialRef: cur.credentialRef || null,
+          metadata: cur.metadata || {}
+        });
+      } else {
+        byId.set(seed.id, {
+          ...cur,
+          docsUrl: cur.docsUrl ?? seed.docsUrl ?? null,
+          executionMode: cur.executionMode ?? seed.executionMode ?? null,
+          corsAllowed: cur.corsAllowed ?? seed.corsAllowed ?? null,
+          openApiUrl: cur.openApiUrl ?? seed.openApiUrl ?? null
+        });
       }
     }
     return Array.from(byId.values());
@@ -242,6 +299,7 @@ export class SourceCatalogService {
     const manual = this.sources.filter(
       (s) => s.status === SOURCE_STATUS.DISPONIVEL_MANUALMENTE
     ).length;
+    const paused = this.sources.filter((s) => s.status === SOURCE_STATUS.PAUSADA).length;
     const degradedOrBlocked = this.sources.filter(
       (s) => s.status === SOURCE_STATUS.DEGRADADA || s.status === SOURCE_STATUS.BLOQUEADA
     ).length;
@@ -251,6 +309,7 @@ export class SourceCatalogService {
       active,
       toValidate,
       manual,
+      paused,
       degradedOrBlocked,
       coverageRatio: total > 0 ? Number(((active / total) * 100).toFixed(1)) : 0
     };
@@ -398,6 +457,7 @@ export class SourceCatalogService {
       status,
       isActive: status === SOURCE_STATUS.ATIVA,
       termsNotes: notes !== null ? notes : before.termsNotes,
+      metadata: { ...(before.metadata || {}), userStatusOverride: true },
       updatedAt: new Date().toISOString()
     };
 

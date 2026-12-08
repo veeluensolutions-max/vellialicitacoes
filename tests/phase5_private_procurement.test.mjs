@@ -369,3 +369,49 @@ test('Importação de e-mail autorizado (.eml e texto): exige consentimento, neu
     /excede o limite seguro/i
   );
 });
+
+test('Migração localStorage Compras Privadas: promove plataformas auditadas e enriquece URLs dos alvos preservando homologação humana', () => {
+  const svc = new PrivateProcurementService();
+
+  // 1. Cache antigo de plataformas B2B ainda em a_validar
+  const stalePlatforms = svc.listPlatforms().map((p) => {
+    if (['plat-websupply', 'plat-nimbi', 'plat-bionexo', 'plat-oracle'].includes(p.id)) {
+      return { ...p, status: 'a_validar', treatmentNotes: 'Placeholder antigo' };
+    }
+    return { ...p };
+  });
+
+  const migratedPlats = svc.mergePlatformsWithSeed(stalePlatforms);
+  const platById = new Map(migratedPlats.map((p) => [p.id, p]));
+  assert.equal(platById.get('plat-websupply').status, 'disponivel_manualmente');
+  assert.equal(platById.get('plat-nimbi').status, 'disponivel_manualmente');
+  assert.equal(platById.get('plat-oracle').status, 'disponivel_manualmente');
+  assert.equal(platById.get('plat-bionexo').status, 'pausada');
+
+  // 2. Cache antigo de contas-alvo sem URLs auditadas, mas com homologação humana registrada
+  const staleAccounts = svc.listTargetAccounts().map((a) => {
+    if (a.id === 'tgt-neoenergia') {
+      return {
+        ...a,
+        officialSupplierUrl: null,
+        officialSiteUrl: null,
+        platformId: null,
+        notes: 'Nota inicial antiga',
+        supplierStatus: 'homologado',
+        supplierStatusByCompany: {
+          'excelencia-ambiental': 'homologado',
+          'veeluen-solutions': 'cadastro_solicitado'
+        },
+        commercialOwner: 'Maria Comercial'
+      };
+    }
+    return { ...a };
+  });
+
+  const migratedAccs = svc.mergeAccountsWithSeed(staleAccounts);
+  const neoenergia = migratedAccs.find((a) => a.id === 'tgt-neoenergia');
+  assert.ok(neoenergia.officialSupplierUrl && neoenergia.officialSupplierUrl.includes('neoenergia.com'), 'Deve enriquecer URL oficial auditada');
+  assert.equal(neoenergia.platformId, 'plat-websupply');
+  assert.equal(neoenergia.supplierStatusByCompany['excelencia-ambiental'], 'homologado', 'Deve preservar homologação humana');
+  assert.equal(neoenergia.commercialOwner, 'Maria Comercial', 'Deve preservar responsável comercial');
+});
