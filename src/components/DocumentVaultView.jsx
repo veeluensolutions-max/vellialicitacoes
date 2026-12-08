@@ -95,7 +95,7 @@ export default function DocumentVaultView({
   const effectiveScope = lockedScope || selectedCompanyScope || 'ALL';
 
   const [documents, setDocuments] = useState(() => documentVaultCloudService.getAll());
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(true);
   const [activeCategoryTab, setActiveCategoryTab] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'REGULAR' | 'EXPIRING' | 'EXPIRED'
   const [searchQuery, setSearchQuery] = useState('');
@@ -125,19 +125,22 @@ export default function DocumentVaultView({
   };
 
   useEffect(() => {
+    let cancelled = false;
     const unsub = EventBus.subscribe('vellia-vault-updated', (payload) => {
       const nextList = payload?.documents || documentVaultCloudService.getAll();
       setDocuments(nextList);
       setSelectedDoc((prev) => (prev ? nextList.find((d) => d.id === prev.id) || null : null));
     });
 
-    setIsSyncing(true);
     documentVaultCloudService
       .syncWithCloud()
       .catch(() => {})
-      .finally(() => setIsSyncing(false));
+      .finally(() => {
+        if (!cancelled) setIsSyncing(false);
+      });
 
     return () => {
+      cancelled = true;
       if (typeof unsub === 'function') unsub();
     };
   }, []);
