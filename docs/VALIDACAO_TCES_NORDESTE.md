@@ -145,3 +145,32 @@
   2. **1 entidade por chamada em `/api/licitacao/editais`:** listas separadas por vírgula ou repetidas retornam `HTTP 500`; varrer os 16–20 polos/SAAEs estratégicos em lotes concorrentes de 4 (`~6 s` no total). Evitar `/api/licitacao` sem `/editais` (lento / timeout em Salvador).
   3. **Higiene & LGPD:** zero CPFs/e-mails retornados no payload; descartar `nmUsuarioSGBD` em `rawPayload`, respeitar `stEditalSigiloso === 1` (`VALUE_STATUS.SIGILOSO`) e normalizar artefatos de texto/HTML em `dsObjeto` (ex.: `H1 SPAN STYLEFONTSIZE...` observado no SAAE Alagoinhas).
   4. **Filtro estrito V2:** aplicar `qualifyOpportunitySync` (score ≥ 40 + `matchedCompanies.length > 0`) no robô server-side para evitar ruído de saúde/educação/obras municipais.
+
+---
+
+## 6. Auditoria Complementar Onda 5 — `2026-12-09` (Querido Diário, Dados Abertos PE, Ceará Transparente, TCE-ES e TCE-SP)
+
+**Objetivo:** Após auditar todos os 9 estados do Nordeste nas Ondas 1–4 (7 APIs ativas; RN, AL, SE e MA sem API estadual/TCE aberta para editais), prospectar ao vivo uma **8ª API pública oficial** com TLS estrito, respeito a `robots.txt`, zero CAPTCHA/login e cobertura real dos municípios sem TCE aberto.
+
+### 6.1 Matriz Comparativa Onda 5
+
+| Fonte / Órgão | Base URL oficial | Spec / `robots.txt` / TLS | CORS | Latência | Frescor 2026 | Veredito |
+|---|---|---|---:|---:|---|---|
+| **🥇 Querido Diário (Open Knowledge Brasil — Diários Oficiais Municipais)** | `https://queridodiario.ok.org.br/api` | **OpenAPI 3.1.0 (`v0.19.0`)**, sem API key, TLS válido; `robots.txt` libera nosso User-Agent | **Sim (`*`)** | **`307 ms`** (spec) / `~2,3 s` (busca full-text) | **Tempo real (`2026-12-09`)**: `932` diários em dez/2026 para pregão + saneamento/ambiental; **`346` municípios NE** | **🏆 Recomendada como 8ª API pública oficial** (cobre lacunas de AL `94`, MA `37`, SE `30` e RN `9`) |
+| **Dados Abertos PE (`dados.pe.gov.br`)** | `https://dados.pe.gov.br/api/3/action` | CKAN `HTTP 200` (`90 ms`), porém **`robots.txt` declara `Disallow: /api/`** e há apenas `1` dataset (`emendasparlamentaresestaduais`) | Não | `86–131 ms` | Sem datasets de licitação | **❌ Não ativar** (PE já coberto em tempo real via TCE-PE `RemessaTCEPE` + PNCP) |
+| **Ceará Transparente** | `cearatransparente.ce.gov.br` / `api-dados-abertos.ce.gov.br` | `api-dados-abertos` `ENOTFOUND`; `/api/v1/transparency/contracts` `HTTP 404` | Não | `90–264 ms` | — | **❌ Não ativar** (CE já coberto via PNCP + TCE-CE `SIM 1.0`) |
+| **TCE-ES (`dados.tcees.tc.br` / `api.tcees.tc.br`)** | `dados.tcees.tc.br` | `ENOTFOUND` | — | `57–61 ms` | — | **❌ Não ativar** |
+| **TCE-SP (`transparencia.tce.sp.gov.br/api`)** | `https://transparencia.tce.sp.gov.br/api/json` | REST JSON público (`municipios` `HTTP 200`, `238 ms`, `CORS: *`), foco em despesas/receitas pagas (`despesas/santos/2026/11` → `[]`) | Sim (`*`) | `238–419 ms` | Sem feed de editais abertos | **❌ Fora do foco** (sem avisos de licitação abertos) |
+
+### 6.2 Detalhamento Técnico — 🏆 Querido Diário (`https://queridodiario.ok.org.br/api`)
+- **Especificação OpenAPI 3.1.0 verificada ao vivo (`HTTP 200`, `307 ms`):** `https://queridodiario.ok.org.br/api/openapi.json` (`17` rotas públicas, sem API Key, `CORS: *`; atenção: usar `queridodiario.ok.org.br/api` e **não** `api.queridodiario.ok.org.br`, que falha no handshake TLS).
+- **Cobertura medida ao vivo no Nordeste (`346` municípios em `/cities?levels=1&levels=2&levels=3`):**
+  - **Estados sem TCE aberto:** **AL (`94`)**, **MA (`37`)**, **SE (`30`)**, **RN (`9`)** — **`170` municípios** antes invisíveis fora do PNCP.
+  - **Demais estados NE:** **BA (`109`)**, **PE (`27`)**, **CE (`19`)**, **PB (`18`)**, **PI (`3`)**.
+- **Endpoints validados ao vivo:**
+  - `GET /api/gazettes`: busca full-text por `querystring`, `territory_ids`, `published_since`, `published_until`, `sort_by=descending_date`, `size` — retornou **`932` diários** entre `2026-12-01` e `2026-12-09` para `"pregão eletrônico" AND (esgoto OR resíduos OR saneamento OR ambiental)` com PDF oficial em `https://data.queridodiario.ok.org.br/...`.
+  - `GET /api/gazettes/by_theme/themes/`: retorna o tema oficial **`Políticas Ambientais`** (ideal para sinalização complementar de licenciamento, PGRS e saneamento municipal).
+- **Requisitos técnicos ao integrar como 8ª API oficial:**
+  1. **Foco em avisos de licitação abertos:** filtrar estritamente trechos contendo termos de abertura (`aviso de licitação`, `pregão eletrônico`, `concorrência eletrônica`, `tomada de preços`) + termos ambientais/saneamento e validar com `qualifyOpportunitySync` (score ≥ 40).
+  2. **Proveniência e valor:** como o Diário Oficial traz texto não estruturado, marcar `valueStatus = 'nao_informado'` quando não houver valor explícito no trecho e manter o link direto HTTPS do PDF oficial (`data.queridodiario.ok.org.br`) para auditoria humana.
+  3. **Higiene LGPD:** descartar eventuais CPFs de pessoas físicas nos trechos (`excerpts`) antes de persistir.
