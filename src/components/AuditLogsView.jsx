@@ -212,7 +212,7 @@ export default function AuditLogsView() {
         <div>
           <h1 className="v-page-title">Trilha de Auditoria & Compliance</h1>
           <p className="v-page-subtitle">
-            Registro imutável em nuvem de logins, decisões comerciais, alterações em portais, acessos, cofre de certidões e varreduras automáticas.
+            Registro imutável em nuvem de logins, decisões comerciais, alterações em portais, acessos e varreduras automáticas.
           </p>
         </div>
 
@@ -266,7 +266,7 @@ export default function AuditLogsView() {
           <span className="v-kpi-sub">
             {uniqueActorsCount > 0
               ? `${uniqueActorsCount} usuário(s) nesta visão`
-              : 'Logins, decisões, cofre e portais'}
+              : 'Logins, decisões, acessos e portais'}
           </span>
         </div>
 
@@ -483,7 +483,7 @@ export default function AuditLogsView() {
                         <strong>Nenhum evento encontrado neste filtro</strong>
                         <p style={{ fontSize: '0.8rem', marginTop: 4 }}>
                           {mode === 'human' && logs.length === 0
-                            ? 'A partir de agora todos os logins, decisões de editais, alterações de acessos, portais e documentos do cofre serão registrados automaticamente aqui.'
+                            ? 'A partir de agora todos os logins, decisões de editais, alterações de acessos e portais serão registrados automaticamente aqui.'
                             : 'Tente ampliar o período ou alternar para a aba Robôs & Varreduras.'}
                         </p>
                       </div>

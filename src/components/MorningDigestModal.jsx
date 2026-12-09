@@ -31,23 +31,25 @@ export default function MorningDigestModal({
   const [copied, setCopied] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState(null);
   const [isSendingWebhook, setIsSendingWebhook] = useState(false);
-  const [vaultDocs, setVaultDocs] = useState(() => documentVaultCloudService.getAll());
+  const vaultEnabled = isFeatureEnabled('v2DocumentVault');
+  const [vaultDocs, setVaultDocs] = useState(() => (vaultEnabled ? documentVaultCloudService.getAll() : []));
   const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
   if (isOpen !== prevIsOpen) {
     setPrevIsOpen(isOpen);
-    if (isOpen) {
+    if (isOpen && vaultEnabled) {
       setVaultDocs(documentVaultCloudService.getAll());
     }
   }
 
   useEffect(() => {
+    if (!vaultEnabled) return undefined;
     const unsub = EventBus.subscribe('vellia-vault-updated', (payload) => {
       setVaultDocs(payload?.documents || documentVaultCloudService.getAll());
     });
     return () => {
       if (typeof unsub === 'function') unsub();
     };
-  }, []);
+  }, [vaultEnabled]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -64,9 +66,9 @@ export default function MorningDigestModal({
     return MorningDigestService.buildDigestData(opportunities, {
       companyScope: effectiveScope,
       includeOnlyGoInUrgent: config.includeOnlyGoInUrgent,
-      vaultDocuments: isFeatureEnabled('v2DocumentVault') ? vaultDocs : []
+      vaultDocuments: vaultEnabled ? vaultDocs : []
     });
-  }, [opportunities, effectiveScope, config.includeOnlyGoInUrgent, vaultDocs]);
+  }, [opportunities, effectiveScope, config.includeOnlyGoInUrgent, vaultEnabled, vaultDocs]);
 
   const whatsappText = useMemo(() => MorningDigestService.buildWhatsAppText(digest), [digest]);
   const emailHtml = useMemo(() => MorningDigestService.buildEmailHtml(digest), [digest]);
@@ -221,18 +223,30 @@ export default function MorningDigestModal({
                   {digest.metrics.urgentCount}
                 </strong>
               </div>
-              <div className="digest-mini-kpi">
-                <span className="lbl">Certidões (Alerta)</span>
-                <strong
-                  className="val tabular"
-                  style={{
-                    color:
-                      digest.metrics.vaultUrgentTotal > 0 ? 'var(--status-warning)' : 'var(--status-success)'
-                  }}
-                >
-                  {digest.metrics.vaultUrgentTotal || 0}
-                </strong>
-              </div>
+              {vaultEnabled ? (
+                <div className="digest-mini-kpi">
+                  <span className="lbl">Certidões (Alerta)</span>
+                  <strong
+                    className="val tabular"
+                    style={{
+                      color:
+                        digest.metrics.vaultUrgentTotal > 0 ? 'var(--status-warning)' : 'var(--status-success)'
+                    }}
+                  >
+                    {digest.metrics.vaultUrgentTotal || 0}
+                  </strong>
+                </div>
+              ) : (
+                <div className="digest-mini-kpi">
+                  <span className="lbl">Novos (24h)</span>
+                  <strong
+                    className="val tabular"
+                    style={{ color: digest.metrics.newTodayCount > 0 ? 'var(--brand-accent)' : 'var(--text-primary)' }}
+                  >
+                    {digest.metrics.newTodayCount || 0}
+                  </strong>
+                </div>
+              )}
             </div>
 
             {previewFormat === 'whatsapp' ? (

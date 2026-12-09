@@ -484,7 +484,9 @@ export default function IntegratedCalendarView({
           >
             {kpis.next7}
           </span>
-          <span className="v-kpi-sub">Prazos e certidões na semana</span>
+          <span className="v-kpi-sub">
+            {vaultEnabled ? 'Prazos e certidões na semana' : 'Editais e prazos internos na semana'}
+          </span>
         </button>
 
         <button
