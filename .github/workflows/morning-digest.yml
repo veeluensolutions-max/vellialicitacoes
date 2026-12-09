@@ -37,7 +37,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Atualizar base oficial (8 APIs públicas oficiais) antes do disparo
+      - name: Atualizar base oficial (8 APIs públicas oficiais) somente em disparo manual com refresh
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != 'true' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -51,7 +52,7 @@ jobs:
           SWEEP_ENABLE_TCE_PI: 'true'
           SWEEP_ENABLE_TCM_BA: 'true'
           SWEEP_ENABLE_QUERIDO_DIARIO: 'true'
-          SWEEP_FUTURE_RADAR: 'true'
+          SWEEP_FUTURE_RADAR: 'false'
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud
 
