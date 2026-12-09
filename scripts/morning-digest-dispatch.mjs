@@ -37,7 +37,14 @@ function configureSupabaseFromEnv() {
   }
 }
 
-async function fetchOptionalV2Rows(table, query = 'select=*&limit=200') {
+const DIGEST_SOURCES_SELECT = 'id,name,short_name,status,is_active,last_success_at';
+const DIGEST_RUNS_SELECT = 'source_id,status,error_code,error_message,started_at';
+const DIGEST_PCA_SELECT = 'id,buyer_name,object,planned_date,company_ids,lifecycle_status';
+const DIGEST_CONTRACTS_SELECT = 'id,buyer_name,object,end_date,company_ids,lifecycle_status';
+const DIGEST_ATAS_SELECT = 'id,buyer_name,object,end_date,company_ids,lifecycle_status';
+const DIGEST_PIPELINE_SELECT = 'id,entity_kind,entity_id,canonical_key,company_id,source_id,stage,estimated_cost,proposed_value,won_value,realized_cost';
+
+async function fetchOptionalV2Rows(table, query = 'select=id&limit=200') {
   try {
     const res = await fetch(`${supabaseClient.config.url}/rest/v1/${table}?${query}`, {
       method: 'GET',
@@ -191,15 +198,17 @@ export async function runMorningDigest() {
     return out;
   }
 
+  const includeVault = String(process.env.DIGEST_INCLUDE_VAULT || '').toLowerCase() === 'true';
+
   const [allOpps, vaultDocs, v2Sources, v2Runs, v2Pcas, v2Contracts, v2Atas, v2Pipeline] = await Promise.all([
     supabaseClient.fetchOpportunities(500),
-    supabaseClient.fetchDocumentVault().catch(() => []),
-    fetchOptionalV2Rows('sources', 'select=*&limit=100'),
-    fetchOptionalV2Rows('source_runs', 'select=*&order=started_at.desc&limit=100'),
-    fetchOptionalV2Rows('procurement_plans', 'select=*&limit=100'),
-    fetchOptionalV2Rows('public_contracts', 'select=*&limit=100'),
-    fetchOptionalV2Rows('price_registration_atas', 'select=*&limit=100'),
-    fetchOptionalV2Rows('commercial_pipeline', 'select=*&limit=200')
+    includeVault ? supabaseClient.fetchDocumentVault().catch(() => []) : Promise.resolve([]),
+    fetchOptionalV2Rows('sources', `select=${encodeURIComponent(DIGEST_SOURCES_SELECT)}&limit=100`),
+    fetchOptionalV2Rows('source_runs', `select=${encodeURIComponent(DIGEST_RUNS_SELECT)}&order=started_at.desc&limit=100`),
+    fetchOptionalV2Rows('procurement_plans', `select=${encodeURIComponent(DIGEST_PCA_SELECT)}&order=updated_at.desc&limit=100`),
+    fetchOptionalV2Rows('public_contracts', `select=${encodeURIComponent(DIGEST_CONTRACTS_SELECT)}&order=updated_at.desc&limit=100`),
+    fetchOptionalV2Rows('price_registration_atas', `select=${encodeURIComponent(DIGEST_ATAS_SELECT)}&order=updated_at.desc&limit=100`),
+    fetchOptionalV2Rows('commercial_pipeline', `select=${encodeURIComponent(DIGEST_PIPELINE_SELECT)}&limit=200`)
   ]);
 
   const effectiveSources = v2Sources.length > 0

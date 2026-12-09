@@ -120,6 +120,7 @@ class CloudSyncService {
     const msg = String(err?.message || '');
     if (code === 402 || /exceed_egress_quota/i.test(msg)) {
       this.backoffUntilMs = Date.now() + QUOTA_BACKOFF_MS;
+      supabaseRealtimeService.pauseForBackoff(QUOTA_BACKOFF_MS);
       return 402;
     }
     if (code === 429) {

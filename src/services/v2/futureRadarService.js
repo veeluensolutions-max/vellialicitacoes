@@ -443,10 +443,19 @@ export class FutureRadarService {
     }
     try {
       const headers = client.getHeaders();
+      const pcaSelect = encodeURIComponent(
+        'id,source_id,external_id,buyer_name,buyer_cnpj,uf,city,pca_year,object,planned_date,estimated_value,value_status,lifecycle_status,company_ids,service_ids,confidence,official_url,linked_opportunity_id,link_status,evidence,notes'
+      );
+      const contractSelect = encodeURIComponent(
+        'id,source_id,external_id,buyer_name,buyer_cnpj,uf,city,contract_number,object,winner_supplier_name,start_date,end_date,original_end_date,current_value,amendments_count,amendments_history,value_status,lifecycle_status,company_ids,service_ids,confidence,official_url,linked_opportunity_id,link_status,evidence'
+      );
+      const ataSelect = encodeURIComponent(
+        'id,source_id,external_id,buyer_name,buyer_cnpj,uf,city,ata_number,object,supplier_name,start_date,end_date,total_value,value_status,canceled,lifecycle_status,company_ids,service_ids,confidence,official_url,linked_opportunity_id,link_status,evidence'
+      );
       const [pcaRes, contrRes, ataRes] = await Promise.all([
-        fetchImpl(`${client.config.url}/rest/v1/procurement_plans?order=updated_at.desc&limit=150`, { method: 'GET', headers }),
-        fetchImpl(`${client.config.url}/rest/v1/public_contracts?order=updated_at.desc&limit=150`, { method: 'GET', headers }),
-        fetchImpl(`${client.config.url}/rest/v1/price_registration_atas?order=updated_at.desc&limit=150`, { method: 'GET', headers })
+        fetchImpl(`${client.config.url}/rest/v1/procurement_plans?select=${pcaSelect}&order=updated_at.desc&limit=150`, { method: 'GET', headers }),
+        fetchImpl(`${client.config.url}/rest/v1/public_contracts?select=${contractSelect}&order=updated_at.desc&limit=150`, { method: 'GET', headers }),
+        fetchImpl(`${client.config.url}/rest/v1/price_registration_atas?select=${ataSelect}&order=updated_at.desc&limit=150`, { method: 'GET', headers })
       ]);
 
       if (pcaRes.status === 404 || contrRes.status === 404 || ataRes.status === 404) {

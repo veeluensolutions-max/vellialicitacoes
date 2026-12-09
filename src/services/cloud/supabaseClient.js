@@ -989,7 +989,10 @@ export class SupabaseClient {
 
   async fetchConnectedPortals() {
     if (!this.isConfigured()) return [];
-    const endpoint = `${this.config.url}/rest/v1/connected_portals?order=is_core.desc,created_at.asc`;
+    const portalSelect = encodeURIComponent(
+      'id,name,short_name,category,type,status,base_url,uf,city,cnpj,esfera,search_filter,description,is_active,is_core,last_sync,last_success,updated_at'
+    );
+    const endpoint = `${this.config.url}/rest/v1/connected_portals?select=${portalSelect}&order=is_core.desc,created_at.asc`;
     const response = await fetch(endpoint, {
       method: 'GET',
       headers: this.getHeaders()
@@ -1091,7 +1094,10 @@ export class SupabaseClient {
 
   async fetchAccessUsers() {
     if (!this.isConfigured()) return [];
-    const endpoint = `${this.config.url}/rest/v1/access_users?order=created_at.asc`;
+    const userSelect = encodeURIComponent(
+      'id,name,login,password_hash,role,role_label,company_scope,company_scope_label,department,status,is_master,created_at,last_login'
+    );
+    const endpoint = `${this.config.url}/rest/v1/access_users?select=${userSelect}&order=created_at.asc`;
     const response = await fetch(endpoint, {
       method: 'GET',
       headers: this.getHeaders()
@@ -1187,7 +1193,10 @@ export class SupabaseClient {
   async fetchAuditLogs(limit = 100) {
     if (!this.isConfigured()) return [];
 
-    const endpoint = `${this.config.url}/rest/v1/audit_logs?order=timestamp.desc&limit=${limit}`;
+    const auditSelect = encodeURIComponent(
+      'id,user_name,module,action,object,diff_before,diff_after,result,ip_address,user_agent,timestamp'
+    );
+    const endpoint = `${this.config.url}/rest/v1/audit_logs?select=${auditSelect}&order=timestamp.desc&limit=${limit}`;
     const response = await fetch(endpoint, {
       method: 'GET',
       headers: this.getHeaders()

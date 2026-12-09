@@ -326,7 +326,10 @@ export class SourceCatalogService {
     }
 
     try {
-      const sourcesUrl = `${supabaseClient.config.url}/rest/v1/sources?order=priority.asc,name.asc`;
+      const sourceSelect = encodeURIComponent(
+        'id,slug,name,short_name,source_type,category,base_url,docs_url,method,status,priority,uf,esfera,schedule_cron,schedule_interval_minutes,last_success_at,last_error_at,last_error_message,terms_checked_at,terms_notes,credential_ref,is_active,metadata,updated_at'
+      );
+      const sourcesUrl = `${supabaseClient.config.url}/rest/v1/sources?select=${sourceSelect}&order=priority.asc,name.asc`;
       const res = await fetch(sourcesUrl, {
         method: 'GET',
         headers: supabaseClient.getHeaders()
@@ -350,7 +353,10 @@ export class SourceCatalogService {
 
       this.cloudMode = 'cloud_synced';
 
-      const runsUrl = `${supabaseClient.config.url}/rest/v1/source_runs?order=started_at.desc&limit=50`;
+      const runSelect = encodeURIComponent(
+        'id,run_key,source_id,trigger_type,started_at,finished_at,duration_ms,status,cursor_in,cursor_out,total_read,new_count,updated_count,duplicate_count,rejected_count,error_code,error_message,warnings,metadata'
+      );
+      const runsUrl = `${supabaseClient.config.url}/rest/v1/source_runs?select=${runSelect}&order=started_at.desc&limit=50`;
       const runsRes = await fetch(runsUrl, {
         method: 'GET',
         headers: supabaseClient.getHeaders()

@@ -240,8 +240,11 @@ export class BuyerCatalogService {
     }
 
     try {
+      const buyerSelect = encodeURIComponent(
+        'id,slug,legal_name,trade_name,cnpj,group_name,segment,city,uf,esfera,priority,official_url,supplier_portal_url,units,supplier_status,supplier_status_by_company,service_ids,commercial_owner,next_action,contact_history,company_affinity,contact_info,notes,metadata,updated_at'
+      );
       const buyersRes = await fetch(
-        `${supabaseClient.config.url}/rest/v1/buyers?order=priority.asc,trade_name.asc`,
+        `${supabaseClient.config.url}/rest/v1/buyers?select=${buyerSelect}&order=priority.asc,trade_name.asc`,
         {
           method: 'GET',
           headers: supabaseClient.getHeaders()
@@ -261,7 +264,7 @@ export class BuyerCatalogService {
       const buyerRows = await buyersRes.json();
       const linksByBuyer = new Map();
 
-      const linksRes = await fetch(`${supabaseClient.config.url}/rest/v1/buyer_sources?select=*`, {
+      const linksRes = await fetch(`${supabaseClient.config.url}/rest/v1/buyer_sources?select=buyer_id,source_id`, {
         method: 'GET',
         headers: supabaseClient.getHeaders()
       });

@@ -199,7 +199,7 @@ export default function App() {
     }
 
     internalChatService.setActiveContext({ userId: currentUser.id });
-    internalChatService.startPolling(12);
+    internalChatService.startPolling(120);
     userPresenceService.start(currentUser);
 
     return () => {

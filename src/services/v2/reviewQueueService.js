@@ -148,8 +148,11 @@ export class ReviewQueueService {
   async syncWithCloud() {
     if (!supabaseClient.isConfigured()) return { synced: false, mode: 'local_fallback' };
     try {
+      const reviewSelect = encodeURIComponent(
+        'opportunity_id,company_id,status,reason_code,justification,adjusted_company_id,adjusted_service_ids,reviewer_name,reviewed_at,updated_at'
+      );
       const res = await fetch(
-        `${supabaseClient.config.url}/rest/v1/opportunity_review_queue?order=updated_at.desc&limit=200`,
+        `${supabaseClient.config.url}/rest/v1/opportunity_review_queue?select=${reviewSelect}&order=updated_at.desc&limit=200`,
         { method: 'GET', headers: supabaseClient.getHeaders() }
       );
       if (res.status === 404) {

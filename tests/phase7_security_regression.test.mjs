@@ -1056,3 +1056,44 @@ test('Paridade Catálogo V2 vs Pacote SQL 000 (Migrações 013–014): todas as 
   assert.equal(mig013.includes('supplier_status ='), false, 'Migração 013 não deve sobrescrever homologações humanas');
   assert.equal(bundleUp.includes('012_v2_auth_rbac_cutover.sql'), false, 'Migração 012 deve permanecer fora do bundle 000');
 });
+
+test('Egress Guard V2: chat incremental (sem polling 12s), Realtime com backoff 402, zero select=* no digest e projeções explícitas', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');
+  const chatSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/internalChatService.js'), 'utf8');
+  const realtimeSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/cloud/supabaseRealtimeService.js'), 'utf8');
+  const syncSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/cloud/cloudSyncService.js'), 'utf8');
+  const activationSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/system/realDataActivationService.js'), 'utf8');
+  const digestSrc = fs.readFileSync(path.join(ROOT_DIR, 'scripts/morning-digest-dispatch.mjs'), 'utf8');
+  const buyerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/v2/buyerCatalogService.js'), 'utf8');
+  const futureSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/v2/futureRadarService.js'), 'utf8');
+  const sourceSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/v2/sourceCatalogService.js'), 'utf8');
+  const reviewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/v2/reviewQueueService.js'), 'utf8');
+
+  // 1. Chat interno não faz mais polling agressivo de 12s e usa pull incremental + backoff 402/429
+  assert.equal(appSrc.includes('internalChatService.startPolling(12)'), false);
+  assert.ok(appSrc.includes('internalChatService.startPolling(120)'));
+  assert.ok(chatSrc.includes('CHAT_MESSAGE_LIGHT_SELECT'));
+  assert.ok(chatSrc.includes('created_at=gt.'));
+  assert.ok(chatSrc.includes('document.hidden'));
+  assert.ok(chatSrc.includes('CHAT_QUOTA_BACKOFF_MS'));
+
+  // 2. Realtime só assina document_vault se feature flag ativa e pausa reconexão em HTTP 402
+  assert.ok(realtimeSrc.includes("isFeatureEnabled('v2DocumentVault')"));
+  assert.ok(realtimeSrc.includes('pauseForBackoff('));
+  assert.ok(syncSrc.includes('supabaseRealtimeService.pauseForBackoff('));
+  assert.equal(activationSrc.includes('cloudSyncService.start(30)'), false);
+
+  // 3. Zero select=* no worker de resumo matinal e no catálogo de compradores
+  assert.equal(digestSrc.includes('select=*'), false, 'morning-digest-dispatch.mjs não deve usar select=*');
+  assert.ok(digestSrc.includes('DIGEST_INCLUDE_VAULT'));
+  assert.equal(buyerSrc.includes('buyer_sources?select=*'), false, 'buyerCatalogService não deve usar select=*');
+  assert.ok(buyerSrc.includes('buyer_sources?select=buyer_id,source_id'));
+
+  // 4. Projeções explícitas nos catálogos V2
+  assert.ok(futureSrc.includes('procurement_plans?select='));
+  assert.ok(futureSrc.includes('public_contracts?select='));
+  assert.ok(futureSrc.includes('price_registration_atas?select='));
+  assert.ok(sourceSrc.includes('sources?select='));
+  assert.ok(sourceSrc.includes('source_runs?select='));
+  assert.ok(reviewSrc.includes('opportunity_review_queue?select='));
+});

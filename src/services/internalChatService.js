@@ -18,6 +18,18 @@ const AUDIT_CHAT_MODULE = 'INTERNAL_CHAT';
 const AUDIT_CHAT_ACTION = 'CHAT_MESSAGE';
 const BROADCAST_EVENT = 'internal-chat-message';
 const BROADCAST_DELETE_EVENT = 'internal-chat-delete';
+const DEFAULT_CHAT_POLL_SECONDS = 120; // 2 min quando Realtime não está ativo
+const REALTIME_CHAT_FALLBACK_SECONDS = 600; // 10 min de segurança quando Realtime está SUBSCRIBED
+const CHAT_QUOTA_BACKOFF_MS = 30 * 60 * 1000; // 30 min em HTTP 402 (exceed_egress_quota)
+const CHAT_RATE_LIMIT_BACKOFF_MS = 5 * 60 * 1000; // 5 min em HTTP 429
+
+export const CHAT_MESSAGE_LIGHT_SELECT = [
+  'id', 'room_id', 'room_type', 'sender_id', 'sender_name', 'sender_role',
+  'recipient_id', 'content', 'opportunity_id', 'opportunity_number',
+  'opportunity_client', 'created_at'
+].join(',');
+
+export const CHAT_AUDIT_FALLBACK_SELECT = 'id,user_name,object,diff_after,timestamp';
 
 export const STATIC_CHAT_CHANNELS = [
   {
@@ -74,6 +86,11 @@ class InternalChatService {
     this.lastReadByRoom = this.loadLastReadMap();
     this.storageMode = 'auto'; // 'dedicated' | 'fallback_cloud' | 'local'
     this.pollTimer = null;
+    this.visibilityHandler = null;
+    this.pollIntervalSeconds = DEFAULT_CHAT_POLL_SECONDS;
+    this.lastPollTimestampMs = 0;
+    this.lastMessageWatermark = this._computeLatestTimestamp(this.messages);
+    this.backoffUntilMs = 0;
     this.isSyncing = false;
     this.activeUserId = null;
     this.activeRoomId = null;
@@ -285,51 +302,121 @@ class InternalChatService {
     }
   }
 
+  _computeLatestTimestamp(list = []) {
+    let latestIso = null;
+    let latestMs = 0;
+    for (const m of Array.isArray(list) ? list : []) {
+      const ms = m?.createdAt ? new Date(m.createdAt).getTime() : 0;
+      if (Number.isFinite(ms) && ms > latestMs) {
+        latestMs = ms;
+        latestIso = m.createdAt;
+      }
+    }
+    return latestIso;
+  }
+
+  isInBackoff(nowMs = Date.now()) {
+    return this.backoffUntilMs > nowMs;
+  }
+
+  _registerStatusBackoff(status) {
+    if (status === 402) {
+      this.backoffUntilMs = Date.now() + CHAT_QUOTA_BACKOFF_MS;
+      return true;
+    }
+    if (status === 429) {
+      this.backoffUntilMs = Date.now() + CHAT_RATE_LIMIT_BACKOFF_MS;
+      return true;
+    }
+    return false;
+  }
+
+  _isTabHidden() {
+    try {
+      return typeof document !== 'undefined' && document.hidden === true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
-   * Busca mensagens da nuvem (tenta tabela dedicada; se ainda não existir, usa fallback nuvem audit_logs)
+   * Busca mensagens da nuvem com projeção explícita e pull incremental por watermark (created_at > última mensagem).
+   * Evita baixar centenas de mensagens repetidas a cada ciclo e respeita circuit breaker de HTTP 402/429.
    */
-  async syncWithCloud() {
+  async syncWithCloud({ forceFull = false } = {}) {
     if (!supabaseClient.isConfigured() || this.isSyncing) {
       return { synced: false, mode: this.storageMode, count: this.messages.length };
+    }
+    if (!forceFull && this.isInBackoff()) {
+      return { synced: false, mode: this.storageMode, count: this.messages.length, skippedBackoff: true };
     }
 
     this.isSyncing = true;
     try {
+      const watermark = !forceFull ? this.lastMessageWatermark : null;
+      const limit = watermark ? 50 : 120;
+
       // 1. Tenta tabela dedicada public.internal_chat_messages
       if (this.storageMode !== 'fallback_cloud') {
-        const dedicatedUrl = `${supabaseClient.config.url}/rest/v1/internal_chat_messages?order=created_at.desc&limit=250`;
+        const incrementalPart = watermark ? `&created_at=gt.${encodeURIComponent(String(watermark))}` : '';
+        const dedicatedUrl = `${supabaseClient.config.url}/rest/v1/internal_chat_messages?select=${encodeURIComponent(CHAT_MESSAGE_LIGHT_SELECT)}${incrementalPart}&order=created_at.desc&limit=${limit}`;
         const resp = await fetch(dedicatedUrl, {
           method: 'GET',
           headers: supabaseClient.getHeaders()
         });
 
+        this.lastPollTimestampMs = Date.now();
+        if (this._registerStatusBackoff(resp.status)) {
+          return { synced: false, mode: this.storageMode, status: resp.status, skippedBackoff: true, count: this.messages.length };
+        }
+
         if (resp.ok) {
           this.storageMode = 'dedicated';
+          this.backoffUntilMs = 0;
           const rows = await resp.json();
           const mapped = (rows || []).map((r) => this.mapDedicatedRow(r)).filter(Boolean);
-          this.mergeIncomingMessages(mapped);
-          return { synced: true, mode: 'dedicated', count: this.messages.length };
+          if (mapped.length > 0) {
+            this.mergeIncomingMessages(mapped);
+          }
+          const newest = this._computeLatestTimestamp(this.messages);
+          if (newest) this.lastMessageWatermark = newest;
+          else if (!this.lastMessageWatermark) this.lastMessageWatermark = new Date().toISOString();
+          return { synced: true, mode: 'dedicated', incremental: Boolean(watermark), count: this.messages.length };
         }
 
         // 404 / PGRST205: tabela dedicada ainda não criada -> ativa fallback transparente em nuvem
         if (resp.status === 404 || resp.status === 400) {
           this.storageMode = 'fallback_cloud';
+        } else {
+          return { synced: false, mode: this.storageMode, status: resp.status, count: this.messages.length };
         }
       }
 
-      // 2. Fallback em nuvem via public.audit_logs (já existente e ativa no Supabase!)
-      const fallbackUrl = `${supabaseClient.config.url}/rest/v1/audit_logs?module=eq.${AUDIT_CHAT_MODULE}&action=eq.${AUDIT_CHAT_ACTION}&order=timestamp.desc&limit=250`;
+      // 2. Fallback em nuvem via public.audit_logs (projeção mínima + watermark)
+      const fbIncremental = watermark ? `&timestamp=gt.${encodeURIComponent(String(watermark))}` : '';
+      const fallbackUrl = `${supabaseClient.config.url}/rest/v1/audit_logs?select=${encodeURIComponent(CHAT_AUDIT_FALLBACK_SELECT)}&module=eq.${AUDIT_CHAT_MODULE}&action=eq.${AUDIT_CHAT_ACTION}${fbIncremental}&order=timestamp.desc&limit=${limit}`;
       const fbResp = await fetch(fallbackUrl, {
         method: 'GET',
         headers: supabaseClient.getHeaders()
       });
 
+      this.lastPollTimestampMs = Date.now();
+      if (this._registerStatusBackoff(fbResp.status)) {
+        return { synced: false, mode: 'fallback_cloud', status: fbResp.status, skippedBackoff: true, count: this.messages.length };
+      }
+
       if (fbResp.ok) {
         this.storageMode = 'fallback_cloud';
+        this.backoffUntilMs = 0;
         const rows = await fbResp.json();
         const mapped = (rows || []).map((r) => this.mapAuditFallbackRow(r)).filter(Boolean);
-        this.mergeIncomingMessages(mapped);
-        return { synced: true, mode: 'fallback_cloud', count: this.messages.length };
+        if (mapped.length > 0) {
+          this.mergeIncomingMessages(mapped);
+        }
+        const newest = this._computeLatestTimestamp(this.messages);
+        if (newest) this.lastMessageWatermark = newest;
+        else if (!this.lastMessageWatermark) this.lastMessageWatermark = new Date().toISOString();
+        return { synced: true, mode: 'fallback_cloud', incremental: Boolean(watermark), count: this.messages.length };
       }
 
       return { synced: false, mode: 'local', count: this.messages.length };
@@ -453,18 +540,44 @@ class InternalChatService {
     return true;
   }
 
-  startPolling(intervalSeconds = 12) {
+  _runScheduledPollTick() {
+    if (this._isTabHidden() || this.isInBackoff()) return;
+    const nowMs = Date.now();
+    const realtimeSubscribed = Boolean(supabaseRealtimeService.getState()?.isSubscribed);
+    const effectiveIntervalMs = realtimeSubscribed
+      ? Math.max(this.pollIntervalSeconds, REALTIME_CHAT_FALLBACK_SECONDS) * 1000
+      : Math.max(this.pollIntervalSeconds, 60) * 1000;
+
+    if (nowMs - this.lastPollTimestampMs < effectiveIntervalMs) return;
+    this.syncWithCloud({ forceFull: false }).catch(() => {});
+  }
+
+  startPolling(intervalSeconds = DEFAULT_CHAT_POLL_SECONDS) {
     this.stopPolling();
-    this.syncWithCloud().catch(() => {});
+    this.pollIntervalSeconds = Math.max(60, Number(intervalSeconds) || DEFAULT_CHAT_POLL_SECONDS);
+    this.syncWithCloud({ forceFull: !this.lastMessageWatermark }).catch(() => {});
     this.pollTimer = setInterval(() => {
-      this.syncWithCloud().catch(() => {});
-    }, Math.max(intervalSeconds * 1000, 6000));
+      this._runScheduledPollTick();
+    }, 60_000);
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this.visibilityHandler = () => {
+        if (!document.hidden) {
+          this._runScheduledPollTick();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
   }
 
   stopPolling() {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
     }
   }
 }

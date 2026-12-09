@@ -10,6 +10,7 @@ import { sourceRepository } from '../sourceRepository.js';
 import { authAccessService } from '../authAccessService.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { logService, LogType } from '../logService.js';
+import { isFeatureEnabled } from '../../config/featureFlags.js';
 
 export const REALTIME_STATUS = {
   DISCONNECTED: 'DISCONNECTED',
@@ -34,6 +35,17 @@ class SupabaseRealtimeService {
     this.lastEventTime = null;
     this.totalEventsReceived = 0;
     this.pendingPresencePayload = null;
+    this.backoffUntilMs = 0;
+  }
+
+  pauseForBackoff(durationMs = 30 * 60 * 1000) {
+    const safeMs = Math.max(60_000, Number(durationMs) || 30 * 60 * 1000);
+    this.backoffUntilMs = Date.now() + safeMs;
+    this.disconnect();
+  }
+
+  isInBackoff(nowMs = Date.now()) {
+    return this.backoffUntilMs > nowMs;
   }
 
   /**
@@ -54,6 +66,9 @@ class SupabaseRealtimeService {
     if (!supabaseClient.isConfigured()) {
       this.status = REALTIME_STATUS.DISCONNECTED;
       this.emitStatus();
+      return;
+    }
+    if (this.isInBackoff()) {
       return;
     }
 
@@ -127,37 +142,42 @@ class SupabaseRealtimeService {
    * Assina o canal de mudanças das tabelas opportunities, access_users e connected_portals
    */
   joinChannel() {
+    const postgresChanges = [
+      {
+        event: '*',
+        schema: 'public',
+        table: 'opportunities'
+      },
+      {
+        event: '*',
+        schema: 'public',
+        table: 'access_users'
+      },
+      {
+        event: '*',
+        schema: 'public',
+        table: 'connected_portals'
+      },
+      {
+        event: '*',
+        schema: 'public',
+        table: 'internal_chat_messages'
+      }
+    ];
+
+    if (isFeatureEnabled('v2DocumentVault')) {
+      postgresChanges.push({
+        event: '*',
+        schema: 'public',
+        table: 'document_vault'
+      });
+    }
+
     this.send(this.joinedTopic, 'phx_join', {
       config: {
         broadcast: { ack: true, self: false },
         presence: { key: this.pendingPresencePayload?.userId || '' },
-        postgres_changes: [
-          {
-            event: '*',
-            schema: 'public',
-            table: 'opportunities'
-          },
-          {
-            event: '*',
-            schema: 'public',
-            table: 'access_users'
-          },
-          {
-            event: '*',
-            schema: 'public',
-            table: 'connected_portals'
-          },
-          {
-            event: '*',
-            schema: 'public',
-            table: 'internal_chat_messages'
-          },
-          {
-            event: '*',
-            schema: 'public',
-            table: 'document_vault'
-          }
-        ]
+        postgres_changes: postgresChanges
       }
     });
     this.status = REALTIME_STATUS.SUBSCRIBED;
@@ -188,7 +208,7 @@ class SupabaseRealtimeService {
    * Agenda reconexão com backoff exponencial
    */
   scheduleReconnect() {
-    if (this.reconnectTimeout) return;
+    if (this.reconnectTimeout || this.isInBackoff()) return;
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       console.warn('[SupabaseRealtime] Limite de tentativas de reconexão atingido.');
       return;

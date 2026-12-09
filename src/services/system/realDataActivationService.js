@@ -71,8 +71,8 @@ export class RealDataActivationService {
       pncpContinuousIngestionWorker.start();
       resultSummary.workersActivated.push('PNCP Nacional');
 
-      cloudSyncService.start(30);
-      resultSummary.workersActivated.push('Supabase Cloud Realtime (30s)');
+      cloudSyncService.start(300);
+      resultSummary.workersActivated.push('Supabase Cloud Realtime (5 min fallback)');
     } catch (err) {
       console.warn('[RealDataActivation] Erro ao ativar workers:', err);
     }
