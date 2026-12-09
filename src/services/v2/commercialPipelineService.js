@@ -177,6 +177,12 @@ export function matchesSourceFilter(rawSource, filterSource) {
   ) {
     return true;
   }
+  if (
+    b === 'source-querido-diario' &&
+    (a.includes('querido diario') || a.includes('querido diário') || a.includes('querido-diario') || a.includes('queridodiario'))
+  ) {
+    return true;
+  }
   return a.includes(b.replace(/^source-/, ''));
 }
 

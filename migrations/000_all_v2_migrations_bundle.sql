@@ -1,5 +1,5 @@
 -- ============================================================================
--- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001–011 + 013–014)
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001–011 + 013–015)
 -- Nota: Migração 012 (cutover Auth/RBAC) permanece propositalmente separada
 --       para execução pós-provisionamento de usuários em auth.users.
 -- Empresas: Excelência Ambiental & Veeluen Solutions
@@ -17,7 +17,7 @@
 BEGIN;
 
 -- ############################################################################
--- PARTE 1/13 — 001_v2_foundation.sql
+-- PARTE 1/14 — 001_v2_foundation.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 001: FUNDAÇÃO (CATÁLOGO, COMPRADORES E PROVENIÊNCIA)
@@ -503,7 +503,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL; END $$;
 
 -- ############################################################################
--- PARTE 2/13 — 002_v2_validated_public_sources.sql
+-- PARTE 2/14 — 002_v2_validated_public_sources.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 002: FONTES PÚBLICAS VALIDADAS & CURSORES (FASE 2)
@@ -600,7 +600,7 @@ CREATE POLICY "vellia_source_cursors_rw"
   ON public.source_cursors FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 3/13 — 003_v2_qualification_taxonomy.sql
+-- PARTE 3/14 — 003_v2_qualification_taxonomy.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 003: TAXONOMIA, QUALIFICAÇÃO E REVISÃO (FASE 3)
@@ -837,7 +837,7 @@ DROP POLICY IF EXISTS "vellia_merge_suggestions_rw" ON public.merge_suggestions;
 CREATE POLICY "vellia_merge_suggestions_rw" ON public.merge_suggestions FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 4/13 — 004_v2_future_radar.sql
+-- PARTE 4/14 — 004_v2_future_radar.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 004: RADAR DE CONTRATAÇÕES FUTURAS (FASE 4)
@@ -1043,7 +1043,7 @@ DROP POLICY IF EXISTS "vellia_future_signals_all" ON public.future_commercial_si
 CREATE POLICY "vellia_future_signals_all" ON public.future_commercial_signals FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 5/13 — 005_v2_private_procurement.sql
+-- PARTE 5/14 — 005_v2_private_procurement.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 005: COMPRAS PRIVADAS, HOMOLOGAÇÃO E CONVITES (FASE 5)
@@ -1211,7 +1211,7 @@ DROP POLICY IF EXISTS "vellia_private_invites_all" ON public.private_invitations
 CREATE POLICY "vellia_private_invites_all" ON public.private_invitations FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 6/13 — 006_v2_commercial_pipeline.sql
+-- PARTE 6/14 — 006_v2_commercial_pipeline.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 006: FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
@@ -1389,7 +1389,7 @@ DROP POLICY IF EXISTS "vellia_v2_alert_preferences_all" ON public.v2_alert_prefe
 CREATE POLICY "vellia_v2_alert_preferences_all" ON public.v2_alert_preferences FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 7/13 — 007_v2_security_rls_hardening.sql
+-- PARTE 7/14 — 007_v2_security_rls_hardening.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 007: HARDENING AUTH/RLS, RBAC E RETENÇÃO LGPD (FASE 7)
@@ -1686,7 +1686,7 @@ DROP POLICY IF EXISTS "vellia_retention_read_all" ON public.data_retention_polic
 CREATE POLICY "vellia_retention_read_all" ON public.data_retention_policies FOR SELECT TO anon, authenticated USING (true);
 
 -- ############################################################################
--- PARTE 8/13 — 008_v2_wave1_source_evidence.sql
+-- PARTE 8/14 — 008_v2_wave1_source_evidence.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 008: EVIDÊNCIAS DE AUDITORIA DA 1ª ONDA
@@ -1773,7 +1773,7 @@ UPDATE public.buyers SET
 WHERE id = 'buyer-brk';
 
 -- ############################################################################
--- PARTE 9/13 — 009_v2_phase1_catalog_expansion.sql
+-- PARTE 9/14 — 009_v2_phase1_catalog_expansion.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 009: EXPANSÃO DO CATÁLOGO FASE 1
@@ -1926,7 +1926,7 @@ INSERT INTO public.buyer_sources (buyer_id, source_id, relation_type, verified) 
 ON CONFLICT (buyer_id, source_id) DO NOTHING;
 
 -- ############################################################################
--- PARTE 10/13 — 010_v2_wave2_source_evidence.sql
+-- PARTE 10/14 — 010_v2_wave2_source_evidence.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 010: EVIDÊNCIAS OFICIAIS DA 2ª ONDA & NORDESTE (FASE 2)
@@ -2075,7 +2075,7 @@ UPDATE public.sources SET
 WHERE id = 'source-portal-estadual-ma';
 
 -- ############################################################################
--- PARTE 11/13 — 011_v2_phase5_private_procurement_enhancements.sql
+-- PARTE 11/14 — 011_v2_phase5_private_procurement_enhancements.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 011: FASE 5 COMPRAS PRIVADAS & HOMOLOGAÇÃO POR EMPRESA
@@ -2178,7 +2178,7 @@ INSERT INTO public.private_target_accounts (
 ON CONFLICT (id) DO NOTHING;
 
 -- ############################################################################
--- PARTE 12/13 — 013_v2_wave3_official_sources_and_b2b_audit.sql
+-- PARTE 12/14 — 013_v2_wave3_official_sources_and_b2b_audit.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 013: ONDA 3 OFICIAL (PB/TCE-PE/TCE-CE/TCE-PI)
@@ -2581,7 +2581,7 @@ UPDATE public.buyers SET official_url = 'https://www.usinaserragrande.com.br/'
   WHERE id = 'buyer-trapiche' AND COALESCE(official_url, '') = '';
 
 -- ############################################################################
--- PARTE 13/13 — 014_v2_wave4_tcm_ba_official_source.sql
+-- PARTE 13/14 — 014_v2_wave4_tcm_ba_official_source.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 014: ONDA 4 OFICIAL — TCM-BA PORTAL TCM
@@ -2621,6 +2621,68 @@ INSERT INTO public.sources (
   'Validado ao vivo em 08/12/2026 (OpenAPI 3.1.0, 111 rotas, sec=false, HTTP 200, 569-844ms, robots.txt sem Disallow): /api/licitacao/editais cobre 1.105 unidades jurisdicionadas dos 417 municípios BA (Salvador 334, Camaçari 69, Feira de Santana 129, LIMPURB 928, EMASA Itabuna 967, SAAE Juazeiro 855, SAAE Alagoinhas 831); 161 editais nov-dez/2026 nos 16 polos. Uma entidade por chamada; sem CORS (server-only); respeita stEditalSigiloso e remove nmUsuarioSGBD.',
   true,
   '{"executionMode":"server_only","corsAllowed":false,"openApiUrl":"https://portaltcm-api.tcm.ba.gov.br/v3/api-docs"}'::jsonb
+)
+ON CONFLICT (id) DO UPDATE SET
+  name = EXCLUDED.name,
+  short_name = EXCLUDED.short_name,
+  source_type = EXCLUDED.source_type,
+  category = EXCLUDED.category,
+  base_url = EXCLUDED.base_url,
+  docs_url = EXCLUDED.docs_url,
+  method = EXCLUDED.method,
+  status = EXCLUDED.status,
+  priority = EXCLUDED.priority,
+  uf = EXCLUDED.uf,
+  esfera = EXCLUDED.esfera,
+  schedule_cron = EXCLUDED.schedule_cron,
+  schedule_interval_minutes = EXCLUDED.schedule_interval_minutes,
+  terms_checked_at = EXCLUDED.terms_checked_at,
+  terms_notes = EXCLUDED.terms_notes,
+  is_active = EXCLUDED.is_active,
+  metadata = COALESCE(public.sources.metadata, '{}'::jsonb) || EXCLUDED.metadata;
+
+-- ############################################################################
+-- PARTE 14/14 — 015_v2_wave5_querido_diario_official_source.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 015: ONDA 5 OFICIAL — QUERIDO DIÁRIO (OPENAPI 3.1.0)
+-- (8ª API PÚBLICA OFICIAL ATIVA: 346 MUNICÍPIOS DO NORDESTE, 37 FONTES TOTAIS)
+--
+-- Insere / atualiza de forma idempotente a 8ª fonte pública oficial validada ao vivo
+-- em 09/12/2026:
+--   - source-querido-diario (https://queridodiario.ok.org.br/api — OpenAPI 3.1.0 v0.19.0,
+--     17 rotas, sem API Key, CORS *, cobre 346 municípios NE preenchendo os 4 estados sem
+--     TCE aberto: AL 94, MA 37, SE 30, RN 9 + BA 109, PE 27, CE 19, PB 18, PI 3).
+--
+-- Estratégia: 100% aditiva, idempotente e reversível (zero perda de dados legados).
+-- Rollback correspondente: migrations/rollback/015_v2_wave5_querido_diario_official_source_down.sql
+-- ============================================================================
+
+INSERT INTO public.sources (
+  id, slug, name, short_name, source_type, category,
+  base_url, docs_url, method, status, priority, uf, esfera,
+  schedule_cron, schedule_interval_minutes, terms_checked_at, terms_notes,
+  is_active, metadata
+) VALUES (
+  'source-querido-diario',
+  'querido-diario',
+  'Querido Diário — API Oficial OpenAPI 3.1 (Diários Oficiais Municipais NE)',
+  'Querido Diário',
+  'public_api',
+  'PLATAFORMA_PUBLICA',
+  'https://queridodiario.ok.org.br/api',
+  'https://queridodiario.ok.org.br/api/openapi.json',
+  'API REST Oficial OpenAPI 3.1.0 (Open Knowledge Brasil — avisos de licitação em Diários Oficiais de 346 municípios NE, sem API Key, robô server-side)',
+  'ativa',
+  'P1',
+  'BR',
+  'M',
+  '0 10,15,20 * * *',
+  300,
+  '2026-12-09T12:20:00Z'::timestamptz,
+  'Validado ao vivo em 09/12/2026 (OpenAPI 3.1.0 v0.19.0, 17 rotas, HTTP 200, 307ms, CORS *, sem API Key): cobre 346 municípios do Nordeste — preenchendo os 4 estados sem TCE aberto (AL 94, MA 37, SE 30, RN 9) além de BA (109), PE (27), CE (19), PB (18) e PI (3); 932 diários em dez/2026 para pregão + saneamento/ambiental com PDF oficial em data.queridodiario.ok.org.br. Filtra estritamente avisos de licitação e aplica higiene LGPD (omite CPF/e-mail).',
+  true,
+  '{"executionMode":"server_only","corsAllowed":true,"openApiUrl":"https://queridodiario.ok.org.br/api/openapi.json"}'::jsonb
 )
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,

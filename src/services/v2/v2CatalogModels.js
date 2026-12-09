@@ -828,6 +828,29 @@ export const CANONICAL_V2_SOURCES = Object.freeze([
     termsNotes: 'Validado ao vivo em 08/12/2026 (OpenAPI 3.1.0, 111 rotas, sec=false, HTTP 200, 569-844ms, robots.txt sem Disallow): /api/licitacao/editais cobre 1.105 unidades jurisdicionadas dos 417 municípios BA (Salvador 334, Camaçari 69, Feira de Santana 129, LIMPURB 928, EMASA Itabuna 967, SAAE Juazeiro 855, SAAE Alagoinhas 831); 161 editais nov-dez/2026 nos 16 polos. Uma entidade por chamada; sem CORS (server-only); respeita stEditalSigiloso e remove nmUsuarioSGBD.'
   },
   {
+    id: 'source-querido-diario',
+    slug: 'querido-diario',
+    name: 'Querido Diário — API Oficial OpenAPI 3.1 (Diários Oficiais Municipais NE)',
+    shortName: 'Querido Diário',
+    sourceType: 'public_api',
+    category: 'PLATAFORMA_PUBLICA',
+    baseUrl: 'https://queridodiario.ok.org.br/api',
+    docsUrl: 'https://queridodiario.ok.org.br/api/openapi.json',
+    method: 'API REST Oficial OpenAPI 3.1.0 (Open Knowledge Brasil — avisos de licitação em Diários Oficiais de 346 municípios NE, sem API Key, robô server-side)',
+    status: SOURCE_STATUS.ATIVA,
+    priority: 'P1',
+    uf: 'BR',
+    esfera: 'M',
+    scheduleCron: '0 10,15,20 * * *',
+    scheduleIntervalMinutes: 300,
+    isActive: true,
+    executionMode: 'server_only',
+    corsAllowed: true,
+    openApiUrl: 'https://queridodiario.ok.org.br/api/openapi.json',
+    termsCheckedAt: '2026-12-09T12:20:00Z',
+    termsNotes: 'Validado ao vivo em 09/12/2026 (OpenAPI 3.1.0 v0.19.0, 17 rotas, HTTP 200, 307ms, CORS *, sem API Key): cobre 346 municípios do Nordeste — preenchendo os 4 estados sem TCE aberto (AL 94, MA 37, SE 30, RN 9) além de BA (109), PE (27), CE (19), PB (18) e PI (3); 932 diários em dez/2026 para pregão + saneamento/ambiental com PDF oficial em data.queridodiario.ok.org.br. Filtra estritamente avisos de licitação e aplica higiene LGPD (omite CPF/e-mail).'
+  },
+  {
     id: 'source-portal-estadual-ma',
     slug: 'portal-estadual-ma',
     name: 'Portal Estadual de Compras — Maranhão (MA)',
@@ -948,7 +971,8 @@ export const VALIDATED_PUBLIC_SOURCE_IDS = Object.freeze([
   'source-tce-pe',
   'source-tce-ce',
   'source-tce-pi',
-  'source-tcm-ba'
+  'source-tcm-ba',
+  'source-querido-diario'
 ]);
 
 /**

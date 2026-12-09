@@ -52,6 +52,10 @@ import {
   TCM_BA_STRATEGIC_UNITS
 } from '../src/services/v2/adapters/tcmBaOfficialAdapter.js';
 import {
+  createQueridoDiarioOfficialAdapter,
+  QUERIDO_DIARIO_NORTHEAST_UFS
+} from '../src/services/v2/adapters/queridoDiarioOfficialAdapter.js';
+import {
   createComprasGovArpAdapter,
   createComprasGovContractsAdapter,
   createComprasGovPgcAdapter,
@@ -219,10 +223,12 @@ export async function runCloudSweep() {
   const includeTceCe = String(process.env.SWEEP_ENABLE_TCE_CE || 'true').toLowerCase() !== 'false';
   const includeTcePi = String(process.env.SWEEP_ENABLE_TCE_PI || 'true').toLowerCase() !== 'false';
   const includeTcmBa = String(process.env.SWEEP_ENABLE_TCM_BA || 'true').toLowerCase() !== 'false';
+  const includeQueridoDiario =
+    String(process.env.SWEEP_ENABLE_QUERIDO_DIARIO || 'true').toLowerCase() !== 'false';
   configureSupabaseFromEnv();
 
   console.log(
-    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, tcePi=${includeTcePi}, tcmBa=${includeTcmBa}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
+    `[Vellia Cloud Sweep V2] Iniciando varredura oficial server-side (dryRun=${dryRun}, dadosPb=${includeDadosPb}, tcePe=${includeTcePe}, tceCe=${includeTceCe}, tcePi=${includeTcePi}, tcmBa=${includeTcmBa}, queridoDiario=${includeQueridoDiario}, futureArp=${includeFutureArp}, futureContracts=${includeFutureContracts}, futurePca=${includeFuturePca})...`
   );
   const conn = await supabaseClient.testConnection();
   let supabaseOfflineDryRun = false;
@@ -244,10 +250,10 @@ export async function runCloudSweep() {
       emitGithubWarning('Supabase HTTP 402', conn.message);
       writeGithubStepSummary(
         buildQuotaBlockedSummary({
-          workflowLabel: 'Captura Automática Oficial 24/7 (7 APIs)',
+          workflowLabel: 'Captura Automática Oficial 24/7 (8 APIs)',
           message: conn.message,
           extraLines: [
-            '- APIs oficiais configuradas: PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI, TCM-BA'
+            '- APIs oficiais configuradas: PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI, TCM-BA, Querido Diário'
           ]
         })
       );
@@ -385,6 +391,11 @@ export async function runCloudSweep() {
       officialApiRead: 0,
       unitsChecked: 0,
       status: includeTcmBa ? 'OK' : 'SKIPPED'
+    },
+    queridoDiario: {
+      scanned: 0,
+      officialApiRead: 0,
+      status: includeQueridoDiario ? 'OK' : 'SKIPPED'
     },
     pncpPetrobrasFilter: { scanned: 0, status: 'OK' },
     futureArp: { scanned: 0, relevant: 0, pbScanned: 0, peScanned: 0, status: includeFutureArp ? 'OK' : 'SKIPPED' },
@@ -978,6 +989,56 @@ export async function runCloudSweep() {
     } catch (err) {
       sourceStats.tcmBa.status = `AVISO_OFICIAL: ${err.message}`;
       console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial TCM-BA:', err.message);
+    }
+  }
+
+  // 3B-5. API Oficial Querido Diário OpenAPI 3.1.0 (Diários Oficiais de 346 municípios NE, incl. AL/MA/SE/RN)
+  const queridoDiarioProvenanceCandidates = [];
+  if (includeQueridoDiario && isFeatureEnabled('v2DirectPublicAdapters')) {
+    try {
+      const qdAdapter = createQueridoDiarioOfficialAdapter();
+      let qdHealthy = true;
+      try {
+        const hc = await qdAdapter.healthCheck({ signal: AbortSignal.timeout(15000) });
+        if (!hc?.ok) {
+          qdHealthy = false;
+          sourceStats.queridoDiario.status = 'AVISO_OFICIAL: healthCheck_falhou';
+        }
+      } catch (hcErr) {
+        qdHealthy = false;
+        sourceStats.queridoDiario.status = `AVISO_OFICIAL: host_indisponivel (${hcErr.message})`;
+        console.warn('[Vellia Cloud Sweep V2] Querido Diário indisponível no pre-flight healthCheck:', hcErr.message);
+      }
+
+      if (qdHealthy) {
+        const res = await qdAdapter.discover(null, {
+          lookbackDays: Math.max(lookbackDays, 7),
+          size: 20,
+          targetStates: QUERIDO_DIARIO_NORTHEAST_UFS,
+          signal: AbortSignal.timeout(25000)
+        });
+        const items = Array.isArray(res?.items) ? res.items : [];
+        sourceStats.queridoDiario.officialApiRead += Number(res?.stats?.totalRead || items.length);
+        sourceStats.queridoDiario.scanned += items.length;
+        for (const item of items) {
+          const v2PreCheck = qualifyOpportunitySync(item);
+          const hasV2Match =
+            Array.isArray(v2PreCheck?.matchedCompanies) &&
+            v2PreCheck.matchedCompanies.length > 0 &&
+            Number(v2PreCheck?.primary?.score || 0) >= 40;
+          if (!hasV2Match) continue;
+          const enriched = OpportunityService.enrichOpportunity(
+            item,
+            'API Oficial Querido Diário (Diários Oficiais Municipais NE)'
+          );
+          if (enriched && ingestCandidate(enriched)) {
+            queridoDiarioProvenanceCandidates.push({ opp: enriched, raw: item });
+          }
+        }
+      }
+    } catch (err) {
+      sourceStats.queridoDiario.status = `AVISO_OFICIAL: ${err.message}`;
+      console.warn('[Vellia Cloud Sweep V2] Aviso na API oficial Querido Diário:', err.message);
     }
   }
 
@@ -1922,6 +1983,16 @@ export async function runCloudSweep() {
       });
       if (rec) provenanceRecords.push(rec);
     }
+    for (const entry of queridoDiarioProvenanceCandidates.slice(0, 60)) {
+      const rec = await buildOpportunitySourceRecord(entry.opp, 'source-querido-diario', {
+        externalId: entry.raw?.externalId || entry.opp.id,
+        officialUrl: entry.raw?.url || entry.opp.url,
+        publishedAt: entry.raw?.lastUpdated || entry.opp.publishDate,
+        fetchedAt: nowIso,
+        rawPayload: entry.raw?.rawPayload || entry.raw
+      });
+      if (rec) provenanceRecords.push(rec);
+    }
 
     const provResult = await recordOpportunityProvenance(provenanceRecords, { client: supabaseClient });
 
@@ -2224,6 +2295,33 @@ export async function runCloudSweep() {
       }).catch(() => { });
     }
 
+    if (includeQueridoDiario && sourceStats.queridoDiario.officialApiRead > 0) {
+      const qdRunRow = {
+        run_key: `querido-diario:${startedAt}`,
+        source_id: 'source-querido-diario',
+        trigger_type: 'scheduled',
+        started_at: new Date(startedAt).toISOString(),
+        finished_at: new Date().toISOString(),
+        duration_ms: Date.now() - startedAt,
+        status: sourceStats.queridoDiario.status === 'OK' ? 'success' : 'partial',
+        total_read: sourceStats.queridoDiario.officialApiRead,
+        new_count: queridoDiarioProvenanceCandidates.length,
+        updated_count: 0,
+        duplicate_count: 0,
+        rejected_count: 0,
+        error_code: null,
+        error_message: sourceStats.queridoDiario.status === 'OK' ? null : sourceStats.queridoDiario.status,
+        warnings: [],
+        metadata: { scopeKey: 'cloud_sweep_querido_diario_ne' }
+      };
+      await postOptionalV2Table('source_runs', [qdRunRow], { onConflict: 'run_key' }).catch(() => { });
+      await fetch(`${supabaseClient.config.url}/rest/v1/sources?id=eq.source-querido-diario`, {
+        method: 'PATCH',
+        headers: supabaseClient.getHeaders({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({ last_success_at: nowIso, last_error_message: null })
+      }).catch(() => { });
+    }
+
     const runPayload = {
       run_key: `cloud-sweep:${startedAt}`,
       source_id: 'source-pncp',
@@ -2239,6 +2337,7 @@ export async function runCloudSweep() {
         sourceStats.tcePe.scanned +
         sourceStats.tcePi.scanned +
         sourceStats.tcmBa.scanned +
+        sourceStats.queridoDiario.scanned +
         sourceStats.pncpPetrobrasFilter.scanned,
       new_count: newAdded,
       updated_count: updatedExisting,

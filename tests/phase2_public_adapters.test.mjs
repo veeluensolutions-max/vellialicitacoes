@@ -95,7 +95,7 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   const seedB = buildIdempotentCatalogSeed({ allToValidate: true });
 
   assert.deepEqual(seedA, seedB, 'Seed deve ser 100% determinístico e idempotente');
-  assert.equal(seedA.sources.length, 36);
+  assert.equal(seedA.sources.length, 37);
   assert.equal(seedA.buyers.length, 74);
   assert.equal(
     seedA.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA || s.isActive).length,
@@ -104,13 +104,14 @@ test('Seed idempotente: modo allToValidate coloca todas as fontes em a_validar/m
   assert.ok(seedA.buyerSources.every((link) => link.verified === false));
 });
 
-test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI e TCM-BA ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
+test('Seed idempotente pós-auditoria: apenas PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI, TCM-BA e Querido Diário ativas; 28 manuais, Bionexo pausada e 0 a_validar', () => {
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
   const active = seed.sources.filter((s) => s.status === SOURCE_STATUS.ATIVA).map((s) => s.id).sort();
   assert.deepEqual(active, [
     'source-comprasgov',
     'source-pncp',
     'source-portal-estadual-pb',
+    'source-querido-diario',
     'source-tce-ce',
     'source-tce-pe',
     'source-tce-pi',
@@ -1170,4 +1171,91 @@ test('TCM-BA (Portal TCM OpenAPI 3.1): contrato V2, limpeza HTML/CSS em dsObjeto
   assert.equal(matchesSourceFilter('TCM-BA', 'source-tcm-ba'), true);
   assert.equal(matchesSourceFilter('API Oficial TCM-BA (Portal TCM OpenAPI 3.1)', 'source-tcm-ba'), true);
   assert.equal(matchesSourceFilter('PNCP', 'source-tcm-ba'), false);
+});
+
+test('Querido Diário (OpenAPI 3.1): contrato V2, filtro de aviso de licitação NE, rejeição de portaria/fora NE, higiene LGPD e valor explícito vs não informado', async () => {
+  const {
+    createQueridoDiarioOfficialAdapter,
+    sanitizeQueridoDiarioExcerpt
+  } = await import('../src/services/v2/adapters/queridoDiarioOfficialAdapter.js');
+
+  assert.equal(
+    sanitizeQueridoDiarioExcerpt('<b>Pregão</b> CPF 123.456.789-00 contato@pref.gov.br'),
+    'Pregão CPF [CPF OMITIDO] [EMAIL OMITIDO]'
+  );
+
+  const mockFetch = async (url) => {
+    if (String(url).includes('/openapi.json')) {
+      return { ok: true, status: 200, headers: new Headers(), json: async () => ({ openapi: '3.1.0', paths: { '/gazettes': {} } }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        total_gazettes: 3,
+        gazettes: [
+          {
+            territory_id: '2704302',
+            territory_name: 'Maceió',
+            state_code: 'AL',
+            date: '2026-12-08',
+            edition: '7012',
+            url: 'https://data.queridodiario.ok.org.br/2704302/2026-12-08/abc123.pdf',
+            excerpts: [
+              '<b>AVISO DE LICITAÇÃO</b> Pregão Eletrônico nº 45/2026 — Contratação de operação de estação de tratamento de esgoto e resíduos sólidos. Valor estimado R$ 480.000,00. Pregoeiro CPF 111.222.333-44.'
+            ]
+          },
+          {
+            territory_id: '2111300',
+            territory_name: 'São Luís',
+            state_code: 'MA',
+            date: '2026-12-08',
+            edition: '551',
+            url: 'https://data.queridodiario.ok.org.br/2111300/2026-12-08/def456.pdf',
+            excerpts: [
+              'DECRETO MUNICIPAL nº 10/2026 — Nomeia comissão interna de avaliação ambiental sem processo licitatório.'
+            ]
+          },
+          {
+            territory_id: '3550308',
+            territory_name: 'São Paulo',
+            state_code: 'SP',
+            date: '2026-12-08',
+            edition: '99',
+            url: 'https://data.queridodiario.ok.org.br/3550308/2026-12-08/sp999.pdf',
+            excerpts: [
+              'AVISO DE LICITAÇÃO Pregão Eletrônico nº 12/2026 — Serviços de saneamento básico.'
+            ]
+          }
+        ]
+      })
+    };
+  };
+
+  const adapter = createQueridoDiarioOfficialAdapter({ fetchImpl: mockFetch });
+  const contract = validateAdapterContract(adapter);
+  assert.equal(contract.valid, true, `Contrato V2 Querido Diário inválido: ${contract.errors?.join('; ')}`);
+
+  const hc = await adapter.healthCheck();
+  assert.equal(hc.ok, true);
+
+  const res = await adapter.discover(null, { now: new Date('2026-12-09T12:00:00Z') });
+  assert.equal(res.items.length, 1, 'Deve aceitar apenas aviso de licitação em estado NE (AL), descartando decreto (MA) e fora NE (SP)');
+  assert.equal(res.stats.rejectedCount, 2);
+
+  const item = res.items[0];
+  assert.equal(item.sourceId, 'source-querido-diario');
+  assert.equal(item.state, 'AL');
+  assert.equal(item.city, 'Maceió');
+  assert.equal(item.number, '45/2026');
+  assert.equal(item.valueStatus, VALUE_STATUS.ESTIMADO);
+  assert.equal(item.estimatedValueNumeric, 480000);
+  assert.equal(item.isSaneamento, true);
+  assert.equal(item.object.includes('111.222.333-44'), false, 'CPF deve ser omitido por LGPD');
+  assert.ok(item.url.startsWith('https://data.queridodiario.ok.org.br/'));
+
+  assert.equal(matchesSourceFilter('Querido Diário', 'source-querido-diario'), true);
+  assert.equal(matchesSourceFilter('API Oficial Querido Diário (Diários Oficiais Municipais NE)', 'source-querido-diario'), true);
+  assert.equal(matchesSourceFilter('PNCP', 'source-querido-diario'), false);
 });

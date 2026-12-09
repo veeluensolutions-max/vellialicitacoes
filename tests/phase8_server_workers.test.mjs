@@ -254,7 +254,7 @@ test('Supabase Quota Guard (HTTP 402): detecta bloqueio de cota sem mascarar err
   }
 });
 
-test('Workflows agendados: saída graciosa em HTTP 402 e morning-digest.yml alinhado às 7 APIs oficiais', () => {
+test('Workflows agendados: saída graciosa em HTTP 402 e morning-digest.yml alinhado às 8 APIs oficiais', () => {
   const sweepSrc = fs.readFileSync(path.join(ROOT, 'scripts/cloud-sweep-sync.mjs'), 'utf8');
   const digestSrc = fs.readFileSync(path.join(ROOT, 'scripts/morning-digest-dispatch.mjs'), 'utf8');
   assert.ok(sweepSrc.includes('SKIPPED_SUPABASE_QUOTA') && sweepSrc.includes('isSupabaseQuotaBlocked'));
@@ -263,6 +263,7 @@ test('Workflows agendados: saída graciosa em HTTP 402 e morning-digest.yml alin
   const morningWf = fs.readFileSync(path.join(ROOT, '.github/workflows/morning-digest.yml'), 'utf8');
   assert.ok(morningWf.includes('SWEEP_ENABLE_TCM_BA'));
   assert.ok(morningWf.includes('SWEEP_ENABLE_TCE_PI'));
+  assert.ok(morningWf.includes('SWEEP_ENABLE_QUERIDO_DIARIO'));
   for (const wf of ['cloud-sync-portals.yml', 'morning-digest.yml']) {
     const content = fs.readFileSync(path.join(ROOT, '.github/workflows', wf), 'utf8');
     assert.equal(content.includes('sb_secret_'), false, `${wf} não deve conter sb_secret_`);

@@ -44,6 +44,10 @@ on:
         description: 'Consultar API oficial TCM-BA Portal TCM — editais municipais BA (true/false)'
         required: false
         default: 'true'
+      include_querido_diario:
+        description: 'Consultar API oficial Querido Diário — Diários Oficiais de 346 municípios NE (true/false)'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -54,7 +58,7 @@ concurrency:
 
 jobs:
   sync-portals-supabase:
-    name: Varredura Oficial V2 (PNCP + Compras.gov.br + PB + TCE-PE + TCE-CE + TCE-PI + TCM-BA) -> Supabase
+    name: Varredura Oficial V2 (PNCP + Compras.gov.br + PB + TCE-PE + TCE-CE + TCE-PI + TCM-BA + Querido Diário) -> Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -80,6 +84,7 @@ jobs:
           SWEEP_ENABLE_TCE_CE: ${{ inputs.include_tce_ce || 'true' }}
           SWEEP_ENABLE_TCE_PI: ${{ inputs.include_tce_pi || 'true' }}
           SWEEP_ENABLE_TCM_BA: ${{ inputs.include_tcm_ba || 'true' }}
+          SWEEP_ENABLE_QUERIDO_DIARIO: ${{ inputs.include_querido_diario || 'true' }}
           SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud

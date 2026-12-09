@@ -51,13 +51,14 @@ import { BuyerCatalogService } from '../src/services/v2/buyerCatalogService.js';
 // 1. INTEGRIDADE DO CATÁLOGO V2 (HONESTIDADE TÉCNICA & SEPARAÇÃO FONTE x COMPRADOR)
 // ============================================================================
 
-test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI e TCM-BA) estão ativas; nenhum candidato é marcado ativo', () => {
+test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI, TCM-BA e Querido Diário) estão ativas; nenhum candidato é marcado ativo', () => {
   const activeSources = CANONICAL_V2_SOURCES.filter((s) => s.status === SOURCE_STATUS.ATIVA);
   const activeIds = activeSources.map((s) => s.id).sort();
   assert.deepEqual(activeIds, [
     'source-comprasgov',
     'source-pncp',
     'source-portal-estadual-pb',
+    'source-querido-diario',
     'source-tce-ce',
     'source-tce-pe',
     'source-tce-pi',
@@ -74,9 +75,10 @@ test('Catálogo V2: somente fontes oficialmente validadas (PNCP, Compras.gov.br,
       s.id !== 'source-tce-pe' &&
       s.id !== 'source-tce-ce' &&
       s.id !== 'source-tce-pi' &&
-      s.id !== 'source-tcm-ba'
+      s.id !== 'source-tcm-ba' &&
+      s.id !== 'source-querido-diario'
   );
-  assert.equal(CANONICAL_V2_SOURCES.length, 36);
+  assert.equal(CANONICAL_V2_SOURCES.length, 37);
   assert.equal(nonValidated.length, 29);
   for (const cand of nonValidated) {
     assert.notEqual(cand.status, SOURCE_STATUS.ATIVA, `Candidato não validado não pode ser ativo: ${cand.id}`);
@@ -527,11 +529,11 @@ test('Regressão: Regra de descarte em OpportunityRepository preserva decisões 
   assert.equal(OpportunityRepository.isDiscardedItem({ status: 'Nova', decision: null }), false);
 });
 
-test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A validar 4 / sem TCE-PI e TCM-BA) para catálogo auditado (7 ativas, 0 a_validar, 28 manuais, 1 pausada) preservando override manual', () => {
+test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A validar 4 / sem TCE-PI, TCM-BA e Querido Diário) para catálogo auditado (8 ativas, 0 a_validar, 28 manuais, 1 pausada) preservando override manual', () => {
   const svc = new SourceCatalogService();
-  // Simula cache antigo pré-Onda 3/4 (ainda sem source-tce-pi e source-tcm-ba)
+  // Simula cache antigo pré-Onda 3/4/5 (ainda sem source-tce-pi, source-tcm-ba e source-querido-diario)
   const staleCache = CANONICAL_V2_SOURCES.filter(
-    (s) => !['source-tce-pi', 'source-tcm-ba'].includes(s.id)
+    (s) => !['source-tce-pi', 'source-tcm-ba', 'source-querido-diario'].includes(s.id)
   ).map((s) => {
     if (s.id === 'source-portal-estadual-pb') {
       // Simula navegador que já tinha promovido status/termsCheckedAt mas manteve sourceType antigo ('public_portal')
@@ -581,18 +583,20 @@ test('Migração localStorage Fontes V2: promove cache antigo (Ativos 4 / A vali
   assert.equal(byId.get('source-tce-pi').isActive, true);
   assert.equal(byId.get('source-tcm-ba').status, SOURCE_STATUS.ATIVA, 'Nova fonte oficial TCM-BA deve ser adicionada automaticamente como ativa');
   assert.equal(byId.get('source-tcm-ba').isActive, true);
+  assert.equal(byId.get('source-querido-diario').status, SOURCE_STATUS.ATIVA, 'Nova fonte oficial Querido Diário deve ser adicionada automaticamente como ativa');
+  assert.equal(byId.get('source-querido-diario').isActive, true);
   assert.equal(byId.get('source-nimbi').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
   assert.equal(byId.get('source-websupply').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
   assert.equal(byId.get('source-oracle-supplier').status, SOURCE_STATUS.DISPONIVEL_MANUALMENTE);
   assert.equal(byId.get('source-bionexo').status, SOURCE_STATUS.PAUSADA);
   assert.equal(byId.get('source-ariba').status, SOURCE_STATUS.PAUSADA, 'Override manual posterior à auditoria deve ser preservado');
 
-  // Em cache antigo sem overrides manuais, contadores fecham exatamente em 7 / 0 / 28 / 1
+  // Em cache antigo sem overrides manuais, contadores fecham exatamente em 8 / 0 / 28 / 1
   const cleanStale = staleCache.filter((s) => s.id !== 'source-ariba');
   svc.sources = svc.mergeWithCanonicalSeed(cleanStale);
   const cov = svc.getCoverageMetrics();
-  assert.equal(cov.total, 36);
-  assert.equal(cov.active, 7);
+  assert.equal(cov.total, 37);
+  assert.equal(cov.active, 8);
   assert.equal(cov.toValidate, 0);
   assert.equal(cov.manual, 28);
   assert.equal(cov.paused, 1);
