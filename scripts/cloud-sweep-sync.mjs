@@ -1011,8 +1011,9 @@ export async function runCloudSweep() {
       }
 
       if (qdHealthy) {
+        const qdLookbackDays = Math.max(Number(process.env.SWEEP_LOOKBACK_DAYS) || 3, 7);
         const res = await qdAdapter.discover(null, {
-          lookbackDays: Math.max(lookbackDays, 7),
+          lookbackDays: qdLookbackDays,
           size: 20,
           targetStates: QUERIDO_DIARIO_NORTHEAST_UFS,
           signal: AbortSignal.timeout(25000)
