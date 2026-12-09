@@ -75,6 +75,12 @@ import {
 } from '../src/services/v2/publicIngestionPipeline.js';
 import { qualifyOpportunitySync } from '../src/services/v2/qualificationEngineV2.js';
 import { redactSecretsFromObject } from '../src/services/v2/securityGuardService.js';
+import {
+  isSupabaseQuotaBlocked,
+  writeGithubStepSummary,
+  buildQuotaBlockedSummary,
+  emitGithubWarning
+} from './lib/supabaseQuotaGuard.mjs';
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || supabaseClient.config?.url;
@@ -228,6 +234,31 @@ export async function runCloudSweep() {
         conn.message +
         '). Prosseguindo com simulação das APIs oficiais sem base prévia.'
       );
+    } else if (
+      isSupabaseQuotaBlocked(conn) &&
+      String(process.env.SWEEP_FAIL_ON_SUPABASE_QUOTA || '').toLowerCase() !== 'true'
+    ) {
+      console.warn(
+        '[Vellia Cloud Sweep V2] Supabase bloqueado por cota (HTTP 402). Varredura adiada sem gravação para evitar falhas recorrentes.'
+      );
+      emitGithubWarning('Supabase HTTP 402', conn.message);
+      writeGithubStepSummary(
+        buildQuotaBlockedSummary({
+          workflowLabel: 'Captura Automática Oficial 24/7 (7 APIs)',
+          message: conn.message,
+          extraLines: [
+            '- APIs oficiais configuradas: PNCP, Compras.gov.br, Dados Abertos PB, TCE-PE, TCE-CE, TCE-PI, TCM-BA'
+          ]
+        })
+      );
+      const out = {
+        status: 'SKIPPED_SUPABASE_QUOTA',
+        supabaseStatus: conn.status || 402,
+        message: conn.message,
+        durationSec: Number(((Date.now() - startedAt) / 1000).toFixed(2))
+      };
+      console.log(JSON.stringify(out, null, 2));
+      return out;
     } else {
       console.error('[Vellia Cloud Sweep V2] Falha ao conectar no Supabase:', conn.message);
       process.exit(1);

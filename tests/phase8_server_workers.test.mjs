@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +18,11 @@ import {
   createConsecutiveFailureBreaker
 } from '../scripts/cloud-sweep-sync.mjs';
 import { sendViaWebhook } from '../scripts/morning-digest-dispatch.mjs';
+import {
+  isSupabaseQuotaBlocked,
+  writeGithubStepSummary,
+  buildQuotaBlockedSummary
+} from '../scripts/lib/supabaseQuotaGuard.mjs';
 import { PncpService } from '../src/services/pncp/pncpService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -214,5 +220,51 @@ test('Cloud Sweep V2: createConsecutiveFailureBreaker abre no limite, reseta em 
   for (const wf of ['cloud-sync-portals.yml', 'morning-digest.yml']) {
     const content = fs.readFileSync(path.join(ROOT, '.github/workflows', wf), 'utf8');
     assert.ok(content.includes('timeout-minutes: 15'), `${wf} deve configurar timeout-minutes: 15`);
+  }
+});
+
+test('Supabase Quota Guard (HTTP 402): detecta bloqueio de cota sem mascarar erros reais e grava GITHUB_STEP_SUMMARY', () => {
+  assert.equal(isSupabaseQuotaBlocked({ success: false, status: 402, message: 'x' }), true);
+  assert.equal(isSupabaseQuotaBlocked({ message: 'Service restricted: exceed_egress_quota' }), true);
+  assert.equal(isSupabaseQuotaBlocked({ status: 500, message: 'Falha HTTP (500): boom' }), false);
+  assert.equal(isSupabaseQuotaBlocked({ message: 'Erro de rede ou CORS: fetch failed' }), false);
+  assert.equal(isSupabaseQuotaBlocked(null), false);
+
+  const prevSummary = process.env.GITHUB_STEP_SUMMARY;
+  const tmpFile = path.join(os.tmpdir(), `vellia_summary_test_${Date.now()}.md`);
+  try {
+    delete process.env.GITHUB_STEP_SUMMARY;
+    assert.equal(writeGithubStepSummary('sem destino'), false);
+
+    process.env.GITHUB_STEP_SUMMARY = tmpFile;
+    const md = buildQuotaBlockedSummary({
+      workflowLabel: 'Teste Workflow',
+      message: 'Falha HTTP (402): exceed_egress_quota'
+    });
+    assert.equal(writeGithubStepSummary(md), true);
+    const written = fs.readFileSync(tmpFile, 'utf8');
+    assert.ok(written.includes('HTTP 402'));
+    assert.ok(written.includes('settings/billing/usage'));
+  } finally {
+    if (prevSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = prevSummary;
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch {}
+  }
+});
+
+test('Workflows agendados: saída graciosa em HTTP 402 e morning-digest.yml alinhado às 7 APIs oficiais', () => {
+  const sweepSrc = fs.readFileSync(path.join(ROOT, 'scripts/cloud-sweep-sync.mjs'), 'utf8');
+  const digestSrc = fs.readFileSync(path.join(ROOT, 'scripts/morning-digest-dispatch.mjs'), 'utf8');
+  assert.ok(sweepSrc.includes('SKIPPED_SUPABASE_QUOTA') && sweepSrc.includes('isSupabaseQuotaBlocked'));
+  assert.ok(digestSrc.includes('SKIPPED_SUPABASE_QUOTA') && digestSrc.includes('isSupabaseQuotaBlocked'));
+
+  const morningWf = fs.readFileSync(path.join(ROOT, '.github/workflows/morning-digest.yml'), 'utf8');
+  assert.ok(morningWf.includes('SWEEP_ENABLE_TCM_BA'));
+  assert.ok(morningWf.includes('SWEEP_ENABLE_TCE_PI'));
+  for (const wf of ['cloud-sync-portals.yml', 'morning-digest.yml']) {
+    const content = fs.readFileSync(path.join(ROOT, '.github/workflows', wf), 'utf8');
+    assert.equal(content.includes('sb_secret_'), false, `${wf} não deve conter sb_secret_`);
   }
 });

@@ -19,6 +19,12 @@ import {
   validateExternalOfficialUrl,
   redactSecretsFromObject
 } from '../src/services/v2/securityGuardService.js';
+import {
+  isSupabaseQuotaBlocked,
+  writeGithubStepSummary,
+  buildQuotaBlockedSummary,
+  emitGithubWarning
+} from './lib/supabaseQuotaGuard.mjs';
 
 function configureSupabaseFromEnv() {
   const envUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || supabaseClient.config?.url;
@@ -162,6 +168,29 @@ export async function runMorningDigest() {
   configureSupabaseFromEnv();
 
   console.log(`[Vellia Morning Digest V2] Iniciando geração do resumo matinal (dryRun=${dryRun}, scope=${companyScope})...`);
+  const conn = await supabaseClient.testConnection();
+  if (
+    !conn.success &&
+    isSupabaseQuotaBlocked(conn) &&
+    String(process.env.DIGEST_FAIL_ON_SUPABASE_QUOTA || '').toLowerCase() !== 'true'
+  ) {
+    console.warn('[Vellia Morning Digest V2] Supabase bloqueado por cota (HTTP 402). Resumo matinal adiado sem disparar mensagens.');
+    emitGithubWarning('Supabase HTTP 402', conn.message);
+    writeGithubStepSummary(
+      buildQuotaBlockedSummary({
+        workflowLabel: 'Resumo Matinal & Alertas (07h30)',
+        message: conn.message
+      })
+    );
+    const out = {
+      status: dryRun ? 'DRY_RUN_SKIPPED_SUPABASE_QUOTA' : 'SKIPPED_SUPABASE_QUOTA',
+      supabaseStatus: conn.status || 402,
+      message: conn.message
+    };
+    console.log(JSON.stringify(out, null, 2));
+    return out;
+  }
+
   const [allOpps, vaultDocs, v2Sources, v2Runs, v2Pcas, v2Contracts, v2Atas, v2Pipeline] = await Promise.all([
     supabaseClient.fetchOpportunities(500),
     supabaseClient.fetchDocumentVault().catch(() => []),
