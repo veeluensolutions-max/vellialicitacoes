@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/rest/v1/:table",
+      "destination": "/api/rest/v1/:table"
+    },
+    {
+      "source": "/((?!api/|rest/|assets/|.*\\..*).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

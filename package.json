@@ -21,7 +21,10 @@
     "digest:send": "node scripts/morning-digest-dispatch.mjs"
   },
   "dependencies": {
+    "@neon/config": "^1.14.18",
+    "@neon/env": "^2.1.21",
     "lucide-react": "^1.52.0",
+    "pg": "^8.23.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
