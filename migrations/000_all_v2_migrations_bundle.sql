@@ -1,5 +1,5 @@
 -- ============================================================================
--- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001–011 + 013–015)
+-- VELLIA LICITAÇÕES V2 — PACOTE SQL CONSOLIDADO ÚNICO (MIGRAÇÕES 001–011 + 013–016)
 -- Nota: Migração 012 (cutover Auth/RBAC) permanece propositalmente separada
 --       para execução pós-provisionamento de usuários em auth.users.
 -- Empresas: Excelência Ambiental & Veeluen Solutions
@@ -17,7 +17,7 @@
 BEGIN;
 
 -- ############################################################################
--- PARTE 1/14 — 001_v2_foundation.sql
+-- PARTE 1/15 — 001_v2_foundation.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 001: FUNDAÇÃO (CATÁLOGO, COMPRADORES E PROVENIÊNCIA)
@@ -503,7 +503,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object OR undefined_object THEN NULL; END $$;
 
 -- ############################################################################
--- PARTE 2/14 — 002_v2_validated_public_sources.sql
+-- PARTE 2/15 — 002_v2_validated_public_sources.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 002: FONTES PÚBLICAS VALIDADAS & CURSORES (FASE 2)
@@ -600,7 +600,7 @@ CREATE POLICY "vellia_source_cursors_rw"
   ON public.source_cursors FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 3/14 — 003_v2_qualification_taxonomy.sql
+-- PARTE 3/15 — 003_v2_qualification_taxonomy.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 003: TAXONOMIA, QUALIFICAÇÃO E REVISÃO (FASE 3)
@@ -837,7 +837,7 @@ DROP POLICY IF EXISTS "vellia_merge_suggestions_rw" ON public.merge_suggestions;
 CREATE POLICY "vellia_merge_suggestions_rw" ON public.merge_suggestions FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 4/14 — 004_v2_future_radar.sql
+-- PARTE 4/15 — 004_v2_future_radar.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 004: RADAR DE CONTRATAÇÕES FUTURAS (FASE 4)
@@ -1043,7 +1043,7 @@ DROP POLICY IF EXISTS "vellia_future_signals_all" ON public.future_commercial_si
 CREATE POLICY "vellia_future_signals_all" ON public.future_commercial_signals FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 5/14 — 005_v2_private_procurement.sql
+-- PARTE 5/15 — 005_v2_private_procurement.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 005: COMPRAS PRIVADAS, HOMOLOGAÇÃO E CONVITES (FASE 5)
@@ -1211,7 +1211,7 @@ DROP POLICY IF EXISTS "vellia_private_invites_all" ON public.private_invitations
 CREATE POLICY "vellia_private_invites_all" ON public.private_invitations FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 6/14 — 006_v2_commercial_pipeline.sql
+-- PARTE 6/15 — 006_v2_commercial_pipeline.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 006: FUNIL COMERCIAL, INDICADORES E ALERTAS (FASE 6)
@@ -1389,7 +1389,7 @@ DROP POLICY IF EXISTS "vellia_v2_alert_preferences_all" ON public.v2_alert_prefe
 CREATE POLICY "vellia_v2_alert_preferences_all" ON public.v2_alert_preferences FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- ############################################################################
--- PARTE 7/14 — 007_v2_security_rls_hardening.sql
+-- PARTE 7/15 — 007_v2_security_rls_hardening.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 007: HARDENING AUTH/RLS, RBAC E RETENÇÃO LGPD (FASE 7)
@@ -1686,7 +1686,7 @@ DROP POLICY IF EXISTS "vellia_retention_read_all" ON public.data_retention_polic
 CREATE POLICY "vellia_retention_read_all" ON public.data_retention_policies FOR SELECT TO anon, authenticated USING (true);
 
 -- ############################################################################
--- PARTE 8/14 — 008_v2_wave1_source_evidence.sql
+-- PARTE 8/15 — 008_v2_wave1_source_evidence.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 008: EVIDÊNCIAS DE AUDITORIA DA 1ª ONDA
@@ -1773,7 +1773,7 @@ UPDATE public.buyers SET
 WHERE id = 'buyer-brk';
 
 -- ############################################################################
--- PARTE 9/14 — 009_v2_phase1_catalog_expansion.sql
+-- PARTE 9/15 — 009_v2_phase1_catalog_expansion.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 009: EXPANSÃO DO CATÁLOGO FASE 1
@@ -1926,7 +1926,7 @@ INSERT INTO public.buyer_sources (buyer_id, source_id, relation_type, verified) 
 ON CONFLICT (buyer_id, source_id) DO NOTHING;
 
 -- ############################################################################
--- PARTE 10/14 — 010_v2_wave2_source_evidence.sql
+-- PARTE 10/15 — 010_v2_wave2_source_evidence.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 010: EVIDÊNCIAS OFICIAIS DA 2ª ONDA & NORDESTE (FASE 2)
@@ -2075,7 +2075,7 @@ UPDATE public.sources SET
 WHERE id = 'source-portal-estadual-ma';
 
 -- ############################################################################
--- PARTE 11/14 — 011_v2_phase5_private_procurement_enhancements.sql
+-- PARTE 11/15 — 011_v2_phase5_private_procurement_enhancements.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 011: FASE 5 COMPRAS PRIVADAS & HOMOLOGAÇÃO POR EMPRESA
@@ -2178,7 +2178,7 @@ INSERT INTO public.private_target_accounts (
 ON CONFLICT (id) DO NOTHING;
 
 -- ############################################################################
--- PARTE 12/14 — 013_v2_wave3_official_sources_and_b2b_audit.sql
+-- PARTE 12/15 — 013_v2_wave3_official_sources_and_b2b_audit.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 013: ONDA 3 OFICIAL (PB/TCE-PE/TCE-CE/TCE-PI)
@@ -2581,7 +2581,7 @@ UPDATE public.buyers SET official_url = 'https://www.usinaserragrande.com.br/'
   WHERE id = 'buyer-trapiche' AND COALESCE(official_url, '') = '';
 
 -- ############################################################################
--- PARTE 13/14 — 014_v2_wave4_tcm_ba_official_source.sql
+-- PARTE 13/15 — 014_v2_wave4_tcm_ba_official_source.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 014: ONDA 4 OFICIAL — TCM-BA PORTAL TCM
@@ -2642,7 +2642,7 @@ ON CONFLICT (id) DO UPDATE SET
   metadata = COALESCE(public.sources.metadata, '{}'::jsonb) || EXCLUDED.metadata;
 
 -- ############################################################################
--- PARTE 14/14 — 015_v2_wave5_querido_diario_official_source.sql
+-- PARTE 14/15 — 015_v2_wave5_querido_diario_official_source.sql
 -- ############################################################################
 -- ============================================================================
 -- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 015: ONDA 5 OFICIAL — QUERIDO DIÁRIO (OPENAPI 3.1.0)
@@ -2702,6 +2702,141 @@ ON CONFLICT (id) DO UPDATE SET
   terms_notes = EXCLUDED.terms_notes,
   is_active = EXCLUDED.is_active,
   metadata = COALESCE(public.sources.metadata, '{}'::jsonb) || EXCLUDED.metadata;
+
+-- ############################################################################
+-- PARTE 15/15 — 016_v2_free_tier_optimization.sql
+-- ############################################################################
+-- ============================================================================
+-- VELLIA LICITAÇÕES V2 — MIGRAÇÃO 016: OTIMIZAÇÃO FREE-TIER SUPABASE
+-- (REDUÇÃO DRÁSTICA DE EGRESS, LOG INGESTION E REALTIME MESSAGES)
+--
+-- Objetivo: Garantir operação sustentável dentro do Plano Gratuito do Supabase
+--   - Egress <= 5 GB/mês  |  Log Ingestion <= 1 GB/mês
+--   - Realtime <= 2M msgs |  Database Size <= 500 MB
+--
+-- O que faz (100% idempotente, aditivo e seguro):
+--   1. Remove tabelas pesadas/de carga em lote (opportunities, document_vault,
+--      connected_portals, access_users) da publicação supabase_realtime,
+--      mantendo Realtime apenas para o chat (internal_chat_messages).
+--   2. Zera raw_payload JSONB redundante em opportunities e opportunity_sources
+--      (preservando raw_payload_hash SHA-256, official_url e campos estruturados).
+--   3. Cria índice parcial leve para listagem de editais ativos (is_expired = false).
+--   4. Cria função segura public.vellia_free_tier_maintenance() com search_path=''
+--      para limpeza periódica de retenção (audit_logs > 30d, source_runs > 15d,
+--      v2_alerts lidos > 30d e compactação de raw_payload JSONB sem apagar editais),
+--      restrita a service_role.
+--
+-- Rollback correspondente: migrations/rollback/016_v2_free_tier_optimization_down.sql
+-- ============================================================================
+
+-- 1) Retirar tabelas pesadas / de bulk upsert da publicação supabase_realtime
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['opportunities', 'document_vault', 'connected_portals', 'access_users']
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime DROP TABLE public.%I', tbl);
+    EXCEPTION
+      WHEN undefined_object OR undefined_table OR object_not_in_prerequisite_state THEN
+        NULL;
+    END;
+  END LOOP;
+END $$;
+
+-- 2) Limpar raw_payload JSONB redundante (evita trafegar e armazenar payloads brutos obesos)
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'opportunities' AND column_name = 'raw_payload'
+  ) THEN
+    UPDATE public.opportunities SET raw_payload = NULL WHERE raw_payload IS NOT NULL;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'opportunity_sources' AND column_name = 'raw_payload'
+  ) THEN
+    UPDATE public.opportunity_sources SET raw_payload = '{}'::jsonb WHERE raw_payload IS NOT NULL AND raw_payload <> '{}'::jsonb;
+  END IF;
+END $$;
+
+-- 3) Índice parcial para acelerar GET /opportunities?is_expired=eq.false&order=last_updated.desc
+CREATE INDEX IF NOT EXISTS idx_opportunities_active_last_updated
+  ON public.opportunities (last_updated DESC)
+  WHERE is_expired = false;
+
+-- 4) Rotina idempotente de manutenção e retenção Free-Tier (restrita a service_role / postgres)
+CREATE OR REPLACE FUNCTION public.vellia_free_tier_maintenance(
+  p_audit_days INTEGER DEFAULT 30,
+  p_runs_days INTEGER DEFAULT 15,
+  p_alerts_days INTEGER DEFAULT 30,
+  p_archived_opp_days INTEGER DEFAULT 60
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_deleted_audit INTEGER := 0;
+  v_deleted_runs INTEGER := 0;
+  v_deleted_alerts INTEGER := 0;
+  v_deleted_opps INTEGER := 0;
+  v_safe_audit_days INTEGER := GREATEST(7, COALESCE(p_audit_days, 30));
+  v_safe_runs_days INTEGER := GREATEST(7, COALESCE(p_runs_days, 15));
+  v_safe_alerts_days INTEGER := GREATEST(7, COALESCE(p_alerts_days, 30));
+  v_safe_opp_days INTEGER := GREATEST(30, COALESCE(p_archived_opp_days, 60));
+BEGIN
+  -- Limpa logs de auditoria antigos (preservando mensagens de chat se usadas em fallback)
+  IF to_regclass('public.audit_logs') IS NOT NULL THEN
+    DELETE FROM public.audit_logs
+    WHERE COALESCE(module, '') <> 'INTERNAL_CHAT'
+      AND timestamp < NOW() - make_interval(days => v_safe_audit_days);
+    GET DIAGNOSTICS v_deleted_audit = ROW_COUNT;
+  END IF;
+
+  -- Limpa histórico antigo de execuções de robôs
+  IF to_regclass('public.source_runs') IS NOT NULL THEN
+    DELETE FROM public.source_runs
+    WHERE started_at < NOW() - make_interval(days => v_safe_runs_days);
+    GET DIAGNOSTICS v_deleted_runs = ROW_COUNT;
+  END IF;
+
+  -- Limpa alertas V2 já lidos/dispensados antigos
+  IF to_regclass('public.v2_alerts') IS NOT NULL THEN
+    DELETE FROM public.v2_alerts
+    WHERE status IN ('read', 'dismissed')
+      AND sent_at < NOW() - make_interval(days => v_safe_alerts_days);
+    GET DIAGNOSTICS v_deleted_alerts = ROW_COUNT;
+  END IF;
+
+  -- Compacta raw_payload JSONB residual sem apagar nenhum edital legado
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'opportunities' AND column_name = 'raw_payload'
+  ) THEN
+    UPDATE public.opportunities
+    SET raw_payload = NULL
+    WHERE raw_payload IS NOT NULL
+      AND COALESCE(archived_at, last_updated, NOW()) < NOW() - make_interval(days => v_safe_opp_days);
+    GET DIAGNOSTICS v_deleted_opps = ROW_COUNT;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'executed_at', NOW(),
+    'deleted_audit_logs', v_deleted_audit,
+    'deleted_source_runs', v_deleted_runs,
+    'deleted_v2_alerts', v_deleted_alerts,
+    'compacted_opportunities_payloads', v_deleted_opps
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.vellia_free_tier_maintenance(INTEGER, INTEGER, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.vellia_free_tier_maintenance(INTEGER, INTEGER, INTEGER, INTEGER) TO service_role;
 
 COMMIT;
 

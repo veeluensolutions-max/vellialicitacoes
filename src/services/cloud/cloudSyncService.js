@@ -24,7 +24,7 @@ export const CLOUD_SYNC_STATUS = {
 };
 
 const STORAGE_KEY_STATE = 'vellia_cloud_sync_state_v1';
-const DEFAULT_POLL_INTERVAL_SECONDS = 300; // 5 min quando Realtime não está ativo
+const DEFAULT_POLL_INTERVAL_SECONDS = 600; // 10 min (Free-Tier: evita excesso de Log Ingestion/Egress)
 const REALTIME_FALLBACK_INTERVAL_SECONDS = 900; // 15 min de segurança quando Realtime está SUBSCRIBED
 const QUOTA_BACKOFF_MS = 30 * 60 * 1000; // 30 min em HTTP 402 (exceed_egress_quota)
 const RATE_LIMIT_BACKOFF_MS = 5 * 60 * 1000; // 5 min em HTTP 429
@@ -288,7 +288,10 @@ class CloudSyncService {
     try {
       const startTime = Date.now();
       const updatedAfter = !forceFull ? this.lastOpportunityWatermark : null;
-      const remoteOpps = await supabaseClient.fetchOpportunities(500, { updatedAfter });
+      const remoteOpps = await supabaseClient.fetchOpportunities(200, {
+        updatedAfter,
+        onlyActive: !updatedAfter
+      });
       const latencyMs = Date.now() - startTime;
       this.lastLatencyMs = latencyMs;
       this.lastPullTimestampMs = Date.now();

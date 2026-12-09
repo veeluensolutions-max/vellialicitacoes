@@ -16,9 +16,9 @@ export const PRESENCE_HEARTBEAT_EVENT = 'user-presence-heartbeat';
 export const PRESENCE_WHO_EVENT = 'user-presence-who';
 export const PRESENCE_LEAVE_EVENT = 'user-presence-leave';
 
-export const DEFAULT_PRESENCE_TTL_MS = 45_000;
-const HEARTBEAT_INTERVAL_MS = 18_000;
-const PRUNE_INTERVAL_MS = 10_000;
+export const DEFAULT_PRESENCE_TTL_MS = 260_000;
+const HEARTBEAT_INTERVAL_MS = 120_000; // 2 min (economia Free-Tier: corta ~85% das mensagens Realtime)
+const PRUNE_INTERVAL_MS = 30_000;
 const LOCAL_BC_NAME = 'vellia_user_presence_v1';
 
 function buildPresencePayload(user, sessionId, nowIso = new Date().toISOString()) {
@@ -127,8 +127,9 @@ export class UserPresenceService {
     // 4. Anuncia presença imediatamente e pergunta quem mais está online
     this.announceOnline({ requestPeers: true });
 
-    // 5. Timers periódicos (heartbeat + expiração TTL)
+    // 5. Timers periódicos (heartbeat econômico de 2 min com pausa em aba oculta + expiração TTL)
     this.heartbeatTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (this.currentUser) {
         this.announceOnline({ requestPeers: false });
       }

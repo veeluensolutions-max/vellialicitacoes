@@ -273,8 +273,10 @@ export async function runCloudSweep() {
     console.log(`[Vellia Cloud Sweep V2] Supabase online (${conn.latencyMs}ms).`);
   }
 
-  // 1. Carrega registros atuais da nuvem para deduplicação e preservação de decisões humanas
-  const existingList = supabaseOfflineDryRun ? [] : await supabaseClient.fetchOpportunities(500);
+  // 1. Carrega apenas editais ativos atuais da nuvem para deduplicação e preservação de decisões humanas (economia Free-Tier)
+  const existingList = supabaseOfflineDryRun
+    ? []
+    : await supabaseClient.fetchOpportunities(250, { onlyActive: true });
   const existingById = new Map();
   const existingByPncp = new Map();
   const existingByNumClient = new Map();
@@ -1930,7 +1932,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.pncpUrl || entry.opp.url,
         publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }
@@ -1940,7 +1942,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.pncpUrl || entry.opp.url,
         publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }
@@ -1950,7 +1952,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.url || entry.opp.pncpUrl,
         publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }
@@ -1960,7 +1962,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.url,
         publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }
@@ -1970,7 +1972,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.url,
         publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }
@@ -1980,7 +1982,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.url,
         publishedAt: entry.raw?.publishedAt || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }
@@ -1990,7 +1992,7 @@ export async function runCloudSweep() {
         officialUrl: entry.raw?.url || entry.opp.url,
         publishedAt: entry.raw?.lastUpdated || entry.opp.publishDate,
         fetchedAt: nowIso,
-        rawPayload: entry.raw?.rawPayload || entry.raw
+        rawPayload: {}
       });
       if (rec) provenanceRecords.push(rec);
     }

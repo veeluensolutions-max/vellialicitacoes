@@ -394,7 +394,7 @@ test('Desempenho Real (SLA): qualificação de 120 exemplos, 8 indicadores sobre
   assert.ok(expMs < 500, `Exportação CSV+PDF (200 itens) excedeu 500ms (${expMs.toFixed(1)}ms)`);
 });
 
-test('Integridade de Migrações (001–011 + 013–015): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
+test('Integridade de Migrações (001–011 + 013–016): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
   const expectedPairs = [
     ['001_v2_foundation.sql', '001_v2_foundation_down.sql'],
     ['002_v2_validated_public_sources.sql', '002_v2_validated_public_sources_down.sql'],
@@ -409,7 +409,8 @@ test('Integridade de Migrações (001–011 + 013–015): cada migração aditiv
     ['011_v2_phase5_private_procurement_enhancements.sql', '011_v2_phase5_private_procurement_enhancements_down.sql'],
     ['013_v2_wave3_official_sources_and_b2b_audit.sql', '013_v2_wave3_official_sources_and_b2b_audit_down.sql'],
     ['014_v2_wave4_tcm_ba_official_source.sql', '014_v2_wave4_tcm_ba_official_source_down.sql'],
-    ['015_v2_wave5_querido_diario_official_source.sql', '015_v2_wave5_querido_diario_official_source_down.sql']
+    ['015_v2_wave5_querido_diario_official_source.sql', '015_v2_wave5_querido_diario_official_source_down.sql'],
+    ['016_v2_free_tier_optimization.sql', '016_v2_free_tier_optimization_down.sql']
   ];
 
   const legacyTables = ['opportunities', 'access_users', 'audit_logs', 'document_vault', 'internal_chat'];
@@ -1078,10 +1079,17 @@ test('Egress Guard V2: chat incremental (sem polling 12s), Realtime com backoff 
   assert.ok(chatSrc.includes('document.hidden'));
   assert.ok(chatSrc.includes('CHAT_QUOTA_BACKOFF_MS'));
 
-  // 2. Realtime só assina document_vault se feature flag ativa e pausa reconexão em HTTP 402
-  assert.ok(realtimeSrc.includes("isFeatureEnabled('v2DocumentVault')"));
+  // 2. Realtime econômico Free-Tier (sem opportunities/document_vault, heartbeat 55s, backoff 402) + Presença 120s com pausa em aba oculta
+  const presenceSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/userPresenceService.js'), 'utf8');
+  const mig016 = fs.readFileSync(path.join(ROOT_DIR, 'migrations/016_v2_free_tier_optimization.sql'), 'utf8');
+  assert.equal(realtimeSrc.includes("table: 'opportunities'"), false, 'Realtime não deve assinar tabela pesada opportunities');
+  assert.equal(realtimeSrc.includes("table: 'document_vault'"), false, 'Realtime não deve assinar tabela pesada document_vault');
+  assert.ok(realtimeSrc.includes('55000'));
   assert.ok(realtimeSrc.includes('pauseForBackoff('));
   assert.ok(syncSrc.includes('supabaseRealtimeService.pauseForBackoff('));
+  assert.ok(syncSrc.includes('onlyActive:'));
+  assert.ok(presenceSrc.includes('HEARTBEAT_INTERVAL_MS = 120_000') && presenceSrc.includes('document.hidden'));
+  assert.ok(mig016.includes('vellia_free_tier_maintenance') && mig016.includes("SET search_path = ''"));
   assert.equal(activationSrc.includes('cloudSyncService.start(30)'), false);
 
   // 3. Zero select=* no worker de resumo matinal e no catálogo de compradores

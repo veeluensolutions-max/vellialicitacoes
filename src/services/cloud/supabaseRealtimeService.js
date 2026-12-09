@@ -10,7 +10,6 @@ import { sourceRepository } from '../sourceRepository.js';
 import { authAccessService } from '../authAccessService.js';
 import { EventBus, VELLIA_EVENTS } from '../eventBus.js';
 import { logService, LogType } from '../logService.js';
-import { isFeatureEnabled } from '../../config/featureFlags.js';
 
 export const REALTIME_STATUS = {
   DISCONNECTED: 'DISCONNECTED',
@@ -139,25 +138,12 @@ class SupabaseRealtimeService {
   }
 
   /**
-   * Assina o canal de mudanças das tabelas opportunities, access_users e connected_portals
+   * Assina o canal Realtime econômico (Free-Tier):
+   * - postgres_changes apenas para internal_chat_messages (tabelas pesadas/de carga em lote
+   *   como opportunities e document_vault sincronizam via pull incremental leve no CloudSyncService).
    */
   joinChannel() {
     const postgresChanges = [
-      {
-        event: '*',
-        schema: 'public',
-        table: 'opportunities'
-      },
-      {
-        event: '*',
-        schema: 'public',
-        table: 'access_users'
-      },
-      {
-        event: '*',
-        schema: 'public',
-        table: 'connected_portals'
-      },
       {
         event: '*',
         schema: 'public',
@@ -165,17 +151,9 @@ class SupabaseRealtimeService {
       }
     ];
 
-    if (isFeatureEnabled('v2DocumentVault')) {
-      postgresChanges.push({
-        event: '*',
-        schema: 'public',
-        table: 'document_vault'
-      });
-    }
-
     this.send(this.joinedTopic, 'phx_join', {
       config: {
-        broadcast: { ack: true, self: false },
+        broadcast: { ack: false, self: false },
         presence: { key: this.pendingPresencePayload?.userId || '' },
         postgres_changes: postgresChanges
       }
@@ -194,7 +172,7 @@ class SupabaseRealtimeService {
     this.stopHeartbeat();
     this.heartbeatInterval = setInterval(() => {
       this.send('phoenix', 'heartbeat', {});
-    }, 25000);
+    }, 55000);
   }
 
   stopHeartbeat() {

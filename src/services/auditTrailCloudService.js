@@ -103,6 +103,17 @@ export function isAutomatedTestRuntime() {
 /**
  * Grava evento real e imutável em public.audit_logs (não bloqueante)
  */
+function capAuditDiffPayload(value, maxChars = 1024) {
+  if (value === null || value === undefined) return null;
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized.length <= maxChars) return value;
+    return { _truncated: true, preview: serialized.slice(0, maxChars) };
+  } catch {
+    return null;
+  }
+}
+
 export function recordAuditEvent({
   userName = null,
   module = 'Geral',
@@ -115,8 +126,8 @@ export function recordAuditEvent({
   if (isAutomatedTestRuntime()) return;
   if (!supabaseClient.isConfigured()) return;
   const actor = userName || getActiveActorName();
-  const safeBefore = diffBefore ? redactSecretsFromObject(diffBefore) : null;
-  const safeAfter = diffAfter ? redactSecretsFromObject(diffAfter) : null;
+  const safeBefore = diffBefore ? capAuditDiffPayload(redactSecretsFromObject(diffBefore)) : null;
+  const safeAfter = diffAfter ? capAuditDiffPayload(redactSecretsFromObject(diffAfter)) : null;
   supabaseClient
     .insertAuditLog({
       userName: actor,

@@ -673,14 +673,15 @@ export class SupabaseClient {
    * Consulta oportunidades da nuvem (ordenadas por última atualização).
    * Por padrão usa projeção leve (exclui `raw_payload` JSONB) e suporta pull incremental (`updatedAfter`).
    */
-  async fetchOpportunities(limit = 100, { updatedAfter = null, includeRawPayload = false } = {}) {
+  async fetchOpportunities(limit = 100, { updatedAfter = null, includeRawPayload = false, onlyActive = false } = {}) {
     if (!this.isConfigured()) return [];
 
     const selectPart = includeRawPayload ? '' : `select=${encodeURIComponent(OPPORTUNITY_LIGHT_SELECT)}&`;
+    const activePart = onlyActive ? 'is_expired=eq.false&' : '';
     const incrementalPart = updatedAfter
       ? `last_updated=gt.${encodeURIComponent(String(updatedAfter))}&`
       : '';
-    const endpoint = `${this.config.url}/rest/v1/opportunities?${selectPart}${incrementalPart}order=last_updated.desc&limit=${limit}`;
+    const endpoint = `${this.config.url}/rest/v1/opportunities?${selectPart}${activePart}${incrementalPart}order=last_updated.desc&limit=${limit}`;
     const response = await fetch(endpoint, {
       method: 'GET',
       headers: this.getHeaders()
