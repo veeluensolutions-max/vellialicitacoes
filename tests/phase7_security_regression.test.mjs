@@ -394,7 +394,7 @@ test('Desempenho Real (SLA): qualificação de 120 exemplos, 8 indicadores sobre
   assert.ok(expMs < 500, `Exportação CSV+PDF (200 itens) excedeu 500ms (${expMs.toFixed(1)}ms)`);
 });
 
-test('Integridade de Migrações (001–011 + 013–014): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
+test('Integridade de Migrações (001–011 + 013–015): cada migração aditiva possui rollback correspondente e nunca apaga tabelas legadas', () => {
   const expectedPairs = [
     ['001_v2_foundation.sql', '001_v2_foundation_down.sql'],
     ['002_v2_validated_public_sources.sql', '002_v2_validated_public_sources_down.sql'],
@@ -408,7 +408,8 @@ test('Integridade de Migrações (001–011 + 013–014): cada migração aditiv
     ['010_v2_wave2_source_evidence.sql', '010_v2_wave2_source_evidence_down.sql'],
     ['011_v2_phase5_private_procurement_enhancements.sql', '011_v2_phase5_private_procurement_enhancements_down.sql'],
     ['013_v2_wave3_official_sources_and_b2b_audit.sql', '013_v2_wave3_official_sources_and_b2b_audit_down.sql'],
-    ['014_v2_wave4_tcm_ba_official_source.sql', '014_v2_wave4_tcm_ba_official_source_down.sql']
+    ['014_v2_wave4_tcm_ba_official_source.sql', '014_v2_wave4_tcm_ba_official_source_down.sql'],
+    ['015_v2_wave5_querido_diario_official_source.sql', '015_v2_wave5_querido_diario_official_source_down.sql']
   ];
 
   const legacyTables = ['opportunities', 'access_users', 'audit_logs', 'document_vault', 'internal_chat'];
@@ -1005,7 +1006,7 @@ test('Provisionador Supabase Auth + RBAC: gera plano idempotente, bloqueia cutov
   assert.equal(noAdminCheck.readyForMigration012, false);
 });
 
-test('Paridade Catálogo V2 vs Pacote SQL 000 (Migrações 013–014): todas as 36 fontes, 74 compradores, vínculos buyer_sources e portais privados auditados presentes no bundle de Go-Live', () => {
+test('Paridade Catálogo V2 vs Pacote SQL 000 (Migrações 013–015): todas as 37 fontes, 74 compradores, vínculos buyer_sources e portais privados auditados presentes no bundle de Go-Live', () => {
   const bundleUp = fs.readFileSync(path.join(ROOT_DIR, 'migrations/000_all_v2_migrations_bundle.sql'), 'utf8');
   const mig013 = fs.readFileSync(
     path.join(ROOT_DIR, 'migrations/013_v2_wave3_official_sources_and_b2b_audit.sql'),
@@ -1013,9 +1014,9 @@ test('Paridade Catálogo V2 vs Pacote SQL 000 (Migrações 013–014): todas as 
   );
   const seed = buildIdempotentCatalogSeed({ allToValidate: false });
 
-  // 1) Todas as 36 fontes canônicas presentes no bundle SQL consolidado
+  // 1) Todas as 37 fontes canônicas presentes no bundle SQL consolidado
   const missingSources = CANONICAL_V2_SOURCES.filter((s) => !bundleUp.includes(`'${s.id}'`));
-  assert.deepEqual(missingSources.map((s) => s.id), [], 'Todas as 36 fontes canônicas devem existir no bundle SQL');
+  assert.deepEqual(missingSources.map((s) => s.id), [], 'Todas as 37 fontes canônicas devem existir no bundle SQL');
 
   // 2) Todos os 74 compradores presentes (e URLs oficiais preenchidas)
   const missingBuyers = CANONICAL_V2_BUYERS.filter((b) => !bundleUp.includes(`'${b.id}'`));
