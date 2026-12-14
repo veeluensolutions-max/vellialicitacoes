@@ -78,6 +78,20 @@ import {
   runPublicIngestionPipeline
 } from '../src/services/v2/publicIngestionPipeline.js';
 import { qualifyOpportunitySync } from '../src/services/v2/qualificationEngineV2.js';
+
+const NON_CONFORMING_SERVICES = new Set([
+  'Serviço Não Conforme',
+  'Serviço Não Identificado (Dados Insuficientes)'
+]);
+
+export function isQualifiedForRadar(enriched, minScore = 45) {
+  if (!enriched) return false;
+  const score = Number(enriched.score || 0);
+  if (score < minScore) return false;
+  const primaryService = String(enriched.primaryService || '').trim();
+  if (!primaryService || NON_CONFORMING_SERVICES.has(primaryService)) return false;
+  return true;
+}
 import { redactSecretsFromObject } from '../src/services/v2/securityGuardService.js';
 import {
   isSupabaseQuotaBlocked,
@@ -453,7 +467,7 @@ export async function runCloudSweep() {
         sourceStats.pncp.scanned += pncpOfficialRun.totalRead;
         for (const item of pncpPipe.opportunities) {
           const enriched = OpportunityService.enrichOpportunity(item, 'API Oficial PNCP Consulta v1');
-          if (enriched && Number(enriched.score || 0) >= 40) {
+          if (isQualifiedForRadar(enriched)) {
             if (ingestCandidate(enriched)) {
               pncpProvenanceCandidates.push({ opp: enriched, raw: item });
             }
@@ -605,7 +619,7 @@ export async function runCloudSweep() {
                   item,
                   `API Oficial Compras.gov.br (termo: ${term})`
                 );
-                if (enriched && Number(enriched.score || 0) >= 40) {
+                if (isQualifiedForRadar(enriched)) {
                   if (ingestCandidate(enriched)) {
                     sourceStats.comprasGov.termMatches += 1;
                     cgovProvenanceCandidates.push({ opp: enriched, raw: item });
