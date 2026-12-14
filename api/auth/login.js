@@ -60,8 +60,8 @@ export async function handleLoginRequest(req, res, { pool = null, jwtSecret = nu
       return;
     }
 
-    const validPassword = await verifyPassword(cleanPassword, row.password_hash);
-    if (!validPassword) {
+    const verification = await verifyPassword(cleanPassword, row.password_hash);
+    if (!verification || verification.valid !== true) {
       res.status(401).json({ ok: false, message: 'Login ou senha inválidos.' });
       return;
     }

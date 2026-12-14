@@ -324,6 +324,57 @@ test('Neon API Auth & Security: JWT HS256 válido/inválido, bloqueio 401 sem to
     assert.equal(authed.code, 200);
     assert.equal(authed.body[0].login, 'admin@vellia.com.br');
     assert.equal('password_hash' in authed.body[0], false, 'password_hash nunca deve ser exposto na API');
+
+    // Login server-side (/api/auth/login): rejeita senha inválida com HTTP 401 e aceita senha válida com JWT
+    const { handleLoginRequest } = await import('../api/auth/login.js');
+    const { hashPassword } = await import('../src/services/passwordCrypto.js');
+    const realHash = await hashPassword('SenhaTeste@2026');
+    const loginPool = {
+      query: async (sql) => {
+        if (sql.includes('SELECT id, name')) {
+          return {
+            rows: [
+              {
+                id: 'usr-test-1',
+                name: 'Admin Teste',
+                login: 'admin@vellia.com.br',
+                password_hash: realHash,
+                role: 'ADMIN',
+                status: 'ATIVO',
+                company_scope: 'ALL',
+                is_master: true
+              }
+            ]
+          };
+        }
+        return { rows: [] };
+      }
+    };
+    const runLogin = async (password) => {
+      let code = 200;
+      let body = null;
+      const res = {
+        setHeader: () => {},
+        status: (c) => { code = c; return res; },
+        json: (b) => { body = b; return res; },
+        end: () => {}
+      };
+      await handleLoginRequest(
+        { method: 'POST', body: { login: 'admin@vellia.com.br', password } },
+        res,
+        { pool: loginPool, jwtSecret: secret }
+      );
+      return { code, body };
+    };
+    const badLogin = await runLogin('senha-errada');
+    assert.equal(badLogin.code, 401, 'Senha incorreta deve retornar HTTP 401');
+    assert.equal(badLogin.body.ok, false);
+
+    const okLogin = await runLogin('SenhaTeste@2026');
+    assert.equal(okLogin.code, 200, 'Senha válida deve retornar HTTP 200');
+    assert.equal(okLogin.body.ok, true);
+    assert.ok(okLogin.body.token);
+    assert.equal('password_hash' in okLogin.body.user, false);
   } finally {
     if (prevSecret === undefined) delete process.env.VELLIA_JWT_SECRET;
     else process.env.VELLIA_JWT_SECRET = prevSecret;
