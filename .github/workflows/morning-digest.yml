@@ -40,6 +40,7 @@ jobs:
       - name: Atualizar base oficial (8 APIs públicas oficiais) somente em disparo manual com refresh
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != 'true' }}
         env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -54,7 +55,13 @@ jobs:
           SWEEP_ENABLE_QUERIDO_DIARIO: 'true'
           SWEEP_FUTURE_RADAR: 'false'
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-        run: npm run sync:cloud
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            npm install --no-save pg
+            node scripts/neon-run-sweep.mjs
+          else
+            npm run sync:cloud
+          fi
 
       - name: Gerar e disparar Resumo Matinal V2 com alertas deduplicados (Neon ou fallback)
         env:
@@ -77,6 +84,9 @@ jobs:
           if [ -n "$DATABASE_URL" ]; then
             npm install --no-save pg
             node scripts/neon-run-sweep.mjs --digest
+            if [ "$(date +%u)" = "6" ] && [ "$DRY_RUN" != "true" ]; then
+              node scripts/neon-maintenance.mjs
+            fi
           else
             npm run digest:send
           fi

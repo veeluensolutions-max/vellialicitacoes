@@ -18,7 +18,8 @@
     "verify:wave2": "node scripts/verify-wave2-sources.mjs",
     "sql:bundle": "node scripts/build-v2-sql-bundle.mjs",
     "sync:cloud": "node scripts/cloud-sweep-sync.mjs",
-    "digest:send": "node scripts/morning-digest-dispatch.mjs"
+    "digest:send": "node scripts/morning-digest-dispatch.mjs",
+    "neon:maintenance": "node scripts/neon-maintenance.mjs"
   },
   "dependencies": {
     "@neon/config": "^1.14.18",
