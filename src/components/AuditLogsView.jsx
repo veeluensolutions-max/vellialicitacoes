@@ -244,7 +244,7 @@ export default function AuditLogsView() {
       <div className="audit-immutable-strip">
         <Lock size={14} strokeWidth={2} />
         <span>
-          <strong>Acesso restrito a Administrador Total:</strong> os registros são gravados em modo append-only no Supabase (sem exclusão via interface). Mensagens privadas do chat não aparecem nesta trilha.
+          <strong>Acesso restrito a Administrador Total:</strong> os registros são gravados em modo append-only no banco em nuvem (Neon Postgres), sem exclusão via interface. Mensagens privadas do chat não aparecem nesta trilha.
         </span>
       </div>
 

@@ -234,7 +234,7 @@ export class AuthAccessService {
       userName: sessionUser.name,
       module: 'ACESSOS_SEGURANCA',
       action: 'LOGIN_SUCESSO',
-      object: `${sessionUser.login} (${sessionUser.roleLabel}) [Supabase Auth JWT]`,
+      object: `${sessionUser.login} (${sessionUser.roleLabel}) [Auth JWT]`,
       diffAfter: {
         role: sessionUser.role,
         companyScope: sessionUser.companyScope,

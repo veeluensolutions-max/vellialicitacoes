@@ -66,7 +66,21 @@ export default function App() {
   useEffect(() => {
     const unsubSession = EventBus.subscribe('vellia-auth-session-changed', (payload) => {
       if (payload && 'user' in payload) {
-        setCurrentUser(payload.user);
+        setCurrentUser((prev) => {
+          const next = payload.user;
+          if (
+            prev &&
+            next &&
+            prev.id === next.id &&
+            prev.role === next.role &&
+            prev.status === next.status &&
+            prev.companyScope === next.companyScope &&
+            prev.name === next.name
+          ) {
+            return prev;
+          }
+          return next;
+        });
       }
     });
     if (isFeatureEnabled('v2SupabaseAuth')) {
@@ -130,9 +144,12 @@ export default function App() {
     }
   };
 
+  const currentUserId = currentUser?.id || null;
+
   // Sincronização em nuvem + chat interno; workers pesados no navegador ficam sob feature flag (V2 Seção 6)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUserId) return;
+    const activeUser = authAccessService.getCurrentSession() || { id: currentUserId };
     opportunityRepository.purgeDemoData();
     cloudSyncService.start(300);
 
@@ -198,9 +215,9 @@ export default function App() {
         .catch(() => {});
     }
 
-    internalChatService.setActiveContext({ userId: currentUser.id });
+    internalChatService.setActiveContext({ userId: currentUserId });
     internalChatService.startPolling(120);
-    userPresenceService.start(currentUser);
+    userPresenceService.start(activeUser);
 
     return () => {
       cancelled = true;
@@ -213,7 +230,7 @@ export default function App() {
       cloudSyncService.stop();
       internalChatService.stopPolling();
     };
-  }, [currentUser]);
+  }, [currentUserId, currentUser?.id]);
 
   // Listener para navegação contextual entre Radar e Editais (sempre aplicando RBAC e escopo travado)
   useEffect(() => {

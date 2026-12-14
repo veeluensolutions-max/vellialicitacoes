@@ -148,8 +148,10 @@ export class OpportunityRepository {
         const key = item.idPncp || item.id || item.number;
         if (!key || existingKeys.has(key)) continue;
         const realDays = OpportunityRepository.computeRealDaysLeft(item.endDate || item.data_encerramento);
+        const normalized = OpportunityRepository.normalizeItem(item);
+        const { rawPayload: _rp1, raw_payload: _rp2, documents: _docs, items: _items, ...compact } = normalized;
         currentExpired.unshift({
-          ...OpportunityRepository.normalizeItem(item),
+          ...compact,
           daysLeft: 0,
           daysAgo: realDays !== null ? Math.abs(realDays) : 1,
           isExpired: true,
@@ -162,7 +164,15 @@ export class OpportunityRepository {
       }
 
       if (added > 0) {
-        window.localStorage.setItem(EXPIRED_STORAGE_KEY, JSON.stringify(currentExpired.slice(0, 300)));
+        const limits = [150, 60, 25];
+        for (const maxItems of limits) {
+          try {
+            window.localStorage.setItem(EXPIRED_STORAGE_KEY, JSON.stringify(currentExpired.slice(0, maxItems)));
+            break;
+          } catch {
+            // Reduz lote progressivamente caso o localStorage esteja próximo da cota
+          }
+        }
         EventBus.emit('vellia-expired-updated', { count: currentExpired.length, added });
       }
       return added;
