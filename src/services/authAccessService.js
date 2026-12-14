@@ -257,7 +257,11 @@ export class AuthAccessService {
 
         if (raw) {
           const session = JSON.parse(raw);
-          if (session && session.authProvider === 'supabase_jwt' && session.userSnapshot) {
+          if (
+            session &&
+            (session.authProvider === 'supabase_jwt' || session.authProvider === 'neon_jwt') &&
+            session.userSnapshot
+          ) {
             const authMeta = this.client.getAuthSessionMeta();
             if (authMeta.hasJwt || authMeta.hasRefreshToken) {
               return session.userSnapshot;
@@ -531,6 +535,49 @@ export class AuthAccessService {
         result: 'NEGADO'
       });
       return { success: false, message: throttle.message };
+    }
+
+    // Fluxo nativo Neon/Vercel: valida login/senha no servidor (POST /api/auth/login) sem expor password_hash
+    const isNeonApiBackend =
+      this.client.isConfigured() &&
+      Boolean(this.client.config?.url) &&
+      !/\.supabase\.co\b/i.test(this.client.config.url);
+
+    if (isNeonApiBackend) {
+      const effectiveFetch = fetchImpl || globalThis.fetch;
+      try {
+        const resp = await effectiveFetch(`${this.client.config.url}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ login: cleanLogin, password: cleanPass })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data?.ok && data?.user) {
+          this._clearFailedAttempts(cleanLogin);
+          if (data.token) {
+            this.client.setAuthSession({
+              accessToken: data.token,
+              refreshToken: null,
+              expiresAt: data.expiresAt || null,
+              rememberMe
+            });
+          }
+          const neonUser = { ...data.user, authProvider: 'neon_jwt' };
+          return this._persistJwtSession(neonUser, { rememberMe });
+        }
+        if (resp.status === 401 || resp.status === 403) {
+          const failState = this._registerFailedAttempt(cleanLogin);
+          return {
+            success: false,
+            message:
+              failState.blockedUntil
+                ? 'Muitas tentativas incorretas. Aguarde 60 segundos antes de tentar novamente.'
+                : data?.message || 'Login ou senha inválidos.'
+          };
+        }
+      } catch (err) {
+        console.warn('[AuthAccessService] Falha ao contatar /api/auth/login:', err.message);
+      }
     }
 
     const useSupabaseAuth = isFeatureEnabled('v2SupabaseAuth');

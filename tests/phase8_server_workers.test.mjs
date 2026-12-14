@@ -274,3 +274,58 @@ test('Workflows agendados: saída graciosa em HTTP 402 e morning-digest.yml alin
   const realtimeSrc = fs.readFileSync(path.join(ROOT, 'src/services/cloud/supabaseRealtimeService.js'), 'utf8');
   assert.ok(realtimeSrc.includes('.supabase\\.co'), 'Realtime WebSocket deve ser desativado quando o backend for Neon/Vercel');
 });
+
+test('Neon API Auth & Security: JWT HS256 válido/inválido, bloqueio 401 sem token e remoção de password_hash em access_users', async () => {
+  const { signVelliaJwt, verifyVelliaJwt } = await import('../api/_lib/authToken.js');
+  const { handleRestRequest } = await import('../api/rest/v1/[table].js');
+
+  const secret = 'test-secret-key-vellia-jwt-2026';
+  const signed = signVelliaJwt({ sub: 'usr-1', role: 'ADMIN' }, { secret, ttlSeconds: 600 });
+  assert.ok(signed.token && signed.token.split('.').length === 3);
+  assert.equal(verifyVelliaJwt(signed.token, { secret }).valid, true);
+  assert.equal(verifyVelliaJwt(signed.token, { secret: 'wrong-secret' }).valid, false);
+
+  const prevSecret = process.env.VELLIA_JWT_SECRET;
+  process.env.VELLIA_JWT_SECRET = secret;
+  try {
+    const fakePool = {
+      query: async () => ({
+        rows: [{ id: 'usr-1', login: 'admin@vellia.com.br', password_hash: 'pbkdf2$secret$hash', role: 'ADMIN' }]
+      })
+    };
+    const runReq = async (req) => {
+      let code = 200;
+      let body = null;
+      const res = {
+        setHeader: () => {},
+        status: (c) => {
+          code = c;
+          return res;
+        },
+        json: (b) => {
+          body = b;
+        },
+        end: () => {}
+      };
+      await handleRestRequest(req, res, { pool: fakePool });
+      return { code, body };
+    };
+
+    // Sem token -> HTTP 401
+    const unauth = await runReq({ method: 'GET', headers: {}, query: { table: 'opportunities' } });
+    assert.equal(unauth.code, 401);
+
+    // Com JWT válido em access_users -> HTTP 200 SEM password_hash
+    const authed = await runReq({
+      method: 'GET',
+      headers: { authorization: `Bearer ${signed.token}` },
+      query: { table: 'access_users' }
+    });
+    assert.equal(authed.code, 200);
+    assert.equal(authed.body[0].login, 'admin@vellia.com.br');
+    assert.equal('password_hash' in authed.body[0], false, 'password_hash nunca deve ser exposto na API');
+  } finally {
+    if (prevSecret === undefined) delete process.env.VELLIA_JWT_SECRET;
+    else process.env.VELLIA_JWT_SECRET = prevSecret;
+  }
+});

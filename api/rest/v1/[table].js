@@ -11,6 +11,7 @@
  */
 
 import { getNeonPool } from '../../_lib/neonDb.js';
+import { verifyVelliaJwt, getJwtSecret } from '../../_lib/authToken.js';
 
 export const ALLOWED_TABLES = Object.freeze(
   new Set([
@@ -162,12 +163,22 @@ function buildWhereClause(queryObj, params) {
 }
 
 function checkApiAuthorization(req) {
-  const expected = (process.env.VELLIA_API_KEY || '').trim();
-  if (!expected) return true;
+  const expectedApiKey = (process.env.VELLIA_API_KEY || '').trim();
+  const jwtSecret = getJwtSecret();
+  if (!expectedApiKey && !jwtSecret) return true;
+
   const headerKey = String(req.headers?.apikey || '').trim();
   const authHeader = String(req.headers?.authorization || '').trim();
   const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-  return headerKey === expected || bearer === expected;
+
+  if (expectedApiKey && (headerKey === expectedApiKey || bearer === expectedApiKey)) {
+    return true;
+  }
+  if (jwtSecret && bearer) {
+    const verified = verifyVelliaJwt(bearer, { secret: jwtSecret });
+    if (verified.valid) return true;
+  }
+  return false;
 }
 
 function normalizeJsonBody(body) {
@@ -235,7 +246,16 @@ export async function handleRestRequest(req, res, { pool = null } = {}) {
         res.setHeader('Content-Range', `0-${Math.max(0, result.rows.length - 1)}/${total}`);
       }
 
-      res.status(200).json(result.rows);
+      const rowsOut =
+        rawTable === 'access_users'
+          ? result.rows.map((r) => {
+              if (!r || typeof r !== 'object') return r;
+              const { password_hash: _ph, ...safeRow } = r;
+              return safeRow;
+            })
+          : result.rows;
+
+      res.status(200).json(rowsOut);
       return;
     }
 

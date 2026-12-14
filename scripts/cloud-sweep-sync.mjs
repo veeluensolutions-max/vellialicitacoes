@@ -1997,7 +1997,14 @@ export async function runCloudSweep() {
       if (rec) provenanceRecords.push(rec);
     }
 
-    const provResult = await recordOpportunityProvenance(provenanceRecords, { client: supabaseClient });
+    const validOppIdsForFk = new Set([
+      ...Array.from(toUpsertMap.keys()),
+      ...Array.from(existingById.keys())
+    ]);
+    const safeProvenanceRecords = provenanceRecords.filter(
+      (rec) => rec && rec.opportunity_id && validOppIdsForFk.has(String(rec.opportunity_id))
+    );
+    const provResult = await recordOpportunityProvenance(safeProvenanceRecords, { client: supabaseClient });
 
     // Persiste qualificações estruturadas V2 em public.opportunity_matches (Fase 3)
     if (v2QualificationByOppId.size > 0) {
