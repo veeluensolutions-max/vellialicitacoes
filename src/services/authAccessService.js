@@ -750,7 +750,7 @@ export class AuthAccessService {
       throw new Error('A senha deve ter pelo menos 4 caracteres.');
     }
     const hashedPassword = await hashPassword(cleanPassword);
-    return this.createUser({
+    const created = this.createUser({
       name,
       login,
       password: hashedPassword,
@@ -758,6 +758,16 @@ export class AuthAccessService {
       companyScope,
       department
     }, actor);
+    if (supabaseClient.isConfigured()) {
+      try {
+        await supabaseClient.upsertAccessUser(created);
+      } catch (err) {
+        this.users = this.users.filter((u) => u.id !== created.id);
+        this.saveUsers(this.users);
+        throw new Error(`Não foi possível salvar na nuvem (Neon): ${err.message}. Faça login novamente se a sessão expirou.`);
+      }
+    }
+    return created;
   }
 
   async updateUserAsync(id, fields, actor = null) {
@@ -775,7 +785,15 @@ export class AuthAccessService {
       delete nextFields.password;
     }
 
-    return this.updateUser(id, nextFields, actor);
+    const updated = this.updateUser(id, nextFields, actor);
+    if (updated && supabaseClient.isConfigured()) {
+      try {
+        await supabaseClient.upsertAccessUser(updated);
+      } catch (err) {
+        throw new Error(`Não foi possível atualizar na nuvem (Neon): ${err.message}. Faça login novamente se a sessão expirou.`);
+      }
+    }
+    return updated;
   }
 
   createUser({ name, login, password, role = 'ANALISTA', companyScope = 'ALL', department = '' }, actor = null) {
@@ -841,7 +859,7 @@ export class AuthAccessService {
 
     if (!cleanName) throw new Error('Informe o nome completo do usuário.');
     if (!cleanLogin) throw new Error('Informe o e-mail ou login de acesso.');
-    if (!cleanPassword || cleanPassword.length < 4) {
+    if (fields.password !== undefined && (!cleanPassword || cleanPassword.length < 4)) {
       throw new Error('A senha deve ter pelo menos 4 caracteres.');
     }
 

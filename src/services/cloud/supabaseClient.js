@@ -65,9 +65,15 @@ export class SupabaseClient {
 
   loadAccessToken() {
     try {
-      if (typeof window !== 'undefined' && window.sessionStorage && typeof window.sessionStorage.getItem === 'function') {
-        const token = window.sessionStorage.getItem(STORAGE_KEY_ACCESS_TOKEN);
-        if (token && token.trim()) return token.trim();
+      if (typeof window !== 'undefined') {
+        if (window.sessionStorage && typeof window.sessionStorage.getItem === 'function') {
+          const token = window.sessionStorage.getItem(STORAGE_KEY_ACCESS_TOKEN);
+          if (token && token.trim()) return token.trim();
+        }
+        if (window.localStorage && typeof window.localStorage.getItem === 'function') {
+          const token = window.localStorage.getItem(STORAGE_KEY_ACCESS_TOKEN);
+          if (token && token.trim()) return token.trim();
+        }
       }
     } catch {}
     return null;
@@ -112,9 +118,15 @@ export class SupabaseClient {
     const clean = typeof jwtToken === 'string' && jwtToken.trim() ? jwtToken.trim() : null;
     this.accessToken = clean;
     try {
-      if (typeof window !== 'undefined' && window.sessionStorage) {
-        if (clean) window.sessionStorage.setItem(STORAGE_KEY_ACCESS_TOKEN, clean);
-        else window.sessionStorage.removeItem(STORAGE_KEY_ACCESS_TOKEN);
+      if (typeof window !== 'undefined') {
+        if (window.sessionStorage) {
+          if (clean) window.sessionStorage.setItem(STORAGE_KEY_ACCESS_TOKEN, clean);
+          else window.sessionStorage.removeItem(STORAGE_KEY_ACCESS_TOKEN);
+        }
+        if (window.localStorage) {
+          if (clean) window.localStorage.setItem(STORAGE_KEY_ACCESS_TOKEN, clean);
+          else window.localStorage.removeItem(STORAGE_KEY_ACCESS_TOKEN);
+        }
       }
     } catch {}
   }
@@ -1135,6 +1147,20 @@ export class SupabaseClient {
   async upsertAccessUser(user) {
     if (!this.isConfigured() || !user) return null;
     const row = this.mapUserToDb(user);
+    if (!row.password_hash) {
+      const { password_hash: _omit, ...patchRow } = row;
+      const endpoint = `${this.config.url}/rest/v1/access_users?id=eq.${encodeURIComponent(row.id)}`;
+      const response = await fetch(endpoint, {
+        method: 'PATCH',
+        headers: this.getHeaders({ 'Prefer': 'return=minimal' }),
+        body: JSON.stringify(patchRow)
+      });
+      if (!response.ok) {
+        const errText = await response.text();
+        throw buildSupabaseHttpError('Erro ao atualizar usuário na nuvem', response.status, errText);
+      }
+      return this.mapUserFromDb(patchRow) || user;
+    }
     const endpoint = `${this.config.url}/rest/v1/access_users`;
     const response = await fetch(endpoint, {
       method: 'POST',
