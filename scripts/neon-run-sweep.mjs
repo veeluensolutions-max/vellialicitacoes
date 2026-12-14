@@ -116,10 +116,18 @@ async function run() {
   const { server, baseUrl } = await startLocalNeonBridge(pool);
 
   try {
+    const isDigestMode = process.argv.includes('--digest');
     process.env.SUPABASE_URL = baseUrl;
     process.env.SUPABASE_ANON_KEY = process.env.VELLIA_API_KEY || 'neon-local-bridge';
     process.env.SUPABASE_SERVICE_ROLE_KEY = '';
     process.env.DRY_RUN = process.env.DRY_RUN || 'false';
+
+    if (isDigestMode) {
+      console.log('[Vellia Neon Digest] Bridge local Neon ativo. Iniciando Resumo Matinal sobre o Neon...');
+      const { runMorningDigest } = await import('./morning-digest-dispatch.mjs');
+      await runMorningDigest();
+      return;
+    }
 
     console.log('[Vellia Neon Sweep] Bridge local Neon ativo. Iniciando varredura oficial gravando no Neon...');
     await runCloudSweep();

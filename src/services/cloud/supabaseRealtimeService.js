@@ -48,11 +48,13 @@ class SupabaseRealtimeService {
   }
 
   /**
-   * Converte URL HTTP(S) do Supabase em WebSocket WSS
+   * Converte URL HTTP(S) do Supabase em WebSocket WSS.
+   * Quando operando sobre Neon/Vercel API (/rest/v1/*), retorna null (sem WebSocket Supabase).
    */
   getWebSocketUrl() {
     const config = supabaseClient.config;
     if (!config.url || !config.anonKey) return null;
+    if (!/\.supabase\.co\b/i.test(config.url)) return null;
 
     let wsBase = config.url.replace(/^http:\/\//, 'ws://').replace(/^https:\/\//, 'wss://');
     return `${wsBase}/realtime/v1/websocket?apikey=${encodeURIComponent(config.anonKey)}&vsn=1.0.0`;

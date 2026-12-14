@@ -349,31 +349,52 @@ export class SupabaseClient {
     let url = '';
     let anonKey = '';
 
-    // 1. Tenta carregar do localStorage
+    const LEGACY_QUOTA_BLOCKED_HOST = 'ffgidusykmmvbhtyzmlf.supabase.co';
+    const browserOrigin =
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      /^https:\/\//i.test(window.location.origin)
+        ? window.location.origin
+        : '';
+
+    // 1. Tenta carregar do localStorage (descarta URL antiga bloqueada em produção Vercel)
     try {
       if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
         const stored = window.localStorage.getItem(STORAGE_KEY_CONFIG);
         if (stored) {
           const parsed = JSON.parse(stored);
-          url = parsed.url || '';
-          anonKey = parsed.anonKey || '';
+          const storedUrl = String(parsed.url || '').trim();
+          if (storedUrl && !(browserOrigin && storedUrl.includes(LEGACY_QUOTA_BLOCKED_HOST))) {
+            url = storedUrl;
+            anonKey = parsed.anonKey || '';
+          }
         }
       }
     } catch (e) {
       console.warn('[SupabaseClient] Erro ao ler config do localStorage:', e);
     }
 
-    // 2. Fallback para variáveis de ambiente Vite caso existam
-    if (!url && typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) {
-      url = import.meta.env.VITE_SUPABASE_URL;
+    // 2. Variáveis de ambiente Vite (prioriza VITE_API_BASE_URL / VITE_NEON_API_URL sobre Supabase legado)
+    if (!url && typeof import.meta !== 'undefined') {
+      const envUrl =
+        import.meta.env?.VITE_API_BASE_URL ||
+        import.meta.env?.VITE_NEON_API_URL ||
+        import.meta.env?.VITE_SUPABASE_URL ||
+        '';
+      if (envUrl && !(browserOrigin && String(envUrl).includes(LEGACY_QUOTA_BLOCKED_HOST))) {
+        url = String(envUrl);
+      }
     }
-    if (!anonKey && typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) {
-      anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+    if (!anonKey && typeof import.meta !== 'undefined') {
+      anonKey =
+        import.meta.env?.VITE_VELLIA_API_KEY ||
+        import.meta.env?.VITE_SUPABASE_ANON_KEY ||
+        '';
     }
 
-    // 3. Fallback para credenciais oficiais configuradas do projeto
-    if (!url) url = DEFAULT_URL;
-    if (!anonKey) anonKey = DEFAULT_ANON_KEY;
+    // 3. Em produção HTTPS (Vercel), usa nativamente a própria origem (/rest/v1/* -> Neon Postgres)
+    if (!url) url = browserOrigin || DEFAULT_URL;
+    if (!anonKey) anonKey = browserOrigin ? 'vellia-neon-client' : DEFAULT_ANON_KEY;
 
     return {
       url: url.replace(/\/+$/, ''), // Remove barra final se houver

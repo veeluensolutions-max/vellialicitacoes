@@ -56,8 +56,9 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: npm run sync:cloud
 
-      - name: Gerar e disparar Resumo Matinal V2 com alertas deduplicados
+      - name: Gerar e disparar Resumo Matinal V2 com alertas deduplicados (Neon ou fallback)
         env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -72,4 +73,10 @@ jobs:
           DIGEST_WEBHOOK_URL: ${{ secrets.DIGEST_WEBHOOK_URL }}
           DIGEST_COMPANY_SCOPE: ${{ inputs.company_scope || 'ALL' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-        run: npm run digest:send
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            npm install --no-save pg
+            node scripts/neon-run-sweep.mjs --digest
+          else
+            npm run digest:send
+          fi

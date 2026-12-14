@@ -250,7 +250,7 @@ test('Supabase Quota Guard (HTTP 402): detecta bloqueio de cota sem mascarar err
     else process.env.GITHUB_STEP_SUMMARY = prevSummary;
     try {
       fs.unlinkSync(tmpFile);
-    } catch {}
+    } catch { }
   }
 });
 
@@ -267,5 +267,10 @@ test('Workflows agendados: saída graciosa em HTTP 402 e morning-digest.yml alin
   for (const wf of ['cloud-sync-portals.yml', 'morning-digest.yml']) {
     const content = fs.readFileSync(path.join(ROOT, '.github/workflows', wf), 'utf8');
     assert.equal(content.includes('sb_secret_'), false, `${wf} não deve conter sb_secret_`);
+    assert.ok(content.includes('DATABASE_URL: ${{ secrets.DATABASE_URL }}'), `${wf} deve suportar Neon DATABASE_URL`);
+    assert.ok(content.includes('scripts/neon-run-sweep.mjs'), `${wf} deve acionar bridge Neon quando DATABASE_URL estiver presente`);
   }
+
+  const realtimeSrc = fs.readFileSync(path.join(ROOT, 'src/services/cloud/supabaseRealtimeService.js'), 'utf8');
+  assert.ok(realtimeSrc.includes('.supabase\\.co'), 'Realtime WebSocket deve ser desativado quando o backend for Neon/Vercel');
 });

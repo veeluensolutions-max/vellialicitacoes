@@ -70,8 +70,9 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Executar varredura oficial server-side V2
+      - name: Executar varredura oficial server-side V2 (Neon ou fallback)
         env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -86,4 +87,10 @@ jobs:
           SWEEP_ENABLE_QUERIDO_DIARIO: ${{ inputs.include_querido_diario || 'true' }}
           SWEEP_FUTURE_RADAR: ${{ inputs.include_future_arp || 'true' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-        run: npm run sync:cloud
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            npm install --no-save pg
+            node scripts/neon-run-sweep.mjs
+          else
+            npm run sync:cloud
+          fi
